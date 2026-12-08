@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- CFBundleIdentifier / CFBundleShortVersionString / CFBundleVersion / CFBundleDisplayName and
+         MinimumOSVersion (15.0) are injected at build time from Wafra.App.csproj
+         (ApplicationId, ApplicationDisplayVersion, ApplicationVersion, ApplicationTitle, SupportedOSPlatformVersion). -->
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>UIDeviceFamily</key>
+    <array>
+        <integer>1</integer>
+        <integer>2</integer>
+    </array>
+    <key>UIRequiredDeviceCapabilities</key>
+    <array>
+        <string>arm64</string>
+    </array>
+    <!-- Portrait only (iPhone and iPad). iPad apps that do not support all orientations must opt out of
+         multitasking (UIRequiresFullScreen), otherwise App Store validation rejects the build. -->
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+    </array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+    </array>
+    <key>UIRequiresFullScreen</key>
+    <true/>
+    <key>UIStatusBarStyle</key>
+    <string>UIStatusBarStyleDefault</string>
+    <key>XSAppIconAssets</key>
+    <string>Assets.xcassets/appicon.appiconset</string>
+    <!-- Localizations: Arabic (default UI) and English. -->
+    <key>CFBundleDevelopmentRegion</key>
+    <string>ar</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>ar</string>
+        <string>en</string>
+    </array>
+    <!-- No custom encryption: skips the export-compliance question on every TestFlight upload. -->
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
+    <!-- Share-with-partner exports a .json file via the share sheet; the picker imports it back.
+         Saving to Photos is not used, but a share-sheet target may offer it, so the usage string is required. -->
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Wafra only saves files you choose to share. / وفرة تحفظ فقط الملفات التي تختار مشاركتها.</string>
+    <!-- Lets the Files app / share sheet open exported backups in place. -->
+    <key>UIFileSharingEnabled</key>
+    <false/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <false/>
+    <!-- WhatsApp reminders are opened via https://wa.me links (universal link), so no
+         LSApplicationQueriesSchemes entry is needed. -->
+</dict>
+</plist>

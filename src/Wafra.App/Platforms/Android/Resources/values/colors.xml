@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Wafra teal (app/icon.svg) -->
+    <color name="colorPrimary">#0f766e</color>
+    <color name="colorPrimaryDark">#115e59</color>
+    <color name="colorAccent">#0f766e</color>
+</resources>

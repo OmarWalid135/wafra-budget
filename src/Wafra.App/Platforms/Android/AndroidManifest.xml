@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- minSdk (24) / targetSdk come from Wafra.App.csproj (SupportedOSPlatformVersion / TargetFramework).
+     Wafra stores everything on the device: no INTERNET permission is needed for app data.
+     INTERNET is kept only because the Blazor WebView and Launcher (wa.me reminders) open https links. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/appicon"
+        android:roundIcon="@mipmap/appicon_round"
+        android:label="Wafra"
+        android:supportsRtl="true"></application>
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 11+ package visibility: lets Launcher.CanOpenAsync / OpenAsync resolve https
+         (WhatsApp wa.me reminders) and the share sheet targets. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+</manifest>

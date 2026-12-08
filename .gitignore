@@ -1,7 +1,7 @@
-# --- JS prototype / Capacitor (legacy) ---
+﻿# --- JS prototype / Capacitor (legacy) ---
 node_modules/
-android/
-ios/
+/android/
+/ios/
 .deploy/
 
 # --- .NET build output ---
