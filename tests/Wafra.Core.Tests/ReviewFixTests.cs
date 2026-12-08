@@ -205,7 +205,8 @@ public class W07RecurringFailureTests : TestBase
         Core.AddTx(s, new TxInput { Id = "rec_" + r.Id + "_2026-10-05", Type = TxType.Expense, CatId = "cat_rent", Amount = 250, Date = D("2026-10-05"), WalletId = "w_bank" });
         var posted = Core.PostDueRecurring(s, D("2026-10-31"));
         Assert.Empty(posted);
-        Assert.Equal((true, (string?)null, D("2026-11-05"), (int?)9), (r.Active, r.PausedReason, r.NextDate, r.RemainingCount));
+        // W38: an existing record's installment was settled by whoever created it; catch-up advances past it without consuming one
+        Assert.Equal((true, (string?)null, D("2026-11-05"), (int?)10), (r.Active, r.PausedReason, r.NextDate, r.RemainingCount));
     }
 
     public static TheoryData<string, string, string> BadRefs => new()

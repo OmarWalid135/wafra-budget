@@ -281,4 +281,95 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
         Assert.Contains("phone-1", Output.Text(r));
         Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
     }
+
+    // ------------------------------------------------------------------ review 4
+
+    /// <summary>
+    /// A ledger exactly as Wafra.Mcp at a28497f wrote it: a keyed add_expense committed with its journal entry, where the requestId and
+    /// the (lossy) fingerprint live only inside "entries"; no "requests"/"expiredKeys", no "device" on records.
+    /// </summary>
+    private (string Op, string TxId) WritePriorFormatLedger(string requestId, string note)
+    {
+        var core = new WafraService(_clock);
+        var root = JsonNode.Parse(File.ReadAllText(_path))!.AsObject();
+        var state = WafraJson.DeserializeState(root["state"]!.ToJsonString())!;
+        state.Settings.DeviceId = "mcp-test";
+        var tx = core.AddTx(state, new TxInput { Type = TxType.Expense, Amount = 3.5m, CatId = "cat_coffee", Note = note })!;
+        const string op = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+        var ts = IsoDate.Stamp(_clock.Now);
+        var rec = new JsonObject { ["kind"] = "tx", ["id"] = tx.Id, ["version"] = tx.UpdatedAt.UtcTicks };
+        var legacy = new JsonObject
+        {
+            ["version"] = 1,
+            ["entries"] = new JsonArray(new JsonObject
+            {
+                ["op"] = op, ["tool"] = "add_expense", ["ts"] = ts, ["requestId"] = requestId,
+                ["fingerprint"] = WriteTools.LegacyFingerprint("add_expense", new string?[] { "3.5", "coffee", null, null, null, note }),
+                ["records"] = new JsonArray(rec.DeepClone()), ["touched"] = new JsonArray(rec.DeepClone()),
+                ["result"] = new JsonObject { ["summary"] = "Recorded expense 3.500 JOD for Coffee.", ["data"] = new JsonObject { ["op"] = op, ["created"] = new JsonObject { ["id"] = tx.Id } } },
+            }),
+        };
+        var file = JsonNode.Parse(core.ExportJson(state))!.AsObject();
+        file[LedgerStore.JournalKey] = legacy;
+        File.WriteAllText(_path, file.ToJsonString());
+        return (op, tx.Id);
+    }
+
+    [Fact]
+    public void W39_UpgradeFromPriorFormat_KeyedRetryNeverReExecutes()
+    {
+        var (op, txId) = WritePriorFormatLedger("legacy-1", "Old note");
+        Assert.DoesNotContain("\"requests\"", File.ReadAllText(_path));
+
+        var w = new WriteTools(Ledger());
+        // same request → replay of the original op, no second posting
+        var same = Data(w.AddExpense("3.5", "coffee", note: "Old note", requestId: "legacy-1"));
+        Assert.True(same.GetProperty("replayed").GetBoolean());
+        Assert.Equal(op, same.GetProperty("originalOp").GetString());
+        Assert.Equal(1, LiveTx("Old note"));
+
+        // different arguments under the old key → refused, original op id returned, nothing executed
+        var diff = w.AddExpense("9", "coffee", note: "Something else", requestId: "legacy-1");
+        Assert.True(diff.IsError);
+        Assert.Contains(op, Output.Text(diff));
+        Assert.Equal(0, LiveTx("Something else"));
+
+        // the next commit persists the backfilled receipt; undo of the legacy op still works (no device recorded)
+        Data(w.AddExpense("1", "coffee", note: "after upgrade", requestId: "new-1"));
+        var j = Ledger(false).LoadAll().Journal;
+        Assert.Contains(j.Requests, k => k.RequestId == "legacy-1" && k.Legacy && k.Op == op);
+        Data(w.UndoLastWrite()); // "after upgrade"
+        Data(w.UndoLastWrite()); // the legacy write
+        Assert.True(WafraService.FindAny(Ledger(false).Load().Tx, txId)!.Deleted);
+        // and the key still never re-executes
+        Assert.True(Data(w.AddExpense("3.5", "coffee", note: "Old note", requestId: "legacy-1")).GetProperty("replayed").GetBoolean());
+        Assert.Single(Ledger(false).Load().Tx, t => t.Note == "Old note");
+    }
+
+    [Fact]
+    public void W41_OmittedDefaults_ThenSameDefaultsNamed_IsTheSameRequest()
+    {
+        var w = new WriteTools(Ledger());
+        var first = Data(w.AddExpense("2", "coffee", note: "w41"));
+        Assert.Equal("w_cash", first.GetProperty("created").GetProperty("walletId").GetString());
+        var named = Data(w.AddExpense("2", "coffee", wallet: "Cash", member: "me", note: "w41"));
+        Assert.True(named.GetProperty("replayed").GetBoolean());
+        Assert.Equal(1, LiveTx("w41"));
+
+        var other = Data(w.AddExpense("2", "coffee", wallet: "bank", note: "w41")); // a genuinely different wallet still posts
+        Assert.False(other.TryGetProperty("replayed", out _));
+        Assert.Equal(2, LiveTx("w41"));
+    }
+
+    [Fact]
+    public void W21_BudgetChangedAwayAndBackInTheApp_IsNotUndone()
+    {
+        var w = new WriteTools(Ledger());
+        Data(w.SetBudget("coffee", "40"));
+        External((core, s) => { core.SetBudget(s, "cat_coffee", 55m); core.SetBudget(s, "cat_coffee", 40m); });
+        var r = w.UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("edited after the MCP wrote it", Output.Text(r));
+        Assert.Equal(40m, WafraService.GetCategory(Ledger(false).Load(), "cat_coffee")!.Budget);
+    }
 }

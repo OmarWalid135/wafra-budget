@@ -183,10 +183,18 @@ budget this month, safe-to-spend, goal progress or debt outstanding.
 - **Safe retries (send a `requestId`):** every write tool takes an optional `requestId`. **Clients should always send one**, for
   example a UUID per intended write.
   - Repeating a call with the same `requestId` returns the original result (`replayed: true`) instead of writing twice.
-  - Accepted keys are remembered compactly for **180 days or the last 10,000 keys**, much longer than the full journal. If the stored
-    result was already evicted, the retry still returns `replayed: true` with the original op id and a "result no longer available"
-    note. It never re-executes.
-  - A key older than the retention is refused with `[err_request_expired]` rather than risking a second posting.
+  - **Exact guarantee for keys:**
+    1. The last **10,000** accepted keys, each at most **180 days** old, are kept as receipts. Reusing one replays: the stored
+       result for the last 50 writes, otherwise `replayed: true` with the original op id and a "result no longer available" note.
+       It never re-executes.
+    2. Keys that age out of the receipts (over 180 days, or older than the last 10,000) are kept as hashes for the **50,000** most
+       recently expired keys. Reusing one is refused with `[err_request_expired]`.
+    3. A key older than both stores (more than 60,000 keyed writes back) is no longer tracked and would be accepted as a new write.
+       No sound rule can do better: a requestId is opaque, so after its hash is evicted it can't be told apart from a key never seen
+       before, and refusing all unknown keys would block every new write. Clients must not reuse requestIds; a UUID per intended
+       write is enough.
+  - Ledgers written by the previous Wafra.Mcp format keep their keys. Keyed entries are turned into receipts when the ledger is
+    loaded (W39). A retry that can't be proven to have the same arguments is refused with the original op id, never re-executed.
   - Reusing a key for a different write is refused.
 - **Best-effort dedupe without a `requestId`:** an identical request within 10 seconds is treated as a retry. "Identical" means the same
   tool, the same amount *value* (`"٣٫٥"` = `"3.5"` = `"2+1.5"`), the same resolved category, wallet and member, the same date, and the

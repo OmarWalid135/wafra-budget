@@ -236,6 +236,19 @@ public static class Resolve
         return Pick("wallet", query, active, w => w.Id, w => new[] { w.Name }, WalletLabel, "list_wallets");
     }
 
+    /// <summary>W41: the wallet a posting will really use: the named one, else WafraService's default (first live non-archived wallet,
+    /// else the first live wallet). Used for BOTH the fingerprint and the posting.</summary>
+    public static string EffectiveWallet(WafraState s, string? query)
+    {
+        if (!string.IsNullOrWhiteSpace(query)) return Wallet(s, query).Id;
+        var w = WafraService.Live(s.Wallets).FirstOrDefault(x => !x.Archived) ?? WafraService.Live(s.Wallets).FirstOrDefault();
+        return w?.Id ?? throw new DomainException(ErrorCodes.Wallet);
+    }
+
+    /// <summary>W41: the member a posting will really use: the named one, else Settings.CurrentMemberId.</summary>
+    public static string EffectiveMember(WafraState s, string? query) =>
+        string.IsNullOrWhiteSpace(query) ? s.Settings.CurrentMemberId : Member(s, query).Id;
+
     public static Member Member(WafraState s, string? query)
     {
         var members = WafraService.Live(s.Settings.Members).ToList();

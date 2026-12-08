@@ -21,7 +21,8 @@ public sealed class WriteTools(LedgerStore ledger)
     private const string WalletHelp = "Wallet id, name or kind word (\"cash\"/\"كاش\"/\"نقدي\", \"bank\"/\"البنك\", \"cliq\"). Default: the first active wallet.";
     private const string DateHelp = "yyyy-MM-dd, \"today\" or \"yesterday\" (default today).";
     private const string RequestIdHelp = "RECOMMENDED: an idempotency key, unique per intended write (e.g. a UUID). Retrying with the same requestId " +
-        "returns the original result instead of writing twice (keys are remembered for 180 days / 10,000 writes). Without it, only a best-effort " +
+        "returns the original result instead of writing twice. Guarantee: the last 10,000 keys (max 180 days) are recognized and replayed; " +
+        "the next 50,000 older keys are refused with err_request_expired; keys older than that are no longer tracked. Without it, only a best-effort " +
         "dedupe applies: an identical call (same amount, category, wallet, date and exact note) within 10 seconds is treated as a retry; a later " +
         "retry without a requestId CAN post twice. Use a new requestId to deliberately record a second identical entry.";
     private const string Confirm = " Confirm the amount, category and wallet with the user before calling when anything is ambiguous. " +
@@ -44,13 +45,22 @@ public sealed class WriteTools(LedgerStore ledger)
     internal static string Exact(string? s) => (s ?? "").Trim().Normalize(NormalizationForm.FormC);
 
     /// <summary>Raw fingerprint: every argument exact (trim + NFC). Matches a retry even when names no longer resolve.</summary>
-    internal static string Raw(string tool, params string?[] args) =>
+    internal static string Raw(string tool, string?[] args) =>
         Canon(tool, args.Select((a, i) => ("a" + i, Exact(a))).ToArray());
+
+    private static string?[] Args(params string?[] a) => a;
+
+    /// <summary>W39: the pre-review-3 fingerprint (lossy: digits unified, whitespace stripped, case/Arabic forms folded), only to
+    /// check receipts backfilled from an old journal. Same argument order as the call sites.</summary>
+    internal static string LegacyFingerprint(string tool, string?[] args)
+    {
+        var norm = string.Join("\u001f", args.Select(a => Resolve.Norm(Money.NormalizeDigits(a ?? ""))));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(tool + "\u001e" + norm)))[..32].ToLowerInvariant();
+    }
 
     private static string Dec(decimal d) => Money.Normalize(d).ToString(System.Globalization.CultureInfo.InvariantCulture);
     private string IsoDay(string? date) => (Resolve.Date(date, ledger.Today) ?? ledger.Today).ToIso();
     private static string WalletId(WafraState s, string? w) => string.IsNullOrWhiteSpace(w) ? "" : Resolve.Wallet(s, w).Id;
-    private static string MemberId(WafraState s, string? m) => string.IsNullOrWhiteSpace(m) ? "" : Resolve.Member(s, m).Id;
 
     private object CategoryTotals(WafraState s, string catId, DateOnly date)
     {
@@ -96,16 +106,16 @@ public sealed class WriteTools(LedgerStore ledger)
     private ToolOutput AddTx(TxType type, string tool, string amount, string category, string? wallet, string? member, string? date, string? note, string? requestId) =>
         ledger.Write(tool, requestId,
             s => Canon(tool, ("amount", Dec(Resolve.Amount(s, amount))), ("category", Resolve.Category(s, category, type).Id),
-                ("wallet", WalletId(s, wallet)), ("member", MemberId(s, member)), ("date", IsoDay(date)), ("note", Exact(note))),
-            Raw(tool, amount, category, wallet, member, date, note), (s, ctx) =>
+                ("wallet", Resolve.EffectiveWallet(s, wallet)), ("member", Resolve.EffectiveMember(s, member)), ("date", IsoDay(date)), ("note", Exact(note))),
+            Args(amount, category, wallet, member, date, note), (s, ctx) =>
         {
             var lang = Lang(s); var cur = Cur(s);
             var a = Resolve.Amount(s, amount);
             var cat = Resolve.Category(s, category, type);
-            var w = string.IsNullOrWhiteSpace(wallet) ? null : Resolve.Wallet(s, wallet);
-            var mem = string.IsNullOrWhiteSpace(member) ? null : Resolve.Member(s, member);
+            var walletId = Resolve.EffectiveWallet(s, wallet);   // W41: the same ids the fingerprint used
+            var memberId = Resolve.EffectiveMember(s, member);
             var d = Resolve.Date(date, ledger.Today);
-            var tx = ledger.Core.AddTx(s, new TxInput { Type = type, Amount = a, CatId = cat.Id, WalletId = w?.Id, MemberId = mem?.Id, Date = d, Note = note })!;
+            var tx = ledger.Core.AddTx(s, new TxInput { Type = type, Amount = a, CatId = cat.Id, WalletId = walletId, MemberId = memberId, Date = d, Note = note })!;
             ctx.Created("tx", tx.Id);
             var bal = WafraService.WalletBalance(s, tx.WalletId);
             var data = new
@@ -142,16 +152,16 @@ public sealed class WriteTools(LedgerStore ledger)
         [Description(RequestIdHelp)] string? requestId = null)
         => Output.Run(() => ledger.Write("add_transfer", requestId,
             s => Canon("add_transfer", ("amount", Dec(Resolve.Amount(s, amount))), ("from", WalletId(s, fromWallet)), ("to", WalletId(s, toWallet)),
-                ("date", IsoDay(date)), ("note", Exact(note)), ("member", MemberId(s, member))),
-            Raw("add_transfer", amount, fromWallet, toWallet, date, note, member), (s, ctx) =>
+                ("date", IsoDay(date)), ("note", Exact(note)), ("member", Resolve.EffectiveMember(s, member))),
+            Args(amount, fromWallet, toWallet, date, note, member), (s, ctx) =>
         {
             var lang = Lang(s); var cur = Cur(s);
             var a = Resolve.Amount(s, amount);
             var fw = Resolve.Wallet(s, fromWallet); var tw = Resolve.Wallet(s, toWallet);
-            var mem = string.IsNullOrWhiteSpace(member) ? null : Resolve.Member(s, member);
+            var memberId = Resolve.EffectiveMember(s, member);
             var tx = ledger.Core.AddTransfer(s, new TransferInput
             {
-                FromWalletId = fw.Id, ToWalletId = tw.Id, Amount = a, Date = Resolve.Date(date, ledger.Today), Note = note, MemberId = mem?.Id,
+                FromWalletId = fw.Id, ToWalletId = tw.Id, Amount = a, Date = Resolve.Date(date, ledger.Today), Note = note, MemberId = memberId,
             })!;
             ctx.Created("tx", tx.Id);
             var fb = WafraService.WalletBalance(s, fw.Id); var tb = WafraService.WalletBalance(s, tw.Id);
@@ -174,8 +184,8 @@ public sealed class WriteTools(LedgerStore ledger)
         [Description(RequestIdHelp)] string? requestId = null)
         => Output.Run(() => ledger.Write("contribute_to_goal", requestId,
             s => Canon("contribute_to_goal", ("goal", Resolve.Goal(s, goal).Id), ("amount", Dec(Resolve.Amount(s, amount, allowNegative: true))),
-                ("wallet", WalletId(s, wallet)), ("date", IsoDay(date)), ("note", Exact(note))),
-            Raw("contribute_to_goal", goal, amount, wallet, date, note), (s, ctx) =>
+                ("wallet", string.IsNullOrWhiteSpace(wallet) ? Resolve.Goal(s, goal).WalletId ?? "" : WalletId(s, wallet)), ("date", IsoDay(date)), ("note", Exact(note))),
+            Args(goal, amount, wallet, date, note), (s, ctx) =>
         {
             var lang = Lang(s); var cur = Cur(s);
             var g = Resolve.Goal(s, goal);
@@ -215,7 +225,7 @@ public sealed class WriteTools(LedgerStore ledger)
         => Output.Run(() => ledger.Write("record_debt", requestId,
             s => Canon("record_debt", ("person", Exact(person)), ("direction", Resolve.Direction(direction).ToString()), ("amount", Dec(Resolve.Amount(s, amount))),
                 ("date", IsoDay(date)), ("due", string.IsNullOrWhiteSpace(dueDate) ? "" : IsoDay(dueDate)), ("wallet", WalletId(s, wallet)), ("note", Exact(note))),
-            Raw("record_debt", person, direction, amount, date, dueDate, wallet, note), (s, ctx) =>
+            Args(person, direction, amount, date, dueDate, wallet, note), (s, ctx) =>
         {
             var lang = Lang(s); var cur = Cur(s);
             var dir = Resolve.Direction(direction);
@@ -247,8 +257,9 @@ public sealed class WriteTools(LedgerStore ledger)
         [Description(RequestIdHelp)] string? requestId = null)
         => Output.Run(() => ledger.Write("pay_debt", requestId,
             s => Canon("pay_debt", ("debt", DebtId(s, debt)),
-                ("amount", IsAll(amount) ? "all" : Dec(Resolve.Amount(s, amount))), ("date", IsoDay(date)), ("wallet", WalletId(s, wallet))),
-            Raw("pay_debt", debt, amount, date, wallet), (s, ctx) =>
+                ("amount", IsAll(amount) ? "all" : Dec(Resolve.Amount(s, amount))), ("date", IsoDay(date)),
+                ("wallet", string.IsNullOrWhiteSpace(wallet) ? DebtWallet(s, debt) : WalletId(s, wallet))),
+            Args(debt, amount, date, wallet), (s, ctx) =>
         {
             var lang = Lang(s); var cur = Cur(s);
             var d = Resolve.Debt(s, debt);
@@ -281,7 +292,7 @@ public sealed class WriteTools(LedgerStore ledger)
         [Description(RequestIdHelp)] string? requestId = null)
         => Output.Run(() => ledger.Write("set_budget", requestId,
             s => Canon("set_budget", ("category", Resolve.Category(s, category, TxType.Expense).Id), ("amount", IsZero(amount) ? "0" : Dec(Resolve.Amount(s, amount)))),
-            Raw("set_budget", category, amount), (s, ctx) =>
+            Args(category, amount), (s, ctx) =>
         {
             var lang = Lang(s); var cur = Cur(s);
             var cat = Resolve.Category(s, category, TxType.Expense);
@@ -305,7 +316,7 @@ public sealed class WriteTools(LedgerStore ledger)
         "It never touches records created in the app.")]
     public CallToolResult UndoLastWrite([Description(RequestIdHelp)] string? requestId = null)
         => Output.Run(() => ledger.Write("undo_last_write", requestId,
-            _ => Canon("undo_last_write", ("key", requestId ?? Guid.NewGuid().ToString("N"))), Raw("undo_last_write", requestId), (s, ctx) =>
+            _ => Canon("undo_last_write", ("key", requestId ?? Guid.NewGuid().ToString("N"))), Args(requestId), (s, ctx) =>
         {
             var lang = Lang(s);
             var j = ctx.Journal;
@@ -329,17 +340,13 @@ public sealed class WriteTools(LedgerStore ledger)
     {
         var e = LedgerStore.Entity(s, r.Kind, r.Id);
         if (e is null) { yield return $"{r.Kind} {r.Id} no longer exists in the ledger"; yield break; }
-        if (r.Kind == "categoryBudget")
-        {
-            var c = (Category)e;
-            if (c.Deleted) yield return $"category {r.Id} was deleted";
-            else if (entry.Set is decimal set && c.Budget != set)
-                yield return $"category {r.Id} budget is now {Money.Format(c.Budget, WafraService.Cur(s))}, not the {Money.Format(set, WafraService.Cur(s))} the MCP set";
-            yield break;
-        }
         if (e.Deleted) { yield return $"{r.Kind} {r.Id} was already deleted (device {Dev(e)})"; yield break; }
+        if (r.Kind == "categoryBudget" && entry.Set is decimal set && ((Category)e).Budget != set)
+            yield return $"category {r.Id} budget is now {Money.Format(((Category)e).Budget, WafraService.Cur(s))}, not the {Money.Format(set, WafraService.Cur(s))} the MCP set";
+        // W21: full sync version (UpdatedAt, DeviceId), for budgets too (changed away and back is still a later user decision).
+        // Records journaled before review 3 have no device: compare UpdatedAt only for those.
         var known = LedgerStore.LastKnownVersion(j, r.Kind, r.Id) ?? r;
-        if (e.UpdatedAt.UtcTicks != known.Version || !string.Equals(e.DeviceId ?? "", known.Device ?? "", StringComparison.Ordinal))
+        if (e.UpdatedAt.UtcTicks != known.Version || (!string.IsNullOrEmpty(known.Device) && !string.Equals(e.DeviceId ?? "", known.Device, StringComparison.Ordinal)))
             yield return $"{r.Kind} {r.Id} was edited after the MCP wrote it (last change {IsoDate.Stamp(e.UpdatedAt)} by device {Dev(e)})";
         if (r.Kind == "debt")
             foreach (var p in WafraService.Live(s.DebtPayments).Where(p => p.DebtId == r.Id))
@@ -358,6 +365,9 @@ public sealed class WriteTools(LedgerStore ledger)
         try { return Resolve.Debt(s, debt).Id; }
         catch (ToolError) { return Resolve.Debt(s, debt, includeClosed: true).Id; }
     }
+
+    private static string DebtWallet(WafraState s, string debt) =>
+        WafraService.FindAny(s.Debts, DebtId(s, debt))?.WalletId ?? "";
 
     private static bool IsAll(string? amount) => Resolve.Norm(amount) is "all" or "full" or "كامل" or "كل" or "الكل";
     private static bool IsZero(string? amount) => Money.NormalizeDigits(amount ?? "").Trim() is "0" or "0.0" or "0.00" or "0.000";

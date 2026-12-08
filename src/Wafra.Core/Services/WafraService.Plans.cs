@@ -185,6 +185,7 @@ public sealed partial class WafraService
                 if (r.RemainingCount is int rc0 && rc0 <= 0) { r.Active = false; break; }
                 if (r.Variable) { r.NextDate = NextOccurrence(r.Freq, r.Day, r.NextDate); continue; } // never auto-posted (see LogVariableIncome)
                 var id = "rec_" + r.Id + "_" + r.NextDate.ToIso();
+                var created = false;
                 try
                 {
                     if (r.Kind == RecurringKind.Goal)
@@ -200,6 +201,7 @@ public sealed partial class WafraService
                                 RecurringId = r.Id, Created = NowStamp(),
                             });
                             posted.Add(new PostedRecurring(gt.Id, gt.Date, gt.Amount, null, gt));
+                            created = true;
                         }
                     }
                     else if (FindAny(state.Tx, id) is null)
@@ -210,6 +212,7 @@ public sealed partial class WafraService
                             WalletId = r.WalletId, MemberId = r.MemberId, RecurringId = r.Id,
                         })!;
                         posted.Add(new PostedRecurring(tx.Id, tx.Date, tx.Amount, tx, null));
+                        created = true;
                     }
                 }
                 catch (DomainException e)
@@ -217,7 +220,9 @@ public sealed partial class WafraService
                     r.Active = false; r.PausedReason = e.Code; // do NOT advance: the occurrence is retried after re-activation
                     break;
                 }
-                if (r.RemainingCount is int rc) { r.RemainingCount = rc - 1; if (rc - 1 <= 0) r.Active = false; }
+                // W38: one owner of installment consumption. Only a post created here consumes one; an occurrence that already has a
+                // record (live or deleted) was settled by whoever created it or by the merge (ReconcileRecurringCursors): skipped free.
+                if (created && r.RemainingCount is int rc) { r.RemainingCount = rc - 1; if (rc - 1 <= 0) r.Active = false; }
                 r.NextDate = NextOccurrence(r.Freq, r.Day, r.NextDate);
             }
             if (changed) { Touch(state, r); anyChanged = true; }

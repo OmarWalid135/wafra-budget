@@ -114,3 +114,32 @@ The JS suite ran in the reviewer's environment: 261/261.
 **Release verdict (reviewer):**
 - **Play closed test, SMS off:** conditional GO with disposable ledgers only, pending W32 and W33. Check the upload-signed AAB for restricted permissions and keep FCM off while W34 is open. **Host (review-3):** the CI `android` job now also builds the Play **AAB** and fails if its base manifest declares any SMS/MMS/WAP-push or exact-alarm permission. The protobuf manifest's permission strings are listed with `unzip | tr | grep`, so no bundletool download is needed, and a sanity assertion requires POST_NOTIFICATIONS to be found. Verified locally on Debug AABs: the Play AAB lists DUMP (profile installer receiver), INTERNET, POST_NOTIFICATIONS, RECEIVE_BOOT_COMPLETED, VIBRATE; the `-p:WafraSms=true` AAB adds RECEIVE_SMS (and BROADCAST_SMS on the receiver) and is correctly flagged. The CI step runs on the upload's Release AAB; the signing in CI uses the debug key, but permissions do not depend on signing.
 - **Sideload SMS APK:** NO-GO for real bank SMS until W31 is fixed. Acceptance test: deliver an SMS while the app is opening, enter a manual expense during reload, kill the process, and after restart both entries exist exactly once.
+
+## Review 4: ChatGPT re-review, commit 5dd06ac (2026-12-09)
+
+**Verdicts on earlier findings:**
+
+| ID | Verdict |
+|---|---|
+| W18 | Fixed |
+| W19 | Fixed |
+| W20 | Fixed |
+| W21 | Partial: budget undo skipped the version check. **Fixed (review-4):** budgets now also compare (UpdatedAt, DeviceId); test 40→55→40 refuses undo |
+| W26 | Fixed |
+| W29 | Fixed |
+| W31 | Fixed |
+| W32 | Fixed |
+| W33 | Partial (remaining gap: W38, fixed in review-4) |
+| W34 | Fixed |
+| W35 | Fixed |
+| W36 | Partial: once the 50,000-hash cap evicts a key it can run again, but docs promised unconditional expiry. **Fixed (review-4):** guarantee documented exactly in docs/MCP.md and every write tool (last 10,000 keys replayed; next 50,000 refused with err_request_expired; older untracked, clients must not reuse keys). Opaque keys have no sound unconditional rule |
+| W37 | Fixed |
+
+**New findings:**
+
+| ID | Sev | Owner | Finding | Fix direction | Status |
+|---|---|---|---|---|---|
+| W38 | high | Core | A finite schedule can end one payment early: the merge charges an already-posted occurrence (the 15th) once, then catch-up meets that existing post, creates nothing but decrements again, finishes on the 22nd and omits the 29th | One owner of installment consumption: once reconciliation has charged an existing occurrence, catch-up advances past it without decrementing | Fixed (review-4). `CatchUpRecurring` consumes an installment only when it creates the post; an occurrence that already has a record (live or deleted) is skipped for free, since whoever created it or the merge (`ReconcileRecurringCursors`) already settled its count. ReviewFixTests.ExistingOccurrenceAdvancesWithoutPosting now expects the count unchanged. Tests: Review4Tests.W38_* (both merge orders, with and without reopen between catch-ups: exactly 8, 15, 22, 29, then inactive) |
+| W39 | high | MCP | Upgrading a ledger from a28497f could re-execute a committed keyed write: old request ids lived only in journal entries and the new receipts list loaded empty | Backfill receipts on load under the file lock; never re-execute a legacy key | Fixed (review-4): legacy keyed entries become legacy receipts under the file lock; same-argument retry replays, different arguments refused with the original op id; test with a hand-built prior-format ledger |
+| W40 | medium | Core | A migrated legacy check-in (random id, Tx.Occurrence) and a canonical confirmation `rec_<rule>_<occ>` from another offline device both survive the merge (matched by id): two incomes for one occurrence | Reconcile live variable-income confirmations by (RecurringId, Occurrence) after the merge and in Migrate; keep one deterministically, tombstone the other with a fresh version | Fixed (review-4). `ReconcileVariableConfirmations` runs after every merge/restore and in Migrate. Per (rule, occurrence) group with more than one live income tx that includes the canonical id: keep the canonical id with the receipt (amount, date, wallet, member, note) of the newest member by CompareVersion; tombstone the rest; changed records get a fresh version so the result propagates; the content is the same whichever device merges first. Groups without a canonical tx (two check-ins from an old build, possibly genuine partial receipts) are left alone. Tests: Review4Tests.W40_* (both directions × which receipt is newer, wallet credited once, propagation back, Migrate single-ledger case) |
+| W41 | medium | MCP | The fingerprint hashed omitted wallet/member as empty while posting used the defaults, so naming the defaults on retry booked twice | Resolve effective wallet and member once for both fingerprint and posting | Fixed (review-4): resolved once like Core (goal/debt writes use their own wallet); test omitted then explicit = one posting |

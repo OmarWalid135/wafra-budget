@@ -374,6 +374,7 @@ public sealed partial class WafraService
             if (string.IsNullOrEmpty(r.WalletId)) r.WalletId = cashId;
         }
         MigrateLegacyCheckIns(state);
+        ReconcileVariableConfirmations(state, DateTimeOffset.UtcNow); // W40 (single-ledger safety)
         state.Version = StateVersion;
         return state;
     }

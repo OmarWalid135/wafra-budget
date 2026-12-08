@@ -57,6 +57,8 @@ public sealed class RequestKey
     public string RawFp { get; set; } = "";
     public string Op { get; set; } = "";
     public string Ts { get; set; } = "";
+    /// <summary>W39: receipt backfilled from a pre-review-3 journal entry; only its legacy (lossy) fingerprint is known.</summary>
+    public bool Legacy { get; set; }
 }
 
 /// <summary>
@@ -259,8 +261,9 @@ public sealed class LedgerStore
     /// A DomainException/ToolError from the fingerprint or the mutation aborts without saving anything.
     /// </summary>
     /// <param name="typedFingerprint">Canonical fingerprint of the RESOLVED request (amount values, ids, ISO dates, exact notes).</param>
-    /// <param name="rawFingerprint">Fingerprint of the exact arguments (trim + NFC only); used when the typed one can't be resolved any more.</param>
-    public ToolOutput Write(string tool, string? requestId, Func<WafraState, string> typedFingerprint, string rawFingerprint,
+    /// <param name="rawArgs">The exact arguments in the tool's fixed order: give the raw fingerprint (trim + NFC; used when the typed one
+    /// can't be resolved any more) and the legacy pre-review-3 fingerprint (W39 upgrade check).</param>
+    public ToolOutput Write(string tool, string? requestId, Func<WafraState, string> typedFingerprint, string?[] rawArgs,
         Func<WafraState, WriteContext, ToolOutput> mutate)
     {
         if (!AllowWrite)
@@ -272,7 +275,9 @@ public sealed class LedgerStore
         {
             using var _ = AcquireFileLock();
             var (state, journal) = LoadAll();
+            BackfillLegacyReceipts(journal);
             var now = Core.Clock.Now.ToUniversalTime();
+            var rawFingerprint = WriteTools.Raw(tool, rawArgs);
             string fp;
 
             if (requestId is not null)
@@ -281,6 +286,16 @@ public sealed class LedgerStore
                 if (key is not null)
                 {
                     if (Age(key.Ts, now) > Options.RequestRetention) throw Expired(requestId);
+                    if (key.Legacy)
+                    {
+                        // W39: written before review 3. The old fingerprint folded case/spaces/digits, so it can only show the
+                        // arguments DIFFER; a match is treated as the same request. Either way the write is never executed again.
+                        if (key.Tool != tool || key.Fp != WriteTools.LegacyFingerprint(tool, rawArgs))
+                            throw new ToolError($"requestId \"{requestId}\" was already used (op {key.Op}, {key.Ts}, {key.Tool}, recorded by an earlier " +
+                                "Wafra.Mcp version) and its arguments can't be proven equal to this call. Nothing was written. " +
+                                $"Original operation id: {key.Op}. Check list_transactions; use a new requestId for a different write.");
+                        return Replay(journal.Entries.FirstOrDefault(e => e.Op == key.Op), key, "same requestId (recorded by an earlier Wafra.Mcp version)");
+                    }
                     string? typed;
                     try { typed = typedFingerprint(state); }
                     catch (Exception e) when (e is ToolError or DomainException) { typed = null; }
@@ -324,6 +339,25 @@ public sealed class LedgerStore
             return result;
         }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>
+    /// W39: journals written before review 3 kept requestIds only inside Entries. Under the file lock, every retained keyed entry
+    /// without a receipt gets one (Legacy = true, Fp = the entry's old fingerprint); it is saved with the next write.
+    /// </summary>
+    internal static int BackfillLegacyReceipts(McpJournal j)
+    {
+        var known = j.Requests.Select(r => r.RequestId).ToHashSet(StringComparer.Ordinal);
+        var added = 0;
+        foreach (var e in j.Entries)
+        {
+            if (e.RequestId is null || known.Contains(e.RequestId)) continue;
+            j.Requests.Add(new RequestKey { RequestId = e.RequestId, Tool = e.Tool, Fp = e.Fingerprint, RawFp = "", Op = e.Op, Ts = e.Ts, Legacy = true });
+            known.Add(e.RequestId);
+            added++;
+        }
+        if (added > 0) j.Requests = j.Requests.OrderBy(r => r.Ts, StringComparer.Ordinal).ToList();
+        return added;
     }
 
     private static TimeSpan Age(string ts, DateTimeOffset now) =>

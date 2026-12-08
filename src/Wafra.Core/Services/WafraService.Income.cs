@@ -134,6 +134,61 @@ public sealed partial class WafraService
         }
     }
 
+    /// <summary>
+    /// W40: at most one live confirmation per (variable rule, occurrence). Merge matches by id, so a legacy check-in (random id,
+    /// Tx.Occurrence) and a canonical one (OccurrenceId) for the same occurrence from two offline devices would both survive. For every
+    /// (RecurringId, occurrence) group with more than one live income tx that includes the canonical id: the canonical tx is kept,
+    /// carrying the receipt (amount/date/wallet/member/note) of the newest member by CompareVersion; every other member is tombstoned.
+    /// Changed records get a fresh version (<paramref name="now"/>, this device) so the result propagates; the content is the same
+    /// whichever device resolves first. Groups without a canonical tx (two check-ins logged by an old build — possibly genuine partial
+    /// receipts) are left alone. Runs after every merge/restore and in Migrate. Returns the number of groups resolved.
+    /// </summary>
+    internal static int ReconcileVariableConfirmations(WafraState s, DateTimeOffset now)
+    {
+        var rules = s.Recurring.Where(r => r is { Variable: true } && IsIncomeSource(r)).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+        if (rules.Count == 0) return 0;
+        var groups = Live(s.Tx)
+            .Where(t => t.Type == TxType.Income && t.RecurringId is not null && rules.Contains(t.RecurringId))
+            .Select(t => (Tx: t, Occ: ConfirmedOccurrence(t)))
+            .Where(x => x.Occ is not null)
+            .GroupBy(x => (Rule: x.Tx.RecurringId!, Occ: x.Occ!.Value))
+            .Where(g => g.Count() > 1)
+            .ToList();
+        var resolved = 0;
+        foreach (var g in groups)
+        {
+            var items = g.Select(x => x.Tx).ToList();
+            var keep = items.FirstOrDefault(t => t.Id == OccurrenceId(g.Key.Rule, g.Key.Occ));
+            if (keep is null) continue;
+            var newest = items.Aggregate((a, b) => CompareVersion(a, b) >= 0 ? a : b);
+            if (!ReferenceEquals(newest, keep))
+            {
+                keep.Amount = newest.Amount; keep.Date = newest.Date; keep.WalletId = newest.WalletId; keep.MemberId = newest.MemberId;
+                keep.Note = newest.Note; keep.Occurrence = g.Key.Occ;
+                Stamp(s, keep, now);
+            }
+            foreach (var t in items.Where(t => !ReferenceEquals(t, keep))) { t.Deleted = true; Stamp(s, t, now); }
+            resolved++;
+        }
+        return resolved;
+    }
+
+    /// <summary>The occurrence a variable-income tx confirms: Tx.Occurrence, else the date in a canonical rec_&lt;rule&gt;_&lt;date&gt; id.</summary>
+    private static DateOnly? ConfirmedOccurrence(Tx t)
+    {
+        if (t.Occurrence is DateOnly o) return o;
+        var prefix = "rec_" + t.RecurringId + "_";
+        return t.Id.StartsWith(prefix, StringComparison.Ordinal) && IsoDate.TryParse(t.Id[prefix.Length..], out var d) ? d : null;
+    }
+
+    /// <summary>Static version stamp (Touch without an instance clock): strictly increasing per record.</summary>
+    private static void Stamp(WafraState s, SyncEntity e, DateTimeOffset now)
+    {
+        now = now.ToUniversalTime();
+        e.UpdatedAt = now > e.UpdatedAt ? now : e.UpdatedAt.AddTicks(1);
+        e.DeviceId = s.Settings?.DeviceId ?? "";
+    }
+
     private static DateOnly LegacyOccurrence(Recurring r, DateOnly date)
     {
         DateOnly occ;
