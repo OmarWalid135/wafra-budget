@@ -108,10 +108,44 @@ public sealed partial class WafraService
     /// <summary>Deep link of a variable-income check-in: wafra://income/&lt;ruleId&gt;?occurrence=yyyy-MM-dd (briefing + notification).</summary>
     public static string IncomeCheckLink(string ruleId, DateOnly occurrence) => "wafra://income/" + ruleId + "?occurrence=" + occurrence.ToIso();
 
-    /// <summary>W32: true when the occurrence's check-in (tx id OccurrenceId, live, linked to the rule) exists. Its Date (the day the
-    /// money arrived) can be any day.</summary>
-    public static bool VariableIncomeReceived(WafraState s, Recurring r, DateOnly occurrence) =>
-        Find(s.Tx, OccurrenceId(r.Id, occurrence)) is { } t && t.RecurringId == r.Id;
+    /// <summary>W32: true when a live income tx linked to the rule confirms the occurrence: id OccurrenceId(rule, occurrence) or
+    /// Tx.Occurrence == occurrence (legacy check-ins, see MigrateLegacyCheckIns). Its Date (the day the money arrived) can be any day.</summary>
+    public static bool VariableIncomeReceived(WafraState s, Recurring r, DateOnly occurrence)
+    {
+        if (Find(s.Tx, OccurrenceId(r.Id, occurrence)) is { } t && t.RecurringId == r.Id) return true;
+        return Live(s.Tx).Any(x => x.RecurringId == r.Id && x.Type == TxType.Income && x.Occurrence == occurrence);
+    }
+
+    /// <summary>
+    /// Migrate step: check-ins logged before occurrence ids (income tx linked to a variable rule, id not rec_&lt;rule&gt;_&lt;date&gt;,
+    /// no Occurrence) get Tx.Occurrence = the occurrence their date belonged to: monthly → the occurrence in tx.Date's month;
+    /// weekly/biweekly → the nearest occurrence (a tie → the earlier one); never before StartsOn. Deterministic and only fills
+    /// nulls, so it does not Touch (every device derives the same value; ids and versions stay unchanged).
+    /// </summary>
+    internal static void MigrateLegacyCheckIns(WafraState s)
+    {
+        var rules = s.Recurring.Where(r => r is { Variable: true } && IsIncomeSource(r)).ToDictionary(r => r.Id, StringComparer.Ordinal);
+        if (rules.Count == 0) return;
+        foreach (var t in s.Tx)
+        {
+            if (t is null || t.Occurrence is not null || t.Type != TxType.Income || t.RecurringId is null) continue;
+            if (!rules.TryGetValue(t.RecurringId, out var r) || t.Id.StartsWith("rec_" + r.Id + "_", StringComparison.Ordinal)) continue;
+            t.Occurrence = LegacyOccurrence(r, t.Date);
+        }
+    }
+
+    private static DateOnly LegacyOccurrence(Recurring r, DateOnly date)
+    {
+        DateOnly occ;
+        if (r.Freq == RecurrenceFreq.Monthly) occ = OccurrenceInMonth(date.Year, date.Month, r.Day);
+        else
+        {
+            var next = FirstOccurrence(r.Freq, r.Day, date, r.Anchor);
+            var prev = next.AddDays(r.Freq == RecurrenceFreq.Biweekly ? -14 : -7);
+            occ = next == date || IsoDate.DaysBetween(prev, date) > IsoDate.DaysBetween(date, next) ? next : prev;
+        }
+        return r.StartsOn is DateOnly so && occ < so ? FirstOccurrence(r.Freq, r.Day, so, r.Anchor) : occ;
+    }
 
     /// <summary>True when the date is an occurrence of the rule's schedule (and not before its StartsOn).</summary>
     public static bool IsOccurrence(Recurring r, DateOnly d) =>
@@ -177,15 +211,15 @@ public sealed partial class WafraService
             return AddTx(s, new TxInput
             {
                 Id = id, Type = TxType.Income, Amount = amount, CatId = r.CatId, WalletId = wallet, MemberId = member, Note = note ?? r.Note,
-                Date = date, RecurringId = r.Id, Source = TxSources.Manual,
+                Date = date, RecurringId = r.Id, Source = TxSources.Manual, Occurrence = occurrence,
             })!;
         if (old.RecurringId != r.Id) throw Fail(ErrorCodes.Recurring);
         var a = Amount(s, amount);
         var w = walletId is null && !old.Deleted && GetWallet(s, old.WalletId) is not null ? old.WalletId : WalletOrDefault(s, wallet);
         var n = note is null && !old.Deleted ? old.Note : CleanText(note ?? r.Note);
-        if (!old.Deleted && old.Amount == a && old.WalletId == w && old.Date == date && old.Note == n) return old; // no-op
+        if (!old.Deleted && old.Amount == a && old.WalletId == w && old.Date == date && old.Note == n && old.Occurrence == occurrence) return old; // no-op
         old.Deleted = false; old.Type = TxType.Income; old.Amount = a; old.WalletId = w; old.Date = date; old.Note = n;
-        old.CatId = r.CatId; old.Source = TxSources.Manual;
+        old.CatId = r.CatId; old.Source = TxSources.Manual; old.Occurrence = occurrence;
         Touch(s, old);
         return old;
     }

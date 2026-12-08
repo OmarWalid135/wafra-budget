@@ -204,6 +204,9 @@ public sealed class Tx : SyncEntity
     public string? Source { get; set; }
     /// <summary>PendingCapture id when the transaction came from a bank SMS.</summary>
     public string? CaptureId { get; set; }
+    /// <summary>The variable-income occurrence this check-in confirms (W32; with RecurringId). Set by LogVariableIncome and, for
+    /// check-ins logged before occurrence ids existed, by Migrate. Ids never change (merge stability).</summary>
+    public DateOnly? Occurrence { get; set; }
 }
 
 public static class TxSources

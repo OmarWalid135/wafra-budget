@@ -36,6 +36,8 @@ public sealed class TxInput
     /// <summary>TxSources value; default "recurring" when RecurringId is set, else "manual".</summary>
     public string? Source { get; set; }
     public string? CaptureId { get; set; }
+    /// <summary>Variable-income occurrence confirmed (only with RecurringId; see LogVariableIncome).</summary>
+    public DateOnly? Occurrence { get; set; }
 }
 
 /// <summary>null = unchanged.</summary>

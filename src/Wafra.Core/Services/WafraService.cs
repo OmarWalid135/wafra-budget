@@ -373,6 +373,7 @@ public sealed partial class WafraService
             if (r is null) continue;
             if (string.IsNullOrEmpty(r.WalletId)) r.WalletId = cashId;
         }
+        MigrateLegacyCheckIns(state);
         state.Version = StateVersion;
         return state;
     }
@@ -525,6 +526,7 @@ public sealed partial class WafraService
             Note = CleanText(input.Note), Date = date, Created = NowStamp(),
             RecurringId = string.IsNullOrEmpty(input.RecurringId) ? null : input.RecurringId,
             Source = source, CaptureId = string.IsNullOrEmpty(input.CaptureId) ? null : input.CaptureId,
+            Occurrence = string.IsNullOrEmpty(input.RecurringId) ? null : input.Occurrence,
         };
         return AddRecord(state, state.Tx, tx);
     }

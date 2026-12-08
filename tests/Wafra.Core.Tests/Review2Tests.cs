@@ -328,6 +328,42 @@ public sealed class Review2Tests : TestBase
     }
 
     [Fact]
+    public void W32_LegacyCheckInStillConfirmsItsOccurrenceAfterUpgrade()
+    {
+        var s = Fresh();
+        var fl = Core.AddRecurring(s, new RecurringInput { Type = TxType.Income, CatId = "cat_freelance", Amount = 400, Freq = RecurrenceFreq.Monthly, Day = 9,
+            Variable = true, StartDate = D("2026-11-01"), WalletId = "w_bank" }, D("2026-11-01"));
+        var wk = Core.AddRecurring(s, new RecurringInput { Type = TxType.Income, CatId = "cat_business", Amount = 50, Freq = RecurrenceFreq.Weekly, Day = 1,
+            Variable = true, StartDate = D("2026-11-01"), WalletId = "w_bank" }, D("2026-11-01"));
+        // shapes written by the previous build: random id, RecurringId set, Source manual, no occurrence
+        s.Tx.Add(new Tx { Id = "tx_legacy_fl", Type = TxType.Income, Amount = 380, CatId = "cat_freelance", WalletId = "w_bank", Date = D("2026-12-09"),
+            RecurringId = fl.Id, Source = TxSources.Manual, MemberId = s.Settings.CurrentMemberId, UpdatedAt = Clock.Now, DeviceId = "old" });
+        s.Tx.Add(new Tx { Id = "tx_legacy_wk", Type = TxType.Income, Amount = 40, CatId = "cat_business", WalletId = "w_bank", Date = D("2026-12-09"),
+            RecurringId = wk.Id, Source = TxSources.Manual, MemberId = s.Settings.CurrentMemberId, UpdatedAt = Clock.Now, DeviceId = "old" });
+        var json = Snap(s);
+        Assert.DoesNotContain("\"occurrence\"", json);
+
+        var up = WafraService.Migrate(WafraJson.DeserializeState(json));
+        var legacy = up.Tx.Single(t => t.Id == "tx_legacy_fl");
+        Assert.Equal((D("2026-12-09"), "old"), (legacy.Occurrence!.Value, legacy.DeviceId)); // filled without touching the version
+        Assert.Equal(D("2026-12-07"), up.Tx.Single(t => t.Id == "tx_legacy_wk").Occurrence);     // Wednesday → nearest Monday
+        var day = D("2026-12-10");
+        Assert.Empty(WafraService.VariableIncomeDue(up, day));
+        Assert.DoesNotContain(Core.TodayBriefing(up, day), b => b.TitleKey == BriefingKeys.IncomeCheck);
+        up.Settings.Notifications!.Enabled = true;
+        Assert.DoesNotContain(Core.NotificationPlan(up, new DateTimeOffset(2026, 12, 9, 8, 0, 0, TimeSpan.FromHours(3)), days: 3).Items,
+            i => i.Kind == "income");
+        // Migrate is idempotent; the next month is still asked
+        Assert.Equal(Snap(up), Snap(WafraService.Migrate(WafraJson.DeserializeState(Snap(up)))));
+        Assert.Equal(D("2027-01-09"), Assert.Single(WafraService.VariableIncomeDue(up, D("2027-01-10")), x => x.Rule.Id == fl.Id).Occurrence);
+
+        // new check-ins record their occurrence too (round-trips as "occurrence")
+        var t = Core.LogVariableIncome(up, fl.Id, D("2027-01-09"), 300m, D("2027-01-12"));
+        Assert.Equal(D("2027-01-09"), t.Occurrence);
+        Assert.Matches(@"""occurrence""\s*:\s*""2027-01-09""", Snap(up)); // indentation-agnostic
+    }
+
+    [Fact]
     public void W32_EarlyReceiptAndMonthlyLegacyMapping()
     {
         var s = Fresh();
