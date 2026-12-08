@@ -88,6 +88,52 @@ export function shake(el) {
   try { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); } catch (e) { /* ignore */ }
 }
 
+/** Guided tour: viewport rect of the first element matching selector (scrolled into view), or null. */
+export function rectOf(selector) {
+  try {
+    const el = document.querySelector(selector);
+    if (!el) return null;
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return null;
+    return { x: r.left, y: r.top, w: r.width, h: r.height, vw: window.innerWidth, vh: window.innerHeight };
+  } catch (e) { return null; }
+}
+
+/**
+ * Hardware keyboard for an AmountField (wizard/setup amounts). Listens on the field's wrapper element only, so it
+ * never clashes with the QuickAdd keypad. Keys: 0-9, Arabic-Indic/Persian digits, '.', ',', '٫', Backspace,
+ * Delete (clear), '-' (sign), Enter (done), Escape (close). Returns a handle for amountKeysOff.
+ */
+export function amountKeys(el, dotnetRef) {
+  if (!el) return;
+  amountKeysOff(el);
+  const h = function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = (e.target && e.target.tagName) || '';
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return;
+    let m = null;
+    if (e.key === 'Enter') m = 'done';
+    else if (e.key === 'Escape') m = 'close';
+    else if (e.key === 'Delete') m = 'clear';
+    else {
+      m = mapKey(e);
+      if (m === '-') m = '±';
+      if (m && !/^([0-9]|\.|back|±)$/.test(m)) m = null;
+    }
+    if (!m) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dotnetRef.invokeMethodAsync('OnAmountKey', m);
+  };
+  el.__wafraAmt = h;
+  el.addEventListener('keydown', h);
+}
+
+export function amountKeysOff(el) {
+  try { if (el && el.__wafraAmt) { el.removeEventListener('keydown', el.__wafraAmt); el.__wafraAmt = null; } } catch (e) { /* ignore */ }
+}
+
 export function focusEl(el) {
-  try { el.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  try { if (el) el.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
 }

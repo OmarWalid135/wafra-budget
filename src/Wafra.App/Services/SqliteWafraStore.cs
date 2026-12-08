@@ -35,8 +35,13 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
     private SQLiteAsyncConnection? _db;
     private string? _blockedReason; // W03: non-null = writes refused until ResetAsync
 
-    /// <summary>Never raised: one app process owns the database (no second writer like a browser tab).</summary>
-    public event Action? ExternalChange { add { } remove { } }
+    /// <summary>
+    /// Raised only by <see cref="RaiseExternalChange"/>: after a headless writer in this process (the Android SMS
+    /// receiver while no WebView was alive) saved, so a live AppState reloads instead of overwriting that save.
+    /// </summary>
+    public event Action? ExternalChange;
+
+    public void RaiseExternalChange() => ExternalChange?.Invoke();
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(StateRow))]
     public SqliteWafraStore() : this(Path.Combine(FileSystem.AppDataDirectory, DatabaseFileName)) { }
@@ -117,6 +122,11 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
         {
             _gate.Release();
         }
+#if WAFRA_SMS
+        // SPEC v4 C: the SMS receiver may run with the app closed; it filters senders with this small cache
+        // (sender IDs only, no message content) instead of loading the whole state for every SMS.
+        SmsAllowlistCache.Write(Wafra.Core.WafraService.SmsAllowlist(s));
+#endif
     }
 
     /// <summary>

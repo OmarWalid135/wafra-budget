@@ -1,0 +1,139 @@
+@* Big, friendly amount entry in the keypad style (no OS keyboard): tap the value, then use the 3×4 pad.
+   Value is a plain invariant number string ("1250.5"; "-20" when AllowNegative). Respects the currency's decimals. *@
+@inject Loc L
+@inject IPlatformServices Platform
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+@* keydown is handled by wafra.js amountKeys on this wrapper (digits, Arabic digits, '.', '٫', Backspace, Enter, Escape) *@
+<div class="wz-amount" @ref="_el">
+    <button type="button" @ref="_btn" class="wz-amt @(Value.Length == 0 ? "placeholder" : "") @(_active ? "active" : "")" dir="ltr"
+            aria-label="@($"{Label}: {(Value.Length == 0 ? L["wz_tap_amount"] : L.Money(Parse() ?? 0m))}")"
+            aria-expanded="@(_active ? "true" : "false")" aria-keyshortcuts="0 1 2 3 4 5 6 7 8 9 . Backspace Enter Escape" @onclick="Toggle">
+        @(Value.Length == 0 ? (Placeholder ?? L.Placeholder0) : Value)
+    </button>
+    @if (_active)
+    {
+        <div class="wz-pad" dir="ltr" role="group" aria-label="@L["keypad"]">
+            @foreach (var k in Keys)
+            {
+                <button type="button" class="key @(k is "back" or "±" ? "key-fn" : "")" aria-label="@(k == "back" ? L["key_back"] : k)" @onclick="() => PressAsync(k)">
+                    @(k == "back" ? "⌫" : k)
+                </button>
+            }
+            <button type="button" class="key key-save" style="grid-column: 1 / -1" @onclick="Toggle">@L["done"]</button>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string Value { get; set; } = "";
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public bool AllowNegative { get; set; }
+    /// <summary>Opens the pad immediately (first field of a step).</summary>
+    [Parameter] public bool StartOpen { get; set; }
+
+    private bool _active;
+    private bool _started;
+    private bool _focusPending;
+    private ElementReference _el, _btn;
+    private IJSObjectReference? _js;
+    private DotNetObjectReference<AmountField>? _ref;
+
+    private string[] Keys => AllowNegative
+        ? ["7", "8", "9", "4", "5", "6", "1", "2", "3", "±", "0", ".", "back"]
+        : ["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "back"];
+
+    protected override void OnParametersSet()
+    {
+        if (!_started) { _started = true; _active = StartOpen; }
+    }
+
+    private void Toggle() { _active = !_active; if (_active) _focusPending = true; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                _js = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Wafra.UI/js/wafra.js");
+                _ref = DotNetObjectReference.Create(this);
+                await _js.InvokeVoidAsync("amountKeys", _el, _ref);
+                if (_active) _focusPending = true;
+            }
+            if (_focusPending && _js is not null)
+            {
+                _focusPending = false;
+                await _js.InvokeVoidAsync("focusEl", _btn); // so typed keys reach this field
+            }
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException or TaskCanceledException or NotSupportedException) { /* prerender / no JS */ }
+    }
+
+    /// <summary>Hardware keyboard (from wafra.js): digits open the pad if closed; Enter = Done; Escape = close.</summary>
+    [JSInvokable]
+    public async Task OnAmountKey(string k)
+    {
+        switch (k)
+        {
+            case "done":
+            case "close":
+                if (!_active) return;
+                _active = false;
+                break;
+            case "clear":
+                _active = true;
+                if (Value.Length > 0) { Value = ""; await ValueChanged.InvokeAsync(""); }
+                break;
+            default:
+                if (k == "±" && !AllowNegative) return;
+                _active = true;
+                await PressAsync(k, haptic: false);
+                break;
+        }
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { if (_js is not null) { await _js.InvokeVoidAsync("amountKeysOff", _el); await _js.DisposeAsync(); } }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException or TaskCanceledException or ObjectDisposedException) { }
+        _ref?.Dispose();
+    }
+
+    private decimal? Parse() =>
+        decimal.TryParse(Value, System.Globalization.NumberStyles.AllowDecimalPoint | System.Globalization.NumberStyles.AllowLeadingSign,
+            System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
+
+    private async Task PressAsync(string k) => await PressAsync(k, haptic: true);
+
+    private async Task PressAsync(string k, bool haptic)
+    {
+        if (haptic) Platform.Haptic();
+        var v = Value;
+        var neg = v.StartsWith('-');
+        var body = neg ? v[1..] : v;
+        switch (k)
+        {
+            case "back": body = body.Length > 0 ? body[..^1] : body; break;
+            case "±": neg = !neg; break;
+            case ".":
+                if (body.Contains('.') || L.Decimals == 0) return;
+                body = body.Length == 0 ? "0." : body + ".";
+                break;
+            default:
+                var dot = body.IndexOf('.');
+                if (dot >= 0 && body.Length - dot - 1 >= L.Decimals) return; // excess precision
+                if (body.Replace(".", "").Length >= 12) return;
+                body = body == "0" ? k : body + k;
+                break;
+        }
+        var nv = (neg && body.Length > 0 ? "-" : "") + body;
+        if (nv == Value) return;
+        Value = nv;
+        await ValueChanged.InvokeAsync(nv);
+    }
+}

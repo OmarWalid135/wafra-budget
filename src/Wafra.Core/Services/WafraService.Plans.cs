@@ -6,8 +6,17 @@ public sealed partial class WafraService
     private static DateOnly OccurrenceInMonth(int y, int m, int day) => new(y, m, Math.Min(day, DateTime.DaysInMonth(y, m)));
 
     /// <summary>First occurrence ≥ from. Monthly keeps the anchor day and clamps to month end.</summary>
-    public static DateOnly FirstOccurrence(RecurrenceFreq freq, int day, DateOnly from)
+    public static DateOnly FirstOccurrence(RecurrenceFreq freq, int day, DateOnly from) => FirstOccurrence(freq, day, from, null);
+
+    /// <summary>First occurrence ≥ from. Biweekly: Anchor ± 14·k (no anchor → the first Day-weekday ≥ from).</summary>
+    public static DateOnly FirstOccurrence(RecurrenceFreq freq, int day, DateOnly from, DateOnly? anchor)
     {
+        if (freq == RecurrenceFreq.Biweekly)
+        {
+            var a = anchor ?? FirstOccurrence(RecurrenceFreq.Weekly, day, from);
+            var diff = IsoDate.DaysBetween(a, from);
+            return diff <= 0 ? a.AddDays(diff / 14 * 14) : a.AddDays((diff + 13) / 14 * 14);
+        }
         if (freq == RecurrenceFreq.Weekly) return from.AddDays(((day - IsoDate.DayOfWeek(from)) % 7 + 7) % 7);
         var cand = OccurrenceInMonth(from.Year, from.Month, day);
         if (cand >= from) return cand;
@@ -18,15 +27,16 @@ public sealed partial class WafraService
     public static DateOnly NextOccurrence(RecurrenceFreq freq, int day, DateOnly date)
     {
         if (freq == RecurrenceFreq.Weekly) return date.AddDays(7);
+        if (freq == RecurrenceFreq.Biweekly) return date.AddDays(14);
         var n = new DateOnly(date.Year, date.Month, 1).AddMonths(1);
         return OccurrenceInMonth(n.Year, n.Month, day);
     }
 
     private static void CheckRecurringShape(RecurrenceFreq? freq, int day)
     {
-        if (freq is not (RecurrenceFreq.Monthly or RecurrenceFreq.Weekly)) throw Fail(ErrorCodes.Recurring);
+        if (freq is not (RecurrenceFreq.Monthly or RecurrenceFreq.Weekly or RecurrenceFreq.Biweekly)) throw Fail(ErrorCodes.Recurring);
         if (freq == RecurrenceFreq.Monthly && (day < 1 || day > 31)) throw Fail(ErrorCodes.Recurring);
-        if (freq == RecurrenceFreq.Weekly && (day < 0 || day > 6)) throw Fail(ErrorCodes.Recurring);
+        if (freq != RecurrenceFreq.Monthly && (day < 0 || day > 6)) throw Fail(ErrorCodes.Recurring);
     }
 
     private static int? CheckCount(int? n)
@@ -37,9 +47,15 @@ public sealed partial class WafraService
 
     public static IEnumerable<Recurring> ActiveRecurring(WafraState state) => Live(state.Recurring).Where(r => r.Active);
 
+    /// <summary>Income sources never count toward Limits.FreeRecurring (the free quota is for bills/expenses and goal deposits).</summary>
+    public static bool IsIncomeSource(Recurring r) => r.Kind == RecurringKind.Tx && r.Type == TxType.Income;
+
+    /// <summary>Active rules that count toward Limits.FreeRecurring (everything except income sources).</summary>
+    public static int LimitedRecurringCount(WafraState state) => ActiveRecurring(state).Count(r => !IsIncomeSource(r));
+
     private void RecurringLimitCheck(WafraState state)
     {
-        if (ActiveRecurring(state).Count() >= Limits.FreeRecurring && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
+        if (LimitedRecurringCount(state) >= Limits.FreeRecurring && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
     }
 
     /// <summary>
@@ -51,16 +67,23 @@ public sealed partial class WafraService
 
     private Recurring AddRecurringCore(WafraState state, RecurringInput input, DateOnly? today, bool skipLimit)
     {
-        if (!skipLimit) RecurringLimitCheck(state);
         var kind = input.Kind == RecurringKind.Goal ? RecurringKind.Goal : RecurringKind.Tx;
+        var income = kind == RecurringKind.Tx && input.Type == TxType.Income;
+        if (!skipLimit && !income) RecurringLimitCheck(state);
+        if (input.Variable && !income) throw Fail(ErrorCodes.Recurring);
         var start = input.StartDate ?? today ?? Today;
-        var day = input.Day ?? (input.Freq == RecurrenceFreq.Weekly ? IsoDate.DayOfWeek(start) : start.Day);
+        var day = input.Freq == RecurrenceFreq.Biweekly && input.Anchor is DateOnly an && input.Day is null ? IsoDate.DayOfWeek(an)
+            : input.Day ?? (input.Freq is RecurrenceFreq.Weekly or RecurrenceFreq.Biweekly ? IsoDate.DayOfWeek(start) : start.Day);
         CheckRecurringShape(input.Freq, day);
+        var anchor = input.Freq == RecurrenceFreq.Biweekly ? input.Anchor ?? FirstOccurrence(RecurrenceFreq.Weekly, day, start)
+            : input.Freq == RecurrenceFreq.Weekly ? input.Anchor : null;
+        if (anchor is DateOnly ad && IsoDate.DayOfWeek(ad) != day) throw Fail(ErrorCodes.Recurring);
         var r = new Recurring
         {
             Id = string.IsNullOrEmpty(input.Id) ? Uid() : input.Id, Kind = kind, Amount = Amount(state, input.Amount),
             Note = CleanText(input.Note), Freq = input.Freq!.Value, Day = day, WalletId = WalletOrDefault(state, input.WalletId),
-            NextDate = FirstOccurrence(input.Freq!.Value, day, start), RemainingCount = CheckCount(input.RemainingCount), Active = true,
+            NextDate = FirstOccurrence(input.Freq!.Value, day, start, anchor), RemainingCount = CheckCount(input.RemainingCount), Active = true,
+            Anchor = anchor, Variable = input.Variable,
         };
         if (kind == RecurringKind.Goal)
         {
@@ -82,7 +105,7 @@ public sealed partial class WafraService
     public Recurring UpdateRecurring(WafraState state, string id, RecurringPatch patch, DateOnly? today = null)
     {
         var r = Find(state.Recurring, id) ?? throw Fail(ErrorCodes.NotFound);
-        if (patch.Active == true && !r.Active) RecurringLimitCheck(state);
+        if (patch.Active == true && !r.Active && !IsIncomeSource(r)) RecurringLimitCheck(state);
         var amount = patch.Amount is decimal a ? Amount(state, a) : r.Amount;
         var note = patch.Note is not null ? CleanText(patch.Note) : r.Note;
         var freq = patch.Freq ?? r.Freq;
@@ -99,14 +122,21 @@ public sealed partial class WafraService
             CheckTypeCat(state, type, catId);
         }
         CheckRecurringShape(freq, day);
+        var variable = patch.Variable ?? r.Variable;
+        if (variable && !(r.Kind == RecurringKind.Tx && type == TxType.Income)) throw Fail(ErrorCodes.Recurring);
+        if (IsIncomeSource(r) && type == TxType.Expense && active && !HasPro(state) && LimitedRecurringCount(state) >= Limits.FreeRecurring)
+            throw Fail(ErrorCodes.ProRequired);
+        DateOnly? anchor = freq == RecurrenceFreq.Monthly ? null : patch.Anchor ?? (freq == r.Freq && day == r.Day ? r.Anchor : null);
+        if (freq == RecurrenceFreq.Biweekly) anchor ??= FirstOccurrence(RecurrenceFreq.Weekly, day, today ?? Today);
+        if (anchor is DateOnly ad && IsoDate.DayOfWeek(ad) != day) throw Fail(ErrorCodes.Recurring);
         // Re-activating a rule paused by a posting failure (W07) keeps NextDate, so the missed occurrence is caught up.
         var resumingPaused = active && !r.Active && r.PausedReason is not null;
-        var reschedule = freq != r.Freq || day != r.Day || (active && !r.Active && !resumingPaused);
+        var reschedule = freq != r.Freq || day != r.Day || anchor != r.Anchor || (active && !r.Active && !resumingPaused);
         r.Amount = amount; r.Note = note; r.Freq = freq; r.Day = day; r.Active = active; r.WalletId = walletId;
-        r.RemainingCount = remaining; r.Type = type; r.CatId = catId; r.MemberId = memberId;
+        r.RemainingCount = remaining; r.Type = type; r.CatId = catId; r.MemberId = memberId; r.Anchor = anchor; r.Variable = variable;
         if (active) r.PausedReason = null;
         if (r.RemainingCount == 0) r.Active = false;
-        if (reschedule) r.NextDate = FirstOccurrence(r.Freq, r.Day, today ?? Today);
+        if (reschedule) r.NextDate = FirstOccurrence(r.Freq, r.Day, today ?? Today, r.Anchor);
         Touch(state, r);
         return r;
     }
@@ -140,6 +170,7 @@ public sealed partial class WafraService
             {
                 changed = true;
                 if (r.RemainingCount is int rc0 && rc0 <= 0) { r.Active = false; break; }
+                if (r.Variable) { r.NextDate = NextOccurrence(r.Freq, r.Day, r.NextDate); continue; } // never auto-posted (see LogVariableIncome)
                 var id = "rec_" + r.Id + "_" + r.NextDate.ToIso();
                 try
                 {

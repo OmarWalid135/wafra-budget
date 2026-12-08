@@ -5,6 +5,20 @@
     <!-- CFBundleIdentifier / CFBundleShortVersionString / CFBundleVersion / CFBundleDisplayName and
          MinimumOSVersion (15.0) are injected at build time from Wafra.App.csproj
          (ApplicationId, ApplicationDisplayVersion, ApplicationVersion, ApplicationTitle, SupportedOSPlatformVersion). -->
+    <!-- SPEC v4 C: wafra:// deep links (Shortcuts "Open URL" wafra://sms?sender=..&text=.., notification links). -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.wafra.app</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>wafra</string>
+            </array>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+        </dict>
+    </array>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>UIDeviceFamily</key>

@@ -1,0 +1,61 @@
+@* One income source row: name, schedule, whose, expected vs. received this month; edit / pause / delete. *@
+@inject AppState App
+@inject Loc L
+@{
+    var x = Row;
+    var r = Rule;
+    var c = App.Cat(x.CatId);
+    var subs = new List<string>();
+    if (r is not null) subs.Add(L.Schedule(r.Freq, r.Day));
+    else subs.Add(L["income_unlinked"]);
+    if (x.Variable) subs.Add(L["income_variable_tag"]);
+    if (App.Members.Count > 1 && !string.IsNullOrEmpty(x.MemberId)) subs.Add(App.MemberName(x.MemberId));
+    if (r is { Active: false }) subs.Add(L["income_paused"]);
+    var pct = x.Expected > 0 ? Math.Min(100m, x.Received * 100m / x.Expected) : (x.Received > 0 ? 100m : 0m);
+}
+<div class="rec-row income-row @(r is { Active: false } ? "inactive" : "") @(Focused ? "focused" : "")" data-id="@x.RecurringId">
+    <button type="button" class="tx-row" disabled="@(r is null)" @onclick="OnEdit">
+        <span class="cat-ico" aria-hidden="true">@(c?.Icon ?? "💰")</span>
+        <span class="tx-main">
+            <span class="tx-title">@x.Name</span>
+            <span class="tx-sub">@string.Join(" · ", subs)</span>
+        </span>
+        <span class="income-amounts">
+            <Amt Value="x.Received" Class="tx-amt pos" />
+            @if (x.Expected > 0)
+            {
+                <span class="tx-sub">@L.T("income_of_expected", ("x", L.Money(x.Expected)))</span>
+            }
+        </span>
+    </button>
+    @if (x.Expected > 0)
+    {
+        <Bar Pct="pct" />
+    }
+    @if (r is not null)
+    {
+        <div class="row-actions">
+            <label class="switch">
+                <input type="checkbox" role="switch" class="income-active" checked="@r.Active" @onchange="ToggleAsync" />
+                <span class="switch-ui" aria-hidden="true"></span>
+                <span class="switch-label">@L["active"]</span>
+            </label>
+            <ConfirmButton Label="@L["delete"]" Class="ghost danger-txt" OnConfirm='() => App.ActAsync(s => App.Core.DeleteRecurring(s, r.Id), L["deleted"])' />
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IncomeSourceRow Row { get; set; } = default!;
+    [Parameter] public Recurring? Rule { get; set; }
+    [Parameter] public bool Focused { get; set; }
+    [Parameter] public EventCallback OnEdit { get; set; }
+
+    private Task ToggleAsync(ChangeEventArgs e)
+    {
+        var on = e.Value is true;
+        var id = Rule!.Id;
+        return App.ActAsync(s => App.Core.UpdateRecurring(s, id, new RecurringPatch { Active = on }, App.Today),
+            on ? L["income_resumed"] : L["income_paused_toast"]);
+    }
+}

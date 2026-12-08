@@ -33,6 +33,9 @@ public sealed class TxInput
     /// <summary>Default: Settings.CurrentMemberId.</summary>
     public string? MemberId { get; set; }
     public string? RecurringId { get; set; }
+    /// <summary>TxSources value; default "recurring" when RecurringId is set, else "manual".</summary>
+    public string? Source { get; set; }
+    public string? CaptureId { get; set; }
 }
 
 /// <summary>null = unchanged.</summary>
@@ -97,6 +100,10 @@ public sealed class RecurringInput
     /// <summary>null = forever.</summary>
     public int? RemainingCount { get; set; }
     public string? LoanId { get; set; }
+    /// <summary>Biweekly: a date the schedule passes through (default: the first Day-weekday ≥ StartDate). Weekly: optional.</summary>
+    public DateOnly? Anchor { get; set; }
+    /// <summary>Income only: variable/irregular source (Amount = expected per month, never auto-posted).</summary>
+    public bool Variable { get; set; }
 }
 
 public sealed class RecurringPatch
@@ -112,6 +119,8 @@ public sealed class RecurringPatch
     public string? MemberId { get; set; }
     /// <summary>Set to null = forever.</summary>
     public Opt<int?> RemainingCount { get; set; }
+    public DateOnly? Anchor { get; set; }
+    public bool? Variable { get; set; }
 }
 
 public sealed class GoalInput

@@ -36,3 +36,9 @@ Thumbs.db
 # --- Wafra Pro signing keys (W12): NEVER commit ---
 *.pem
 *.key
+
+# --- Firebase client config (v4 notifications): injected by CI from GitHub Secrets, never committed ---
+google-services.json
+GoogleService-Info.plist
+# APNs auth key (.p8) stays in the owner's Apple/Firebase accounts only
+*.p8

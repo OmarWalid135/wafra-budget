@@ -332,6 +332,7 @@ public class ProOverrideTests : TestBase
         core.AddGoal(s, new GoalInput { Name = "A", Target = 10 });
         core.AddGoal(s, new GoalInput { Name = "B", Target = 10 });
         Throws(ErrorCodes.ProRequired, () => core.AddGoal(s, new GoalInput { Name = "C", Target = 10 }));
+        core.AddWallet(s, new WalletInput { Name = "Zain" });
         Throws(ErrorCodes.ProRequired, () => core.AddWallet(s, new WalletInput { Name = "CliQ" }));
         // a verified code still unlocks Pro when the override says no
         core.ActivateProAsync(s, TestProCode).GetAwaiter().GetResult();
@@ -345,6 +346,7 @@ public class ProOverrideTests : TestBase
         var on = false;
         var core = new WafraService(Clock, null, () => on);
         var s = Fresh();
+        core.AddWallet(s, new WalletInput { Name = "W3" });
         Throws(ErrorCodes.ProRequired, () => core.AddWallet(s, new WalletInput { Name = "X" }));
         on = true;
         Assert.NotNull(core.AddWallet(s, new WalletInput { Name = "X" }));

@@ -40,3 +40,90 @@ bdi.num { direction: ltr; }
 
 /* signed Pro codes are long */
 .pro-card .code { overflow-wrap: anywhere; word-break: break-all; }
+
+/* ---------------- Guided tour (coach marks) ---------------- */
+.tour { position: fixed; inset: 0; z-index: 90; }
+.tour-dim { position: absolute; inset: 0; background: rgb(0 0 0 / .6); }
+.tour-hole {
+  position: absolute; border-radius: 16px; pointer-events: none;
+  box-shadow: 0 0 0 9999px rgb(0 0 0 / .6), 0 0 0 3px var(--primary);
+  transition: left 200ms, top 200ms, width 200ms, height 200ms;
+}
+.tour-bubble {
+  position: absolute; inset-inline: 16px; max-inline-size: 420px; margin-inline: auto;
+  background: var(--surface); color: var(--text); border-radius: 18px; padding: 16px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / .3); display: flex; flex-direction: column; gap: 8px;
+}
+.tour-bubble:not(.above):not(.below), .tour-dim + .tour-bubble { top: 50%; transform: translateY(-50%); }
+.tour-title { margin: 0; font-size: 1.15rem; }
+.tour-body { margin: 0; color: var(--muted); }
+.tour-progress { display: flex; gap: 5px; }
+.tour-progress span { flex: 1; block-size: 4px; border-radius: 4px; background: var(--border); }
+.tour-progress span.on { background: var(--primary); }
+.tour-nav { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.tour-nav .btn:first-child { margin-inline-end: auto; }
+@media (prefers-reduced-motion: reduce) { .tour-hole { transition: none; } }
+
+/* ---------------- Setup wizard ---------------- */
+.wz-progress { block-size: 6px; border-radius: 6px; background: var(--border); overflow: hidden; }
+.wz-progress > span { display: block; block-size: 100%; background: var(--primary); transition: inline-size 200ms; }
+.wz-steps { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); }
+.wz-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.wz-row.on { border-color: var(--primary); background: var(--primary-soft); }
+.wz-row .grow { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: 2px; }
+.wz-row .sub { font-size: .8rem; color: var(--muted); }
+.wz-amt {
+  min-inline-size: 120px; min-block-size: 48px; font-size: 1.15rem; font-weight: 700; text-align: end;
+  border: 1px solid var(--border); border-radius: 12px; padding: 6px 12px; background: var(--surface-2); color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.wz-amt.placeholder { color: var(--muted); font-weight: 500; }
+.wz-amt.active { border-color: var(--primary); outline: 2px solid var(--primary-soft); }
+.wz-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.wz-pad .key { min-block-size: 54px; font-size: 1.3rem; }
+.wz-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.wz-day { inline-size: 76px; }
+
+/* ---------------- Setup checklist (Home) ---------------- */
+.checklist .cl-item { display: flex; align-items: center; gap: 10px; inline-size: 100%; padding: 10px 4px; background: none; border: 0; color: inherit; text-align: start; font: inherit; cursor: pointer; }
+.checklist .cl-item + .cl-item { border-block-start: 1px solid var(--border); }
+.checklist .cl-check { inline-size: 24px; block-size: 24px; border-radius: 999px; border: 2px solid var(--border); display: grid; place-items: center; flex: none; font-size: .8rem; }
+.checklist .cl-item.done .cl-check { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.checklist .cl-item.done .cl-label { color: var(--muted); text-decoration: line-through; }
+.checklist .cl-label { flex: 1; }
+
+/* ---------------- Notifications settings ---------------- */
+.weekday-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.weekday-chips .chip { min-inline-size: 44px; justify-content: center; }
+.reminder { display: flex; flex-direction: column; gap: 8px; padding-block: 10px; }
+.reminder + .reminder { border-block-start: 1px solid var(--border); }
+.reminder-head { display: flex; align-items: center; gap: 8px; }
+.reminder-head input[type=time] { flex: none; }
+.reminder-head .grow { flex: 1; min-inline-size: 0; }
+.time-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.checklist .cl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ---------------- Bank SMS capture ---------------- */
+.badge.sms { background: var(--primary-soft); color: var(--primary); font-size: .7rem; font-weight: 700; padding: 1px 6px; border-radius: 6px; letter-spacing: .02em; }
+.kp-capture { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 4px; font-size: .9rem; }
+.chip.suggested:not(.selected) { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.remember-prompt { position: fixed; inset-inline: 12px; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 70; max-inline-size: 520px; margin-inline: auto; box-shadow: 0 10px 30px rgb(0 0 0 / .25); }
+.remember-prompt .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.capture-row { display: flex; flex-direction: column; gap: 8px; padding-block: 10px; }
+.capture-row + .capture-row { border-block-start: 1px solid var(--border); }
+.capture-head { display: flex; align-items: center; gap: 8px; }
+.capture-head .grow { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
+.sms-sample { font-family: ui-monospace, monospace; font-size: .85rem; }
+.steps { margin: 0; padding-inline-start: 22px; display: flex; flex-direction: column; gap: 10px; }
+.review-card { display: flex; align-items: center; gap: 10px; inline-size: 100%; text-align: start; font: inherit; color: inherit; cursor: pointer; }
+.review-card.link-reset { background: none; border: 0; padding: 0; }
+
+/* ---------------- Income sources ---------------- */
+.stat-btn { all: unset; display: contents; cursor: pointer; }
+.stat-btn:focus-visible > .stat { outline: 2px solid var(--primary); outline-offset: 2px; }
+.income-breakdown .kv, .kv { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding-block: 6px; }
+.income-breakdown .kv + .kv { border-block-start: 1px solid var(--border); }
+.income-amounts { display: flex; flex-direction: column; align-items: flex-end; }
+.income-row.focused, .income-check.focused { box-shadow: inset 0 0 0 2px var(--primary); border-radius: 12px; }
+.income-check .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.wz-income { margin-block: 8px; }

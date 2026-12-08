@@ -38,6 +38,8 @@ public enum RecurrenceFreq
 {
     [JsonStringEnumMemberName("monthly")] Monthly,
     [JsonStringEnumMemberName("weekly")] Weekly,
+    /// <summary>Every 14 days from Recurring.Anchor (Day = the anchor's weekday).</summary>
+    [JsonStringEnumMemberName("biweekly")] Biweekly,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<DebtDirection>))]
@@ -62,7 +64,46 @@ public enum AssetKind
 public enum GoalStatus { Done, OnTrack, Behind, NoDeadline }
 
 /// <summary>Briefing kinds (JS: 'safe' | 'bill' | 'debt' | 'budget' | 'goal' | 'posted'; C# only: RecurringPaused, KindKey 'recurring_paused').</summary>
-public enum BriefingKind { Safe, Bill, Debt, Budget, Goal, Posted, RecurringPaused }
+public enum BriefingKind { Safe, Bill, Debt, Budget, Goal, Posted, RecurringPaused, Income }
 
 /// <summary>Ordered most urgent first (JS: 'high' | 'med' | 'low').</summary>
 public enum Severity { High = 0, Med = 1, Low = 2 }
+
+// ================================================================ bank SMS capture
+[JsonConverter(typeof(JsonStringEnumConverter<CaptureDirection>))]
+public enum CaptureDirection
+{
+    /// <summary>Money left the account (expense).</summary>
+    [JsonStringEnumMemberName("debit")] Debit,
+    /// <summary>Money arrived (income).</summary>
+    [JsonStringEnumMemberName("credit")] Credit,
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<CaptureStatus>))]
+public enum CaptureStatus
+{
+    [JsonStringEnumMemberName("pending")] Pending,
+    [JsonStringEnumMemberName("approved")] Approved,
+    [JsonStringEnumMemberName("dismissed")] Dismissed,
+    /// <summary>Added automatically by an auto rule (TxId set). UndoAutoCapture returns it to Pending.</summary>
+    [JsonStringEnumMemberName("auto")] Auto,
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<CaptureMode>))]
+public enum CaptureMode
+{
+    /// <summary>Suggest the rule's category; the user confirms.</summary>
+    [JsonStringEnumMemberName("ask")] Ask,
+    /// <summary>Create the transaction immediately (with an Undo notification).</summary>
+    [JsonStringEnumMemberName("auto")] Auto,
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<CaptureMatch>))]
+public enum CaptureMatch
+{
+    [JsonStringEnumMemberName("equals")] Equals,
+    [JsonStringEnumMemberName("contains")] Contains,
+}
+
+/// <summary>IngestSms outcome. StatusKey (see SmsIngestResult) gives the snake_case string.</summary>
+public enum SmsIngestStatus { IgnoredSender, IgnoredUnparsed, Duplicate, Pending, AutoAdded }

@@ -15,6 +15,10 @@ internal static class LocStringsExtra
         ["recurring_paused"] = "Paused: couldn’t post automatically. Switch it on again after fixing it",
         // W04
         ["store_conflict"] = "Updated in another tab. Tap Reload to see the latest data.",
+        // free tier: 3 wallets / 6 recurring / 2 members / 2 goals / 3 debts / 0 assets
+        ["pro_f1"] = "Unlimited wallets, goals, debts and recurring items (free: 3 wallets, 2 goals, 3 debts, 6 recurring)",
+        ["pro_f3"] = "Household: more than 2 members",
+        ["pro_desc"] = "Unlimited wallets, goals, debts, 3+ members, assets, CSV",
         ["err_retry_stale"] = "Your data changed since then, so that retry was cancelled. Please repeat the action.",
         // W05
         ["currency_locked"] = "The currency is locked because you already have entries. Changing it would relabel your history and change its decimals. To use another currency, export a backup and start fresh.",
@@ -35,6 +39,9 @@ internal static class LocStringsExtra
         ["brief_recurring_paused"] = "«{name}» موقوف، ما قدرنا نسجّله بتاريخ {date}: {reason} صلّحه وشغّله مرة ثانية.",
         ["recurring_paused"] = "موقوف: ما قدرنا نسجّله تلقائياً. شغّله مرة ثانية بعد ما تصلّحه",
         ["store_conflict"] = "انحدّثت البيانات من تبويب ثاني. اضغط «إعادة تحميل» لتشوف آخر نسخة.",
+        ["pro_f1"] = "محافظ وأهداف وديون وعناصر متكررة بلا حدود (المجاني: ٣ محافظ، هدفين، ٣ ديون، ٦ متكررة)",
+        ["pro_f3"] = "العائلة: أكثر من فردين",
+        ["pro_desc"] = "محافظ وأهداف وديون بلا حدود، ٣ أفراد وأكثر، الأصول، CSV",
         ["err_retry_stale"] = "بياناتك تغيّرت من وقتها، فألغينا إعادة المحاولة. كرّر العملية لو سمحت.",
         ["currency_locked"] = "العملة مقفلة لأنه عندك حركات مسجّلة. تغييرها بيغيّر تسمية سجلّك وعدد الخانات العشرية. لتستخدم عملة ثانية، صدّر نسخة احتياطية وابدأ من جديد.",
         ["restore_pro_note"] = "استرجاع النسخة الاحتياطية ما بيرجّع Pro: أدخل رمز Pro مرة ثانية بعد الاسترجاع.",

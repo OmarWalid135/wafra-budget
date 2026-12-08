@@ -1,0 +1,70 @@
+@* "Did you receive <name>?" for variable income sources whose latest occurrence has no income logged yet:
+   one tap "Yes, log X" (amount editable), "Not yet" hides it for this session. Home + Income sources page. *@
+@inject AppState App
+@inject Loc L
+
+@foreach (var (rule, occ) in Due)
+{
+    var r = rule;
+    var o = occ;
+    var name = App.IncomeSourceName(r);
+    var focused = Focus == r.Id;
+    <section class="card income-check @(focused ? "focused" : "")" data-id="@r.Id" @key="r.Id" aria-labelledby="@("ic-" + r.Id)">
+        <p id="@("ic-" + r.Id)" class="tx-title">💰 @L.T("income_check_q", ("n", name))</p>
+        <p class="muted small">@L.T("income_check_sub", ("d", L.DateShort(o)))</p>
+        @if (_editing.Contains(r.Id))
+        {
+            <AmountField Value="@AmountText(r, o)" ValueChanged="v => _amounts[r.Id] = v" Label="@L["amount"]" StartOpen="true" />
+        }
+        <div class="btn-row">
+            <button type="button" class="btn small primary income-yes" disabled="@_busy" @onclick="() => LogAsync(r, o)">
+                ✓ @L.T("income_check_yes", ("x", L.Money(Amount(r, o))))
+            </button>
+            @if (!_editing.Contains(r.Id))
+            {
+                <button type="button" class="btn small ghost income-edit" @onclick="() => _editing.Add(r.Id)">✏️ @L["income_check_other"]</button>
+            }
+            <button type="button" class="btn small ghost income-later" @onclick="() => App.SnoozeIncomeCheck(r.Id, o)">@L["income_check_later"]</button>
+        </div>
+    </section>
+}
+
+@code {
+    /// <summary>Highlight (and open the amount editor of) this source, e.g. from wafra://income/&lt;id&gt;.</summary>
+    [Parameter] public string? Focus { get; set; }
+
+    private bool _busy;
+    private readonly HashSet<string> _editing = new();
+    private readonly Dictionary<string, string> _amounts = new();
+
+    private List<(Recurring Rule, DateOnly Occurrence)> Due =>
+        App.Safe(() => WafraService.VariableIncomeDue(App.State, App.Today), new List<(Recurring Rule, DateOnly Occurrence)>())
+            .Where(x => !App.IncomeCheckSnoozed(x.Rule.Id, x.Occurrence)).ToList();
+
+    protected override void OnParametersSet()
+    {
+        if (Focus is not null) _editing.Add(Focus);
+    }
+
+    private string AmountText(Recurring r, DateOnly o) => _amounts.TryGetValue(r.Id, out var v) ? v : L.PlainNum(App.ExpectedPerOccurrence(r, o));
+
+    private decimal Amount(Recurring r, DateOnly o) =>
+        _amounts.TryGetValue(r.Id, out var v) && decimal.TryParse(v, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d
+            : App.ExpectedPerOccurrence(r, o);
+
+    private async Task LogAsync(Recurring r, DateOnly o)
+    {
+        var amount = Amount(r, o);
+        if (amount <= 0) { App.ShowError("err_amount"); return; }
+        _busy = true;
+        try
+        {
+            // log on today when it is still in the occurrence's period, else on the occurrence date
+            var date = r.Freq == RecurrenceFreq.Monthly && (o.Year != App.Today.Year || o.Month != App.Today.Month) ? o : App.Today;
+            var res = await App.ActAsync(s => App.Core.LogVariableIncome(s, r.Id, amount, date),
+                L.T("income_logged", ("x", L.Money(amount)), ("n", App.IncomeSourceName(r))));
+            if (res != ActResult.Rejected) { _editing.Remove(r.Id); _amounts.Remove(r.Id); }
+        }
+        finally { _busy = false; }
+    }
+}

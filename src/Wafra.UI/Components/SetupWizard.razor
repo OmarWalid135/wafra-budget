@@ -1,0 +1,669 @@
+@* v4 Setup wizard (replaces the old 3-step onboarding). 8 steps, each skippable, progress bar, resumes after the app is
+   closed (Settings.SetupProgress via WafraService.MarkSetupStep, saved after every step):
+   1 language → 2 currency → 3 wallets (+ balances) → 4 income → 5 fixed bills → 6 household → 7 first goal →
+   8 reminders (explains first; the OS permission is only requested here, never on step 1) → Done → Home + guided tour.
+   OnlyStep: re-run a single step from the Home checklist (wafra://setup/income …); it closes after that step. *@
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@inject NavigationManager Nav
+@inject ISmsCaptureService Sms
+
+<section class="onboarding setup-wizard">
+    <div class="ob-inner">
+        @if (!_done)
+        {
+            <div class="wz-steps">
+                <span>@L.T("wz_step_x", ("n", Index + 1), ("total", Steps.Count))</span>
+                @if (OnlyStep is not null)
+                {
+                    <button type="button" class="link-btn" @onclick="CloseAsync">@L["close"]</button>
+                }
+            </div>
+            <div class="wz-progress" role="progressbar" aria-valuemin="0" aria-valuemax="@Steps.Count" aria-valuenow="@(Index + 1)"
+                 aria-label="@L.T("wz_step_x", ("n", Index + 1), ("total", Steps.Count))">
+                <span style="inline-size:@(((Index + 1) * 100 / Steps.Count).ToString(CultureInfo.InvariantCulture))%"></span>
+            </div>
+        }
+
+        @if (_done)
+        {
+            <div class="ob-logo" aria-hidden="true">🎉</div>
+            <h1 class="ob-title">@L["wz_done_title"]</h1>
+            <p class="ob-sub">@L["wz_done_sub"]</p>
+            <button type="button" class="btn primary block big wz-go" disabled="@_busy" @onclick="GoHomeAsync">@L["wz_go_home"]</button>
+        }
+        else
+        {
+            switch (Current)
+            {
+                case SetupSteps.Language:
+                    <div class="ob-logo" aria-hidden="true"><img src="_content/Wafra.UI/icon.svg" alt="" width="72" height="72" /></div>
+                    <h1 class="ob-title">@L["wz_lang_title"]</h1>
+                    <p class="ob-sub">@L["wz_lang_sub"]</p>
+                    <p class="field-label">@L["choose_language"]</p>
+                    <div class="ob-choices">
+                        <button type="button" class="choice @(L.Lang == "ar" ? "selected" : "")" aria-pressed="@(L.Lang == "ar" ? "true" : "false")" lang="ar" @onclick='() => App.SetLangAsync("ar")'>
+                            <strong>العربية</strong><span>واجهة عربية</span>
+                        </button>
+                        <button type="button" class="choice @(L.Lang == "en" ? "selected" : "")" aria-pressed="@(L.Lang == "en" ? "true" : "false")" lang="en" @onclick='() => App.SetLangAsync("en")'>
+                            <strong>English</strong><span>English interface</span>
+                        </button>
+                    </div>
+                    @if (OnlyStep is null)
+                    {
+                        <button type="button" class="btn ghost block wz-demo" disabled="@_busy" @onclick="DemoAsync">@L["wz_try_demo"]</button>
+                    }
+                    break;
+
+                case SetupSteps.Currency:
+                    <h1 class="ob-title">@L["wz_cur_title"]</h1>
+                    <p class="ob-sub">@L["wz_cur_sub"]</p>
+                    @if (!App.CanChangeCurrency)
+                    {
+                        <p class="muted small currency-locked">🔒 @L["currency_locked"]</p>
+                    }
+                    <div class="ob-choices" role="radiogroup" aria-label="@L["currency"]">
+                        @foreach (var c in AppState.Currencies)
+                        {
+                            <button type="button" role="radio" aria-checked="@(App.Currency == c ? "true" : "false")" disabled="@(!App.CanChangeCurrency)"
+                                    class="choice row @(App.Currency == c ? "selected" : "")" @onclick="() => SetCurrencyAsync(c)">
+                                <strong dir="ltr">@c</strong><span>@L["cur_" + c]</span>
+                            </button>
+                        }
+                    </div>
+                    break;
+
+                case SetupSteps.Wallets:
+                    <h1 class="ob-title">@L["wz_wallets_title"]</h1>
+                    <p class="ob-sub">@L["wz_wallets_sub"]</p>
+                    <div class="stack">
+                        @foreach (var w in _wallets)
+                        {
+                            var row = w;
+                            <div class="wz-row @(row.On ? "on" : "")">
+                                <label class="switch">
+                                    <input type="checkbox" role="switch" checked="@row.On" aria-label="@KindLabel(row.Kind)" @onchange="e => row.On = e.Value is true" />
+                                    <span class="switch-ui" aria-hidden="true"></span>
+                                </label>
+                                <span class="grow">
+                                    <span>@AppState.WalletIcon(row.Kind) @KindLabel(row.Kind)</span>
+                                    <span class="sub">@L["wz_balance"]</span>
+                                </span>
+                                @if (row.On)
+                                {
+                                    <AmountField @bind-Value="row.Balance" Label="@KindLabel(row.Kind)" AllowNegative="true" />
+                                }
+                            </div>
+                        }
+                        <button type="button" class="link-btn" @onclick="AddBank">@L["wz_add_bank"]</button>
+                    </div>
+                    break;
+
+                case SmsStep:
+                    <div class="ob-logo" aria-hidden="true">📩</div>
+                    <h1 class="ob-title">@L["wz_sms_title"]</h1>
+                    <p class="ob-sub">@L["wz_sms_sub"]</p>
+                    <p class="muted small center">🔒 @L["sms_privacy"]</p>
+                    @if (Sms.IsSupported)
+                    {
+                        @if (App.State.Settings.SmsCaptureEnabled)
+                        {
+                            <p class="pro-ok" role="status">@L["sms_enabled"]</p>
+                        }
+                        else
+                        {
+                            <button type="button" class="btn primary block wz-sms-allow" disabled="@_busy" @onclick="EnableSmsAsync">@L["wz_sms_allow"]</button>
+                            @if (_smsDenied)
+                            {
+                                <p class="muted small" role="status">@L["sms_permission_denied"]</p>
+                            }
+                        }
+                        <p class="field-label">@L["sms_suggested_senders"]</p>
+                        <div class="chips-row" role="group" aria-label="@L["sms_suggested_senders"]">
+                            @foreach (var p in SmsSenderPresets.All)
+                            {
+                                var preset = p;
+                                var on = App.State.SmsSenders.Any(x => !x.Deleted && x.Enabled && WafraService.NormalizeSender(x.SenderId) == WafraService.NormalizeSender(p.SenderId));
+                                <button type="button" class="chip @(on ? "selected" : "")" aria-pressed="@(on ? "true" : "false")" @onclick="() => ToggleSenderAsync(preset, on)">
+                                    @(L.IsRtl ? preset.DisplayNameAr : preset.DisplayNameEn)
+                                </button>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <SmsIosPanel />
+                    }
+                    break;
+
+                case SetupSteps.Income:
+                    <h1 class="ob-title">@L["wz_income_title"]</h1>
+                    <p class="ob-sub">@L["wz_income_sub"]</p>
+                    @for (var n = 0; n < _incomes.Count; n++)
+                    {
+                        var row = _incomes[n];
+                        var idx = n;
+                        var cat = App.Cat(row.CatId);
+                        <div class="card stack wz-income" @key="row" data-cat="@row.CatId">
+                            <div class="reminder-head">
+                                <span class="grow tx-title">@(cat?.Icon) @(cat is null ? row.CatId : App.CatName(cat))</span>
+                                @if (idx > 0)
+                                {
+                                    <button type="button" class="icon-btn danger-txt wz-income-remove" aria-label="@L["delete"]" @onclick="() => _incomes.Remove(row)"><Icon Name="trash" /></button>
+                                }
+                            </div>
+                            @if (idx > 0 || row.Name.Length > 0)
+                            {
+                                <label class="field">
+                                    <span class="field-label">@L["income_name"]</span>
+                                    <input type="text" maxlength="60" autocomplete="off" class="wz-income-name" placeholder="@L["income_name_ph"]" @bind="row.Name" />
+                                </label>
+                            }
+                            <span class="field-label">@(row.Variable ? L["income_expected_month"] : idx == 0 && row.CatId == "cat_salary" ? L["monthly_salary"] : L["amount"])</span>
+                            <AmountField @bind-Value="row.Amount" Label="@(cat is null ? L["amount"] : App.CatName(cat))" StartOpen="@(idx == 0 && row.Amount.Length == 0 && _incomes.Count == 1)" />
+                            <div class="row2">
+                                <label class="field">
+                                    <span class="field-label">@L["frequency"]</span>
+                                    <select class="wz-income-freq" value="@row.Freq" @onchange="e => SetFreq(row, e)">
+                                        <option value="@RecurrenceFreq.Monthly">@L["monthly"]</option>
+                                        <option value="@RecurrenceFreq.Biweekly">@L["biweekly"]</option>
+                                        <option value="@RecurrenceFreq.Weekly">@L["weekly"]</option>
+                                    </select>
+                                </label>
+                                <label class="field">
+                                    <span class="field-label">@(row.Freq == RecurrenceFreq.Monthly ? L["payday"] : L["day"])</span>
+                                    <select class="wz-day" @bind="row.Day">
+                                        @if (row.Freq == RecurrenceFreq.Monthly)
+                                        {
+                                            @for (var d = 1; d <= 31; d++)
+                                            {
+                                                <option value="@d">@d</option>
+                                            }
+                                        }
+                                        else
+                                        {
+                                            @foreach (var d in L.WeekOrder)
+                                            {
+                                                <option value="@((int)d)">@L.WeekdayName((int)d)</option>
+                                            }
+                                        }
+                                    </select>
+                                </label>
+                            </div>
+                            <label class="switch row-switch">
+                                <span class="tx-main"><span class="tx-title">@L["income_variable"]</span><span class="tx-sub">@L["income_variable_desc"]</span></span>
+                                <input type="checkbox" role="switch" class="wz-income-variable" checked="@row.Variable" @onchange="e => row.Variable = e.Value is true" />
+                                <span class="switch-ui" aria-hidden="true"></span>
+                            </label>
+                            @if (App.ActiveWallets.Count > 1)
+                            {
+                                <label class="field">
+                                    <span class="field-label">@L["wz_income_wallet"]</span>
+                                    <select @bind="row.WalletId">
+                                        @foreach (var w in App.ActiveWallets)
+                                        {
+                                            <option value="@w.Id">@App.WalletLabel(w)</option>
+                                        }
+                                    </select>
+                                </label>
+                            }
+                            @if (App.Members.Count > 1)
+                            {
+                                <label class="field">
+                                    <span class="field-label">@L["income_whose"]</span>
+                                    <select @bind="row.MemberId">
+                                        <option value="">—</option>
+                                        @foreach (var m in App.Members)
+                                        {
+                                            <option value="@m.Id">@m.Name</option>
+                                        }
+                                    </select>
+                                </label>
+                            }
+                        </div>
+                    }
+                    @if (_addingIncome)
+                    {
+                        <p class="field-label">@L["wz_income_pick_type"]</p>
+                        <div class="chips-row" role="group" aria-label="@L["wz_income_pick_type"]">
+                            @foreach (var (key, catId) in AppState.IncomeTypes)
+                            {
+                                var cid = catId;
+                                var c = App.Cat(cid);
+                                if (c is null) continue;
+                                <button type="button" class="chip wz-income-type" data-key="@key" @onclick="() => AddIncome(cid)">@($"{c.Icon} {App.CatName(c)}")</button>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <button type="button" class="link-btn wz-income-add" @onclick="() => _addingIncome = true">+ @L["income_add_another"]</button>
+                    }
+                    @if (App.Members.Count <= 1)
+                    {
+                        <p class="muted small">@L["wz_income_whose_later"]</p>
+                    }
+                    break;
+
+                case SetupSteps.Bills:
+                    <h1 class="ob-title">@L["wz_bills_title"]</h1>
+                    <p class="ob-sub">@L["wz_bills_sub"]</p>
+                    <div class="stack">
+                        @foreach (var b in _bills)
+                        {
+                            var row = b;
+                            <div class="wz-row @(row.On ? "on" : "")" style="flex-wrap:wrap">
+                                <label class="switch">
+                                    <input type="checkbox" role="switch" checked="@row.On" aria-label="@L[row.LabelKey]" @onchange="e => row.On = e.Value is true" />
+                                    <span class="switch-ui" aria-hidden="true"></span>
+                                </label>
+                                <span class="grow"><span>@row.Emoji @L[row.LabelKey]</span></span>
+                                @if (row.On)
+                                {
+                                    <AmountField @bind-Value="row.Amount" Label="@L[row.LabelKey]" />
+                                    <label class="field" style="flex-basis:100%">
+                                        <span class="field-label">@L["wz_bill_day"]</span>
+                                        <select @bind="row.Day" class="wz-day" aria-label="@L["wz_bill_day"]">
+                                            @for (var i = 1; i <= 31; i++)
+                                            {
+                                                <option value="@i">@i</option>
+                                            }
+                                        </select>
+                                    </label>
+                                    @if (row.Key == "loan")
+                                    {
+                                        <label class="field" style="flex-basis:100%">
+                                            <span class="field-label">@L["wz_bill_months"]</span>
+                                            <input type="number" inputmode="numeric" min="1" max="600" dir="ltr" @bind="row.Months" />
+                                        </label>
+                                    }
+                                }
+                            </div>
+                        }
+                        <button type="button" class="link-btn" @onclick="AddLoan">@L["wz_add_loan"]</button>
+                    </div>
+                    break;
+
+                case SetupSteps.Household:
+                    <h1 class="ob-title">@L["wz_house_title"]</h1>
+                    <p class="ob-sub">@L["wz_house_sub"]</p>
+                    <label class="field">
+                        <span class="field-label">@L["wz_your_name"]</span>
+                        <input type="text" maxlength="40" autocomplete="given-name" class="wz-myname" placeholder="@L["wz_me_default"]" @bind="_myName" />
+                    </label>
+                    <label class="field">
+                        <span class="field-label">@L["wz_partner_name"]</span>
+                        <input type="text" maxlength="40" autocomplete="off" @bind="_partnerName" />
+                    </label>
+                    break;
+
+                case SetupSteps.Goal:
+                    <h1 class="ob-title">@L["wz_goal_title"]</h1>
+                    <p class="ob-sub">@L["wz_goal_sub"]</p>
+                    <div class="wz-templates" role="group" aria-label="@L["wz_goal_sub"]">
+                        @foreach (var (key, icon) in GoalTemplates)
+                        {
+                            var name = L[key];
+                            <button type="button" class="choice row @(_goalName == name ? "selected" : "")" aria-pressed="@(_goalName == name ? "true" : "false")"
+                                    @onclick="() => { _goalName = name; _goalIcon = icon; }">
+                                <strong aria-hidden="true">@icon</strong><span>@name</span>
+                            </button>
+                        }
+                    </div>
+                    <label class="field">
+                        <span class="field-label">@L["goal_name"]</span>
+                        <input type="text" maxlength="40" @bind="_goalName" />
+                    </label>
+                    <span class="field-label">@L["target"]</span>
+                    <AmountField @bind-Value="_goalTarget" Label="@L["target"]" />
+                    break;
+
+                case SetupSteps.Notifications:
+                    <div class="ob-logo" aria-hidden="true">🔔</div>
+                    <h1 class="ob-title">@L["wz_notif_title"]</h1>
+                    <p class="ob-sub">@L["wz_notif_sub"]</p>
+                    <p class="field-label">@L["wz_notif_pick"]</p>
+                    <div class="chips-row" role="group" aria-label="@L["wz_notif_pick"]">
+                        @foreach (var p in EntryReminderPresets.All)
+                        {
+                            var on = PresetOn(p.Id);
+                            <button type="button" class="chip @(on ? "selected" : "")" aria-pressed="@(on ? "true" : "false")" @onclick="() => TogglePresetAsync(p.Id)">
+                                @(L[p.LabelKey] + " · ")<bdi dir="ltr">@Loc.TimeText(p.Time)</bdi>
+                            </button>
+                        }
+                    </div>
+                    @if (_permission == true)
+                    {
+                        <p class="pro-ok" role="status">@L["wz_notif_on"]</p>
+                    }
+                    else
+                    {
+                        @if (_permission == false)
+                        {
+                            <p class="muted small" role="status">@L["wz_notif_denied"]</p>
+                        }
+                        <button type="button" class="btn primary block wz-allow" disabled="@_busy" @onclick="AllowAsync">@L["wz_notif_allow"]</button>
+                    }
+                    break;
+            }
+
+            <div class="ob-nav">
+                @if (Index > 0 && OnlyStep is null)
+                {
+                    <button type="button" class="btn ghost wz-back" disabled="@_busy" @onclick="Back">@L["back"]</button>
+                }
+                else
+                {
+                    <span></span>
+                }
+                @if (Current != SetupSteps.Language)
+                {
+                    <button type="button" class="btn ghost wz-skip" disabled="@_busy" @onclick="SkipAsync">@L["skip"]</button>
+                }
+                <button type="button" class="btn primary wz-next" disabled="@_busy" @onclick="NextAsync">
+                    @(Index == Steps.Count - 1 || OnlyStep is not null ? L["wz_finish"] : L["next"])
+                </button>
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    /// <summary>Re-run only this step (a SetupSteps key), e.g. from the Home checklist. null = full wizard.</summary>
+    [Parameter] public string? OnlyStep { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private sealed class WalletRow { public WalletKind Kind; public bool On; public string Balance = ""; }
+    private sealed class BillRow
+    {
+        public string Key = ""; public string LabelKey = ""; public string Emoji = ""; public bool On;
+        public string Amount = ""; public int Day = 1; public int Months = 12;
+    }
+
+    private static readonly (string Key, string Icon)[] GoalTemplates =
+    [
+        ("wz_tpl_emergency", "🛟"), ("wz_tpl_laptop", "💻"), ("wz_tpl_hajj", "🕋"), ("wz_tpl_wedding", "💍"), ("wz_tpl_car", "🚗"),
+    ];
+
+    /// <summary>UI-only optional step after wallets: bank SMS (Android: permission + senders; iOS: Shortcuts guide; web: none).</summary>
+    public const string SmsStep = "sms";
+
+    private bool SmsAvailable => Sms.IsSupported || OperatingSystem.IsIOS();
+
+    private IReadOnlyList<string> Steps => OnlyStep is not null ? [OnlyStep]
+        : SmsAvailable ? SetupSteps.All.SelectMany(k => k == SetupSteps.Wallets ? new[] { k, SmsStep } : new[] { k }).ToList()
+        : SetupSteps.All;
+    private int Index { get; set; }
+    private string Current => Steps[Math.Clamp(Index, 0, Steps.Count - 1)];
+
+    private bool _busy, _done, _smsDenied;
+    private bool? _permission;
+    private List<WalletRow> _wallets = [];
+    /// <summary>Step 4 rows (first = salary). Saved with ApplySetupIncomes (rec_setup_salary, rec_setup_income_&lt;n&gt;).</summary>
+    private sealed class IncomeRow
+    {
+        public string CatId = "cat_salary";
+        public string Name = "";
+        public string Amount = "";
+        public RecurrenceFreq Freq = RecurrenceFreq.Monthly;
+        public int Day = 1;
+        public bool Variable;
+        public string? WalletId;
+        public string? MemberId;
+    }
+    private readonly List<IncomeRow> _incomes = [];
+    private bool _addingIncome;
+
+    private void AddIncome(string catId)
+    {
+        _incomes.Add(new IncomeRow { CatId = catId, Day = App.Today.Day, WalletId = _incomes.FirstOrDefault()?.WalletId,
+            Variable = catId is "cat_freelance" or "cat_business" or "cat_side" });
+        _addingIncome = false;
+    }
+
+    private static void SetFreq(IncomeRow row, ChangeEventArgs e)
+    {
+        var f = Enum.TryParse<RecurrenceFreq>(e.Value?.ToString(), out var x) ? x : RecurrenceFreq.Monthly;
+        if (f == row.Freq) return;
+        row.Freq = f;
+        row.Day = f == RecurrenceFreq.Monthly ? 1 : (int)DayOfWeek.Thursday;
+    }
+    private List<BillRow> _bills = [];
+    private string _myName = "", _partnerName = "";
+    private string _goalName = "", _goalIcon = "🎯", _goalTarget = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        LoadFromState();
+        if (OnlyStep is null)
+        {
+            // resume: first step not completed yet
+            var progress = App.State.Settings.SetupProgress ?? [];
+            var steps = Steps.ToList();
+            var i = steps.FindIndex(k => !progress.Contains(k));
+            Index = i < 0 ? steps.Count - 1 : i;
+        }
+        try { _permission = await App.Notifications.IsPermittedAsync() ? true : null; } catch { _permission = null; }
+    }
+
+    private string KindLabel(WalletKind k) => L["wkind_" + AppState.Key(k)];
+
+    private void LoadFromState()
+    {
+        var s = App.State;
+        // wallets: existing setup-managed wallets, else Cash + Bank on, E-wallet off
+        var live = App.ActiveWallets;
+        WalletRow Row(WalletKind k, string? id, bool defOn)
+        {
+            var w = id is null ? null : live.FirstOrDefault(x => x.Id == id);
+            return new WalletRow { Kind = k, On = w is not null || defOn, Balance = w is not null && w.OpeningBalance != 0 ? L.PlainNum(w.OpeningBalance) : "" };
+        }
+        _wallets =
+        [
+            Row(WalletKind.Cash, "w_cash", true),
+            Row(WalletKind.Bank, "w_bank", true),
+        ];
+        foreach (var w in live.Where(w => w.Id.StartsWith("w_setup_bank_", StringComparison.Ordinal)))
+            _wallets.Add(new WalletRow { Kind = WalletKind.Bank, On = true, Balance = w.OpeningBalance != 0 ? L.PlainNum(w.OpeningBalance) : "" });
+        var ew = live.FirstOrDefault(w => w.Id.StartsWith("w_setup_ewallet_", StringComparison.Ordinal));
+        _wallets.Add(new WalletRow { Kind = WalletKind.Ewallet, On = ew is not null, Balance = ew is not null && ew.OpeningBalance != 0 ? L.PlainNum(ew.OpeningBalance) : "" });
+
+        // income
+        var defWallet = App.ActiveWallets.FirstOrDefault(w => w.Kind == WalletKind.Bank)?.Id ?? App.DefaultWalletId;
+        _incomes.Clear();
+        var setupIncome = WafraService.Live(s.Recurring)
+            .Where(r => r.Id == "rec_setup_salary" || r.Id.StartsWith("rec_setup_income_", StringComparison.Ordinal))
+            .OrderBy(r => r.Id == "rec_setup_salary" ? 0 : int.TryParse(r.Id["rec_setup_income_".Length..], out var k) ? k : 999).ToList();
+        if (setupIncome.Count == 0 || setupIncome[0].Id != "rec_setup_salary") _incomes.Add(new IncomeRow { WalletId = defWallet });
+        foreach (var r in setupIncome)
+            _incomes.Add(new IncomeRow
+            {
+                CatId = r.CatId ?? "cat_salary", Name = r.Note ?? "", Amount = L.PlainNum(r.Amount), Freq = r.Freq, Day = r.Day,
+                Variable = r.Variable, WalletId = r.WalletId, MemberId = r.MemberId,
+            });
+
+        // bills
+        BillRow Bill(string key, string labelKey, string emoji, string recId)
+        {
+            var r = WafraService.Find(s.Recurring, recId);
+            var row = new BillRow { Key = key, LabelKey = labelKey, Emoji = emoji, On = r is not null, Day = r?.Day ?? 1 };
+            if (r is not null) { row.Amount = L.PlainNum(r.Amount); if (r.RemainingCount is int n && n > 0) row.Months = n; }
+            return row;
+        }
+        _bills =
+        [
+            Bill("rent", "wz_bill_rent", "🏠", "rec_setup_bill_rent"),
+            Bill("loan", "wz_bill_loan", "🏦", "rec_setup_bill_loan"),
+            Bill("internet", "wz_bill_internet", "🌐", "rec_setup_bill_internet"),
+            Bill("subs", "wz_bill_subs", "📺", "rec_setup_bill_subs"),
+        ];
+        for (var n = 2; WafraService.Find(s.Recurring, "rec_setup_bill_loan_" + n) is not null; n++)
+            _bills.Add(Bill("loan", "wz_bill_loan", "🏦", "rec_setup_bill_loan_" + n));
+
+        // household
+        // the built-in "Me"/«أنا» is not a real name: leave the field empty (placeholder shows the localized default)
+        var mine = App.MemberName(App.CurrentMemberId) ?? "";
+        _myName = IsDefaultMeName(mine) ? "" : mine;
+        _partnerName = s.Settings.Members.FirstOrDefault(m => m.Id == "m_partner" && !m.Deleted)?.Name ?? "";
+    }
+
+    private void AddBank() => _wallets.Insert(_wallets.FindLastIndex(w => w.Kind == WalletKind.Bank) + 1, new WalletRow { Kind = WalletKind.Bank, On = true });
+
+    private void AddLoan() => _bills.Insert(_bills.FindLastIndex(b => b.Key == "loan") + 1,
+        new BillRow { Key = "loan", LabelKey = "wz_bill_loan", Emoji = "🏦", On = true });
+
+    private decimal Amt(string v) => string.IsNullOrWhiteSpace(v) ? 0m : App.ReadSigned(v);
+
+    private bool PresetOn(string id) =>
+        App.State.Settings.Notifications?.EntryReminders?.Any(r => r.Id == id && r.Enabled) == true;
+
+    private async Task TogglePresetAsync(string id)
+    {
+        var on = PresetOn(id);
+        await App.ActAsync(s =>
+        {
+            if (on) WafraService.UpdateEntryReminder(s, id, enabled: false);
+            else WafraService.AddEntryReminderPreset(s, id);
+        });
+    }
+
+    private async Task AllowAsync()
+    {
+        _busy = true;
+        try { _permission = await App.RequestNotificationPermissionAsync(); }
+        finally { _busy = false; }
+    }
+
+    private async Task EnableSmsAsync()
+    {
+        _busy = true;
+        try
+        {
+            bool ok;
+            try { ok = await Sms.IsEnabledAsync() || await Sms.RequestPermissionAsync(); } catch { ok = false; }
+            _smsDenied = !ok;
+            if (ok) await App.ActAsync(s => s.Settings.SmsCaptureEnabled = true);
+        }
+        finally { _busy = false; }
+    }
+
+    private Task ToggleSenderAsync(SmsSenderPreset p, bool on)
+    {
+        var existing = App.State.SmsSenders.FirstOrDefault(x => !x.Deleted && WafraService.NormalizeSender(x.SenderId) == WafraService.NormalizeSender(p.SenderId));
+        if (on && existing is not null) return App.ActAsync(s => App.Core.UpdateSmsSender(s, existing.Id, enabled: false));
+        var wallet = App.ActiveWallets.FirstOrDefault(w => w.Kind == p.Kind)?.Id ?? App.DefaultWalletId ?? App.ActiveWallets.FirstOrDefault()?.Id ?? "";
+        return App.ActAsync(s => App.Core.AddSmsSender(s, p.SenderId, L.IsRtl ? p.DisplayNameAr : p.DisplayNameEn, wallet));
+    }
+
+    private Task SetCurrencyAsync(string c) => App.ActAsync(s => WafraService.SetCurrency(s, c));
+
+    // ------------------------------------------------------------ navigation
+    private void Back() { if (Index > 0) Index--; }
+
+    private Task SkipAsync() => AdvanceAsync(apply: false);
+
+    private Task NextAsync() => AdvanceAsync(apply: true);
+
+    private async Task AdvanceAsync(bool apply)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var step = Current;
+            var isLast = Index >= Steps.Count - 1;
+            var r = await App.ActAsync(s =>
+            {
+                if (apply) Apply(s, step);
+                WafraService.MarkSetupStep(s, step);
+            });
+            if (r == ActResult.Rejected) return; // validation error toasted; stay on the step
+            if (!isLast) { Index++; return; }
+            if (OnlyStep is not null) { await CloseAsync(); return; }
+            _done = true;
+        }
+        finally { _busy = false; }
+    }
+
+    private static bool IsDefaultMeName(string? n) => n is null || n.Trim() is "" or "أنا" or "Me";
+
+    private void Apply(WafraState s, string step)
+    {
+        var today = App.Today;
+        switch (step)
+        {
+            case SetupSteps.Language:
+                // DefaultState names the first member in the start-up language; follow the chosen one
+                foreach (var m in s.Settings.Members.Where(m => !m.Deleted && m.Id == "m_me" && IsDefaultMeName(m.Name))) m.Name = L["wz_me_default"];
+                break;
+            case SetupSteps.Wallets:
+                var rows = _wallets.Where(w => w.On).Select(w => new SetupWallet(w.Kind, null, Amt(w.Balance))).ToList();
+                if (rows.Count > 0) App.Core.ApplySetupWallets(s, rows);
+                break;
+            case SetupSteps.Income:
+                var bank = s.Wallets.FirstOrDefault(w => !w.Deleted && !w.Archived && w.Kind == WalletKind.Bank)?.Id;
+                App.Core.ApplySetupIncomes(s, _incomes.Select(x => new SetupIncome(
+                    string.IsNullOrWhiteSpace(x.Name) ? null : x.Name.Trim(), x.CatId, Amt(x.Amount), x.Day, x.Freq, x.Variable,
+                    x.WalletId is { } w && s.Wallets.Any(v => v.Id == w && !v.Deleted) ? w : bank,
+                    string.IsNullOrEmpty(x.MemberId) ? null : x.MemberId)).ToList(), today);
+                break;
+            case SetupSteps.Bills:
+                App.Core.ApplySetupBills(s, _bills.Select(b =>
+                    new SetupBill(b.Key, b.On ? Amt(b.Amount) : 0m, b.Day, null, null, b.Key == "loan" ? b.Months : null)).ToList(), today);
+                break;
+            case SetupSteps.Household:
+                App.Core.ApplySetupHousehold(s, string.IsNullOrWhiteSpace(_myName) ? L["wz_me_default"] : _myName.Trim(), _partnerName);
+                break;
+            case SetupSteps.Goal:
+                var name = _goalName.Trim();
+                var target = Amt(_goalTarget);
+                if (name.Length > 0 && target > 0 && !s.Goals.Any(g => !g.Deleted && g.Name == name))
+                    App.Core.AddGoal(s, new GoalInput { Name = name, Icon = _goalIcon, Target = target }, today);
+                break;
+        }
+    }
+
+    private async Task DemoAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        var lang = L.Lang;
+        var today = App.Today;
+        await App.OnCopyAsync(s =>
+        {
+            App.Core.LoadDemo(s, today);
+            s.Settings.Lang = lang;
+            foreach (var k in SetupSteps.All) WafraService.MarkSetupStep(s, k);
+            s.Settings.Onboarded = true;
+            return true;
+        }, _ =>
+        {
+            Ui.Month = AppState.MonthStart(today);
+            Nav.NavigateTo("");
+            App.ToastIfSaved(L["demo_loaded"]);
+            Ui.StartTour();
+            return Task.CompletedTask;
+        });
+        _busy = false;
+    }
+
+    private async Task GoHomeAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            if (!App.State.Settings.Onboarded && await App.ActAsync(s => s.Settings.Onboarded = true) == ActResult.Rejected) return;
+        }
+        finally { _busy = false; }
+        Ui.Month = AppState.MonthStart(App.Today);
+        Nav.NavigateTo("");
+        App.ToastIfSaved(L["welcome_toast"]);
+        App.NotifyChanged();
+        Ui.StartTour();
+        await OnClose.InvokeAsync();
+    }
+
+    private Task CloseAsync() => OnClose.InvokeAsync();
+}

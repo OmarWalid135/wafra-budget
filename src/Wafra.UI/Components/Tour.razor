@@ -1,0 +1,132 @@
+@* Guided tour (coach marks): + keypad → Today briefing → Wallets tab → Goals tab → More/Help.
+   Spotlight = a hole cut with a huge box-shadow around the target's viewport rect (from wafra.js rectOf).
+   Physical rects are direction-agnostic, the bubble text follows dir. Without JS it shows a centered card.
+   Skippable at any step; finishing or skipping marks Settings.TourDone. Re-run: More → Help → "Show tour". *@
+@implements IAsyncDisposable
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+@if (Ui.TourActive)
+{
+    var step = Steps[_i];
+    <div class="tour" role="dialog" aria-modal="true" aria-labelledby="tour-title" aria-describedby="tour-body">
+        @if (_rect is { } r)
+        {
+            <div class="tour-hole" style="@HoleStyle(r)"></div>
+        }
+        else
+        {
+            <div class="tour-dim"></div>
+        }
+        <div class="tour-bubble @(_rect is { } rr && rr.Y + rr.H / 2 > rr.Vh / 2 ? "above" : "below")" style="@BubbleStyle()">
+            <div class="tour-progress" aria-hidden="true">
+                @for (var k = 0; k < Steps.Length; k++)
+                {
+                    <span class="@(k <= _i ? "on" : "")"></span>
+                }
+            </div>
+            <h2 id="tour-title" class="tour-title">@step.Emoji @L[step.Title]</h2>
+            <p id="tour-body" class="tour-body">@L[step.Body]</p>
+            <p class="sr-only" aria-live="polite">@L.T("tour_step_x", ("n", _i + 1), ("total", Steps.Length))</p>
+            <div class="tour-nav">
+                <button type="button" class="btn ghost" @onclick="FinishAsync">@L["tour_skip"]</button>
+                @if (_i > 0)
+                {
+                    <button type="button" class="btn ghost" @onclick="() => GoAsync(_i - 1)">@L["back"]</button>
+                }
+                <button type="button" class="btn primary tour-next" @onclick="NextAsync">@(_i == Steps.Length - 1 ? L["tour_done"] : L["next"])</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private sealed record TourStep(string Selector, string Route, string Emoji, string Title, string Body);
+
+    // Route "" = Home. The target lives on every page (fab/tabbar) except the briefing (Home).
+    private static readonly TourStep[] Steps =
+    [
+        new(".fab", "", "➕", "tour_add_title", "tour_add_body"),
+        new(".briefing", "", "☀️", "tour_brief_title", "tour_brief_body"),
+        new(".tabbar .tab:nth-child(3)", "", "👛", "tour_wallets_title", "tour_wallets_body"),
+        new(".tabbar .tab:nth-child(4)", "", "🎯", "tour_goals_title", "tour_goals_body"),
+        new(".tabbar .tab:nth-child(5)", "", "💡", "tour_more_title", "tour_more_body"),
+    ];
+
+    private sealed record Rect(double X, double Y, double W, double H, double Vw, double Vh);
+
+    private int _i;
+    private Rect? _rect;
+    private bool _wasActive;
+    private bool _measure;
+    private IJSObjectReference? _js;
+
+    protected override void OnInitialized()
+    {
+        Ui.Changed += OnUi;
+        if (Ui.TourActive) { _wasActive = true; _i = 0; _measure = true; } // started right before the main view appeared
+    }
+
+    private void OnUi() => _ = InvokeAsync(() =>
+    {
+        if (Ui.TourActive && !_wasActive) { _i = 0; _rect = null; _measure = true; if (Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].Trim('/') != "") Nav.NavigateTo(""); }
+        _wasActive = Ui.TourActive;
+        StateHasChanged();
+    });
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Ui.TourActive || !_measure) return;
+        _measure = false;
+        try
+        {
+            _js ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Wafra.UI/js/wafra.js");
+            _rect = await _js.InvokeAsync<Rect?>("rectOf", Steps[_i].Selector);
+        }
+        catch (Exception) { _rect = null; }
+        StateHasChanged();
+    }
+
+    private async Task GoAsync(int i)
+    {
+        _i = Math.Clamp(i, 0, Steps.Length - 1);
+        _rect = null;
+        _measure = true;
+        await Task.Yield();
+        StateHasChanged();
+    }
+
+    private Task NextAsync() => _i >= Steps.Length - 1 ? FinishAsync() : GoAsync(_i + 1);
+
+    private async Task FinishAsync()
+    {
+        Ui.EndTour();
+        await App.MarkTourDoneAsync();
+    }
+
+    private static string Px(double v) => v.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "px";
+
+    private static string HoleStyle(Rect r)
+    {
+        const double pad = 6;
+        return $"left:{Px(r.X - pad)};top:{Px(r.Y - pad)};width:{Px(r.W + 2 * pad)};height:{Px(r.H + 2 * pad)}";
+    }
+
+    private string BubbleStyle()
+    {
+        if (_rect is not { } r) return "";
+        // below the target when it is in the upper half, otherwise above it
+        return r.Y + r.H / 2 > r.Vh / 2
+            ? $"bottom:{Px(r.Vh - r.Y + 14)}"
+            : $"top:{Px(r.Y + r.H + 14)}";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Ui.Changed -= OnUi;
+        if (_js is not null) { try { await _js.DisposeAsync(); } catch { /* gone */ } }
+    }
+}

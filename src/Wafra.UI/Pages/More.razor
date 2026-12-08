@@ -42,6 +42,11 @@ else
         case "household": <HouseholdPanel /> break;
         case "settings": <SettingsPanel /> break;
         case "pro": <ProPanel /> break;
+        case "notifications": <NotificationsPanel /> break;
+        case "help": <HelpPanel /> break;
+        case "sms": <SmsPanel /> break;
+        case "income": <IncomePanel /> break;
+        case "sms-ios": <SmsIosPanel /> break;
     }
 }
 
@@ -52,15 +57,20 @@ else
     {
         ["budgets"] = "budgets", ["recurring"] = "recurring", ["insights"] = "insights",
         ["household"] = "household", ["settings"] = "settings", ["pro"] = "pro_title",
+        ["notifications"] = "notifications", ["help"] = "help", ["sms"] = "sms_title", ["income"] = "income_sources", ["sms-ios"] = "sms_ios_guide",
     };
 
     private static readonly (string Key, string Emoji, string Title, string Desc)[] Items =
     [
         ("budgets", "📊", "budgets", "budgets_desc"),
+        ("income", "💰", "income_sources", "income_sources_desc"),
         ("recurring", "🔁", "recurring", "recurring_desc"),
         ("insights", "📈", "insights", "insights_desc"),
         ("household", "👨‍👩‍👧", "household", "household_desc"),
+        ("notifications", "🔔", "notifications", "notifications_desc"),
+        ("sms", "📩", "sms_title", "sms_desc"),
         ("settings", "⚙️", "settings", "settings_desc"),
         ("pro", "⭐", "pro_title", "pro_desc"),
+        ("help", "💡", "help", "help_desc"),
     ];
 }

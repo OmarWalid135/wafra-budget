@@ -6,6 +6,10 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 
+@* The cascading "lang|currency|revision" key makes every component (WafraComponentBase) re-render after a language /
+   currency switch AND after every state change (otherwise parameterless pages and children with unchanged parameters
+   keep stale text). *@
+<CascadingValue Name="@WafraComponentBase.LocKeyName" Value="@(L.Lang + "|" + L.Currency + "|" + _rev.ToString(CultureInfo.InvariantCulture))">
 <div class="wafra-root @(Ui.AnySheetOpen ? "sheet-open" : "") @(ObOn ? "ob-on" : "")" dir="@L.Dir" lang="@L.Lang">
     <a class="skip-link" href="#main">@L["skip_to_content"]</a>
 
@@ -19,7 +23,12 @@
     }
     else if (!App.State.Settings.Onboarded)
     {
-        <Onboarding />
+        <SetupWizard />
+    }
+    else if (SetupParam is { } setupStep)
+    {
+        @* re-run one step (Home checklist: wafra://setup/income …) or the whole wizard (?setup=all) *@
+        <SetupWizard @key="setupStep" OnlyStep="@(setupStep == "all" ? null : setupStep)" OnClose="CloseSetup" />
     }
     else
     {
@@ -47,10 +56,12 @@
         </nav>
 
         <QuickAdd />
+        <Tour />
     }
 
     <Toasts />
 </div>
+</CascadingValue>
 
 @code {
     private static readonly (string Tab, string Icon, string Href)[] Tabs =
@@ -65,7 +76,25 @@
     private string _lastDocLang = "";
     private bool? _lastKeyState;
 
-    private bool ObOn => App.Ready && (App.RecoveryError is not null || !App.State.Settings.Onboarded);
+    private bool ObOn => App.Ready && (App.RecoveryError is not null || !App.State.Settings.Onboarded || SetupParam is not null);
+
+    /// <summary>"?setup=&lt;step&gt;" (a SetupSteps key or "all") from a deep link / checklist item.</summary>
+    private string? SetupParam
+    {
+        get
+        {
+            var uri = new Uri(Nav.Uri);
+            foreach (var kv in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (!kv.StartsWith("setup=", StringComparison.Ordinal)) continue;
+                var v = Uri.UnescapeDataString(kv[6..]);
+                return v == "all" || SetupSteps.All.Contains(v) ? v : null;
+            }
+            return null;
+        }
+    }
+
+    private void CloseSetup() => Nav.NavigateTo("");
 
     private string CurrentTab
     {
@@ -82,6 +111,7 @@
         App.Changed += OnAppChanged;
         Ui.Changed += OnUiChanged;
         App.GoProRequested += OnGoPro;
+        App.NavigateRequested += OnNavigateRequested;
         Nav.LocationChanged += OnLocationChanged;
         await App.InitializeAsync();
     }
@@ -103,6 +133,7 @@
             }
         }
         await SyncJsAsync();
+        if (_launchHandled && App.HasPendingDeepLink) await App.FlushDeepLinkAsync();
 
         // Launch to add: "?add=1" or the "Open app on keypad" setting (default ON), once per launch.
         // (Not after finishing onboarding: only when the app launches already onboarded.)
@@ -110,6 +141,7 @@
         {
             _launchHandled = true;
             if (App.RecoveryError is not null || !App.State.Settings.Onboarded) return;
+            if (App.HasPendingDeepLink) { await App.FlushDeepLinkAsync(); return; } // cold start from a notification tap
             var wantsAdd = Nav.Uri.Contains("add=1", StringComparison.Ordinal);
             if (wantsAdd) Nav.NavigateTo(Nav.GetUriWithQueryParameter("add", (string?)null), replace: true);
             if (wantsAdd || App.State.Settings.OpenOnKeypad) Ui.OpenKeypad();
@@ -166,8 +198,11 @@
 
     private void OnGoPro() => _ = InvokeAsync(() => Nav.NavigateTo("more/pro"));
 
-    private void OnAppChanged() => _ = InvokeAsync(() => { _boundary?.Recover(); StateHasChanged(); });
-    private void OnUiChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnNavigateRequested(string route) => _ = InvokeAsync(() => { Nav.NavigateTo(route); _ = ScrollTopAsync(); });
+
+    private long _rev;
+    private void OnAppChanged() => _ = InvokeAsync(() => { _rev++; _boundary?.Recover(); StateHasChanged(); });
+    private void OnUiChanged() => _ = InvokeAsync(() => { _rev++; StateHasChanged(); });
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(() => { _boundary?.Recover(); StateHasChanged(); });
 
     public async ValueTask DisposeAsync()
@@ -175,6 +210,7 @@
         App.Changed -= OnAppChanged;
         Ui.Changed -= OnUiChanged;
         App.GoProRequested -= OnGoPro;
+        App.NavigateRequested -= OnNavigateRequested;
         Nav.LocationChanged -= OnLocationChanged;
         if (_js is not null)
         {

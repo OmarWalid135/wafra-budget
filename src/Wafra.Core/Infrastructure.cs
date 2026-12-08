@@ -16,11 +16,15 @@ public static class ErrorCodes
         Wallet = "err_wallet", Member = "err_member", Debt = "err_debt", Overpay = "err_overpay", Asset = "err_asset",
         Loan = "err_loan", Expr = "err_expr", ProRequired = "err_pro_required", ProCode = "err_pro_code",
         Backup = "err_backup", Currency = "err_currency",
-        /// <summary>The stored/imported ledger was written by a newer app version (state.version Backup = "err_backup", Currency = "err_currency";gt; StateVersion). Ask the user to update.</summary>
-        NewerVersion = "err_newer_version";
+        /// <summary>The stored/imported ledger was written by a newer app version (state.version &gt; StateVersion). Ask the user to update.</summary>
+        NewerVersion = "err_newer_version",
+        /// <summary>Invalid entry reminder (bad time/days, unknown id) or more than WafraService.MaxEntryReminders.</summary>
+        Reminder = "err_reminder",
+        /// <summary>Bank SMS capture: unknown/not-pending capture, bad sender, or nothing to remember.</summary>
+        Capture = "err_capture";
 
     public static readonly IReadOnlyList<string> All = new[] { Amount, Type, Category, Date, NotFound, Recurring, Goal,
-        WithdrawExceeds, Wallet, Member, Debt, Overpay, Asset, Loan, Expr, ProRequired, ProCode, Backup, Currency, NewerVersion };
+        WithdrawExceeds, Wallet, Member, Debt, Overpay, Asset, Loan, Expr, ProRequired, ProCode, Backup, Currency, NewerVersion, Reminder, Capture };
 }
 
 /// <summary>Persistence port, implemented per host (SQLite in MAUI, localStorage in Blazor WASM).</summary>

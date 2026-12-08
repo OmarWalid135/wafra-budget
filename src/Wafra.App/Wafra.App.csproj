@@ -89,6 +89,51 @@
         <PackageReference Include="sqlite-net-pcl" Version="1.11.285" />
     </ItemGroup>
 
+    <!-- ============ Notifications (SPEC v4 B) ============
+         Layer 1, on-device reminders: Plugin.LocalNotification (net10.0 MAUI build, Android + iOS used).
+         Layer 2, Firebase Cloud Messaging: FEATURE FLAG. Enabled per platform only when the (git-ignored) Firebase
+         config file is present; CI writes it from GitHub Secrets. Without it the build succeeds with FCM disabled
+         and no Firebase code/SDK is linked. Defines WAFRA_FCM for code. -->
+    <PropertyGroup>
+        <WafraPlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</WafraPlatform>
+        <WafraFcm>false</WafraFcm>
+        <WafraFcm Condition="'$(WafraPlatform)' == 'android' And Exists('$(MSBuildProjectDirectory)\Platforms\Android\google-services.json')">true</WafraFcm>
+        <WafraFcm Condition="'$(WafraPlatform)' == 'ios' And Exists('$(MSBuildProjectDirectory)\Platforms\iOS\GoogleService-Info.plist')">true</WafraFcm>
+        <WafraFcm Condition="'$(WafraDisableFcm)' == 'true'">false</WafraFcm>
+        <DefineConstants Condition="'$(WafraFcm)' == 'true'">$(DefineConstants);WAFRA_FCM</DefineConstants>
+    </PropertyGroup>
+
+    <!-- ============ Bank SMS capture (SPEC v4 C) ============
+         WAFRA_SMS = Android SMS_RECEIVED receiver + RECEIVE_SMS permission (never READ_SMS, no inbox scan).
+         Default ON (direct APK). Play build without it (share-target fallback only):
+           dotnet publish -f net10.0-android -c Release -p:WafraSms=false
+         The permission and the receiver exist only in code compiled under WAFRA_SMS (assembly/class attributes),
+         so a WafraSms=false APK's merged manifest has no SMS permission at all. -->
+    <PropertyGroup>
+        <WafraSms Condition="'$(WafraSms)' == ''">true</WafraSms>
+        <DefineConstants Condition="'$(WafraSms)' == 'true' And '$(WafraPlatform)' == 'android'">$(DefineConstants);WAFRA_SMS</DefineConstants>
+    </PropertyGroup>
+
+    <ItemGroup Condition="'$(WafraPlatform)' == 'android' Or '$(WafraPlatform)' == 'ios'">
+        <PackageReference Include="Plugin.LocalNotification" Version="14.2.0" />
+    </ItemGroup>
+
+    <!-- Plugin.Firebase.CloudMessaging: one cross-platform API over Google's official Android binding
+         (Xamarin.Firebase.Messaging, maintained by Microsoft) and the iOS Firebase binding (AdamE.Firebase.iOS.*). -->
+    <ItemGroup Condition="'$(WafraFcm)' == 'true'">
+        <PackageReference Include="Plugin.Firebase.CloudMessaging" Version="4.0.1" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(WafraFcm)' == 'true' And '$(WafraPlatform)' == 'android'">
+        <GoogleServicesJson Include="Platforms\Android\google-services.json" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(WafraFcm)' == 'true' And '$(WafraPlatform)' == 'ios'">
+        <BundleResource Include="Platforms\iOS\GoogleService-Info.plist" Link="GoogleService-Info.plist" />
+    </ItemGroup>
+    <!-- iOS push entitlement only when FCM is on (a build without push must not claim aps-environment). -->
+    <PropertyGroup Condition="'$(WafraFcm)' == 'true' And '$(WafraPlatform)' == 'ios'">
+        <CodesignEntitlements>Platforms\iOS\Entitlements.Fcm.plist</CodesignEntitlements>
+    </PropertyGroup>
+
     <ItemGroup>
       <ProjectReference Include="..\Wafra.UI\Wafra.UI.csproj" />
       <ProjectReference Include="..\Wafra.Core\Wafra.Core.csproj" />

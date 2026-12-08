@@ -1,0 +1,105 @@
+@page "/captures"
+@* Bank SMS inbox: pending captures with one-tap category chips, approve / dismiss, bulk-approve the suggested ones. *@
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@inject NavigationManager Nav
+@{
+    var inbox = App.Safe(() => WafraService.PendingCaptureInbox(App.State), new List<PendingCapture>());
+    var bulk = inbox.Where(CanBulk).ToList();
+}
+
+<header class="page-head">
+    <button type="button" class="icon-btn" aria-label="@L["back"]" @onclick='() => Nav.NavigateTo("")'><Icon Name="back" Class="flip-rtl" /></button>
+    <h1 class="page-title">@L["captures_title"]</h1>
+</header>
+
+@if (inbox.Count == 0)
+{
+    <EmptyState Emoji="📭" Message="@L["captures_empty"]" />
+}
+else
+{
+    @if (bulk.Count > 0)
+    {
+        <button type="button" class="btn primary block captures-bulk" disabled="@_busy" @onclick="() => BulkAsync(bulk)">
+            ✓ @L.T("captures_approve_suggested", ("n", bulk.Count))
+        </button>
+    }
+    <div class="card">
+        @foreach (var c in inbox)
+        {
+            var cap = c;
+            var type = cap.Direction == CaptureDirection.Credit ? TxType.Income : TxType.Expense;
+            var sameCur = string.Equals(cap.Currency, App.Currency, StringComparison.OrdinalIgnoreCase);
+            var cats = App.OrderedCats(type).ToList();
+            if (cap.SuggestedCatId is { } sid && cats.FindIndex(x => x.Id == sid) is > 0 and var idx) { var sc = cats[idx]; cats.RemoveAt(idx); cats.Insert(0, sc); }
+            <div class="capture-row" @key="cap.Id" data-id="@cap.Id">
+                <div class="capture-head">
+                    <span class="badge sms">SMS</span>
+                    <span class="grow">
+                        <span class="tx-title">@(string.IsNullOrEmpty(cap.Merchant) ? Sender(cap) : cap.Merchant)</span>
+                        <span class="tx-sub">@($"{Sender(cap)} · {L.DateShort(DateOnly.FromDateTime(cap.OccurredAt.DateTime))} · {Loc.TimeText(TimeOnly.FromDateTime(cap.OccurredAt.DateTime))}")</span>
+                    </span>
+                    <bdi class="num tx-amt @(type == TxType.Income ? "pos" : "")" dir="ltr">@L.MoneyIn(cap.Amount, cap.Currency)</bdi>
+                </div>
+                <div class="chips-row" role="group" aria-label="@L["category"]">
+                    @foreach (var cat in cats.Take(8))
+                    {
+                        var catId = cat.Id;
+                        <button type="button" class="chip cap-cat @(cap.SuggestedCatId == catId ? "suggested" : "")" disabled="@_busy"
+                                aria-label="@L.T("capture_approve_as", ("c", App.CatName(cat)))" @onclick="() => ApproveAsync(cap, catId, sameCur)">
+                            @($"{cat.Icon} {App.CatName(cat)}")
+                        </button>
+                    }
+                </div>
+                <div class="btn-row">
+                    <button type="button" class="btn small ghost" @onclick="() => Ui.OpenCapture(cap.Id)">✏️ @L["capture_edit"]</button>
+                    <button type="button" class="btn small ghost danger-txt cap-dismiss" disabled="@_busy" @onclick="() => DismissAsync(cap)">@L["capture_dismiss"]</button>
+                </div>
+            </div>
+        }
+    </div>
+}
+<p class="muted small pad center">🔒 @L["sms_privacy"]</p>
+
+@code {
+    private bool _busy;
+
+    private string Sender(PendingCapture c) =>
+        App.State.SmsSenders.FirstOrDefault(x => x.Id == c.SenderRef && !x.Deleted)?.DisplayName
+        ?? (c.Sender == WafraService.UnknownSender ? L["sms_unknown_sender"] : c.Sender);
+
+    private bool CanBulk(PendingCapture c) =>
+        c.SuggestedCatId is { } id && App.Cat(id) is not null && string.Equals(c.Currency, App.Currency, StringComparison.OrdinalIgnoreCase);
+
+    private async Task ApproveAsync(PendingCapture cap, string catId, bool sameCurrency)
+    {
+        if (!sameCurrency) { Ui.OpenCapture(cap.Id); return; } // a foreign amount needs converting in the keypad
+        _busy = true;
+        var wallet = App.CaptureWalletId(cap); // unmapped sender → first bank wallet
+        try { await App.ActAsync(s => App.Core.ApproveCapture(s, cap.Id, catId, walletId: wallet), L.T("capture_approved", ("c", App.CatName(catId)))); }
+        finally { _busy = false; }
+    }
+
+    private async Task BulkAsync(List<PendingCapture> list)
+    {
+        _busy = true;
+        try
+        {
+            var n = list.Count;
+            await App.ActAsync(s =>
+            {
+                foreach (var c in list) App.Core.ApproveCapture(s, c.Id, c.SuggestedCatId!, walletId: App.CaptureWalletId(c));
+            }, L.T("captures_approved_n", ("n", n)));
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task DismissAsync(PendingCapture cap)
+    {
+        _busy = true;
+        try { await App.ActAsync(s => App.Core.DismissCapture(s, cap.Id), L["capture_dismissed"]); }
+        finally { _busy = false; }
+    }
+}

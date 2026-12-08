@@ -186,3 +186,17 @@ public sealed partial class AppState
         return await ActAsync(_ => { }, _loc["pro_unlocked"], kind: ToastKind.Celebrate);
     }
 }
+
+public sealed partial class AppState
+{
+    // ------------------------------------------------------------------ v4: tour / setup
+    /// <summary>Guided tour finished or skipped (persisted; the tour no longer starts by itself).</summary>
+    public async Task MarkTourDoneAsync()
+    {
+        if (State.Settings.TourDone) return;
+        await ActAsync(s => s.Settings.TourDone = true);
+    }
+
+    /// <summary>Home setup checklist "Hide".</summary>
+    public Task<ActResult> DismissChecklistAsync() => ActAsync(s => s.Settings.ChecklistDismissed = true);
+}

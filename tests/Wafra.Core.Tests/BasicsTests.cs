@@ -119,7 +119,7 @@ public class StateTests : TestBase
         Assert.Equal(snap, Snap(WafraService.Migrate(m1)));
     }
 
-    [Fact] public void MigrateNullGivesDefault() => Assert.Equal(17, WafraService.Migrate(null).Categories.Count);
+    [Fact] public void MigrateNullGivesDefault() => Assert.Equal(22, WafraService.Migrate(null).Categories.Count);
 }
 
 public class TxTests : TestBase
@@ -178,6 +178,7 @@ public class WalletTests : TestBase
     public void WalletBalancesEveryMovementType()
     {
         var s = Fresh();
+        Core.AddWallet(s, new WalletInput { Name = "Zain", Kind = WalletKind.Ewallet }); // 3rd wallet is free
         Throws(ErrorCodes.ProRequired, () => Core.AddWallet(s, new WalletInput { Name = "CliQ", Kind = WalletKind.Ewallet }));
         Pro(s);
         var cliq = Core.AddWallet(s, new WalletInput { Name = "CliQ", Kind = WalletKind.Ewallet, OpeningBalance = 10 });
@@ -185,7 +186,7 @@ public class WalletTests : TestBase
         Throws(ErrorCodes.Wallet, () => Core.AddWallet(s, new WalletInput { Name = "X", Kind = (WalletKind)9 }));
         Throws(ErrorCodes.Wallet, () => Core.AddWallet(s, new WalletInput { Name = "  " }));
         Core.UpdateWallet(s, cliq.Id, new WalletPatch { Name = "CliQ wallet" });
-        Assert.Equal("CliQ wallet", s.Wallets[2].Name);
+        Assert.Equal("CliQ wallet", WafraService.GetWallet(s, cliq.Id)!.Name);
         Core.UpdateWallet(s, "w_bank", new WalletPatch { OpeningBalance = 1000 });
         Inc(s, "cat_salary", 500, "2026-12-01", "w_bank");
         Exp(s, "cat_groceries", 120.5m, "2026-12-02", "w_bank");
@@ -207,7 +208,7 @@ public class WalletTests : TestBase
         var ms = WafraService.MonthSummary(s, D("2026-12-10"));
         Assert.Equal((500m, 120.5m), (ms.Income, ms.Expense));
         Core.ArchiveWallet(s, cliq.Id);
-        Assert.True(s.Wallets[2].Archived);
+        Assert.True(WafraService.FindAny(s.Wallets, cliq.Id)!.Archived);
         var s1 = Fresh(); Core.ArchiveWallet(s1, "w_bank");
         Throws(ErrorCodes.Wallet, () => Core.ArchiveWallet(s1, "w_cash"));
     }
@@ -246,9 +247,9 @@ public class MemberTests : TestBase
     public void Members()
     {
         var s = Fresh();
-        Throws(ErrorCodes.ProRequired, () => Core.AddMember(s, "Sara"));
+        var sara = Core.AddMember(s, "Sara"); // partner is free (2 members)
+        Throws(ErrorCodes.ProRequired, () => Core.AddMember(s, "Ali"));
         Pro(s);
-        var sara = Core.AddMember(s, "Sara");
         Throws(ErrorCodes.Member, () => Core.AddMember(s, "  "));
         Core.RenameMember(s, sara.Id, "Sara A.");
         Assert.Equal("Sara A.", sara.Name);

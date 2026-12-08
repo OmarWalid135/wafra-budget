@@ -1,0 +1,68 @@
+@* Home: "Finish setting up" until every item is done or the card is dismissed. Each row deep-links to the right screen. *@
+@inject AppState App
+@inject Loc L
+@inject INotificationService Notifications
+@inject ToastService Toasts
+
+@if (_items is { } items)
+{
+    var done = items.Count(i => i.Done && !NeedsAllow(i));
+    <section class="card checklist" aria-labelledby="cl-h">
+        <div class="cl-head">
+            <h2 id="cl-h" class="section-title">🧩 @L["setup_checklist"]</h2>
+            <button type="button" class="link-btn cl-dismiss" @onclick="DismissAsync">@L["setup_dismiss"]</button>
+        </div>
+        <p class="muted small">@L.T("setup_checklist_x", ("done", done), ("total", items.Count))</p>
+        <Bar Pct="@(items.Count == 0 ? 0 : done * 100m / items.Count)" />
+        @foreach (var it in items)
+        {
+            var item = it;
+            var needsAllow = NeedsAllow(item);
+            var shownDone = item.Done && !needsAllow;
+            <button type="button" class="cl-item @(shownDone ? "done" : "") @(needsAllow ? "cl-allow" : "")" data-key="@item.Key" @onclick="() => OpenAsync(item, needsAllow)">
+                <span class="cl-check" aria-hidden="true">@(shownDone ? "✓" : "")</span>
+                <span class="cl-label">@(needsAllow ? L["setup_item_notifications_allow"] : L[item.TitleKey])</span>
+                <span class="sr-only">@(shownDone ? L["done"] : "")</span>
+                <Icon Name="chevNext" Class="flip-rtl chev" />
+            </button>
+        }
+    </section>
+}
+
+@code {
+    private List<SetupChecklistItem>? _items;
+    /// <summary>Real OS/browser notification permission (null until known). The "notifications" item only counts as
+    /// done when reminders were chosen AND permission is granted; otherwise it shows "allow notifications".</summary>
+    private bool? _permitted;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { _permitted = await Notifications.IsPermittedAsync(); } catch { _permitted = false; }
+    }
+
+    private bool NeedsAllow(SetupChecklistItem i) => i.Key == SetupSteps.Notifications && i.Done && _permitted == false;
+
+    private async Task OpenAsync(SetupChecklistItem item, bool needsAllow)
+    {
+        if (!needsAllow) { await App.HandleDeepLinkAsync(item.DeepLink); return; }
+        _permitted = await App.RequestNotificationPermissionAsync();
+        if (_permitted != true) Toasts.Show(L["notif_permission_not_given"], ToastKind.Error);
+        StateHasChanged();
+    }
+
+    protected override void OnParametersSet() => Refresh();
+
+    // Home re-renders on every App change, which re-renders this card (computed from the live data each time).
+    protected override bool ShouldRender() { Refresh(); return true; }
+
+    private void Refresh() =>
+        _items = App.Safe(() =>
+        {
+            var s = App.State;
+            if (s.Settings.ChecklistDismissed) return null;
+            var list = App.Core.SetupChecklist(s, App.Today);
+            return App.Core.ShowSetupChecklist(s, App.Today) || list.Any(NeedsAllow) ? list : null;
+        }, (List<SetupChecklistItem>?)null);
+
+    private Task DismissAsync() => App.DismissChecklistAsync();
+}

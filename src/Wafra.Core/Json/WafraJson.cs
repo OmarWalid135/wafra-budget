@@ -19,6 +19,22 @@ public sealed class IsoDateConverter : JsonConverter<DateOnly>
         writer.WriteStringValue(value.ToIso());
 }
 
+/// <summary>Local time of day as "HH:mm" (reads "H:mm", "HH:mm" or "HH:mm:ss").</summary>
+public sealed class HhmmTimeConverter : JsonConverter<TimeOnly>
+{
+    private static readonly string[] Formats = { "HH:mm", "H:mm", "HH:mm:ss", "H:mm:ss" };
+    public override TimeOnly Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.String ||
+            !TimeOnly.TryParseExact(reader.GetString(), Formats, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var t))
+            throw new JsonException("time");
+        return t;
+    }
+    public override void Write(Utf8JsonWriter writer, TimeOnly value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture));
+}
+
 /// <summary>Optional 'yyyy-MM-dd'; "" and null read as null (JS optDate).</summary>
 public sealed class OptionalIsoDateConverter : JsonConverter<DateOnly?>
 {
@@ -74,7 +90,7 @@ public sealed class LocalizedTextConverter : JsonConverter<LocalizedText>
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = true,
-    Converters = new[] { typeof(IsoDateConverter), typeof(OptionalIsoDateConverter), typeof(LocalizedTextConverter) })]
+    Converters = new[] { typeof(IsoDateConverter), typeof(OptionalIsoDateConverter), typeof(LocalizedTextConverter), typeof(HhmmTimeConverter) })]
 [JsonSerializable(typeof(WafraBackup))]
 [JsonSerializable(typeof(WafraState))]
 public partial class WafraJsonContext : JsonSerializerContext { }

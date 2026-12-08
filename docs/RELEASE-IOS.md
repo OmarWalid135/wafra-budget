@@ -96,6 +96,11 @@ This is accurate because:
 - `Platforms/iOS/Resources/PrivacyInfo.xcprivacy` declares no tracking, no tracking domains and no collected data
   types, plus the required-reason APIs used by .NET itself.
 
+**v4:** if the build contains Firebase (`Platforms/iOS/GoogleService-Info.plist` present), the answer changes to
+**Identifiers → Device ID, App Functionality, not linked, no tracking**. That build also needs Push Notifications
+enabled on the App ID, plus the APNs key in Firebase ([NOTIFICATIONS.md](NOTIFICATIONS.md)). Bank SMS via Shortcuts
+stays on the device (no change, see [SMS-CAPTURE.md](SMS-CAPTURE.md)).
+
 A **Privacy Policy URL** is still mandatory: use the same page as for Google Play
 (for example `https://<your-domain>/wafra/privacy.html`).
 

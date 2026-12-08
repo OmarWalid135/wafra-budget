@@ -1,0 +1,184 @@
+@* Settings → Bank SMS: enable (Android asks the host for permission), sender allowlist ↔ wallet (Jordanian suggestions),
+   learned rules (category / mode / delete), "Paste SMS" (all platforms), "Test with sample SMS", iOS Shortcuts guide, inbox. *@
+@inject AppState App
+@inject Loc L
+@inject ISmsCaptureService Sms
+@inject NavigationManager Nav
+
+<p class="muted small pad">🔒 @L["sms_privacy"]</p>
+
+<div class="card">
+    <label class="switch row-switch">
+        <span class="tx-main"><span class="tx-title">@L["sms_enable"]</span><span class="tx-sub">@(Sms.IsSupported ? L["sms_enable_desc"] : L["sms_enable_desc_manual"])</span></span>
+        <input type="checkbox" role="switch" class="sms-enable" checked="@App.State.Settings.SmsCaptureEnabled" @onchange="ToggleAsync" />
+        <span class="switch-ui" aria-hidden="true"></span>
+    </label>
+    @if (_denied)
+    {
+        <p class="muted small" role="status">@L["sms_permission_denied"]</p>
+    }
+    @if (!Sms.IsSupported && OperatingSystem.IsIOS())
+    {
+        <button type="button" class="btn ghost block" @onclick='() => Nav.NavigateTo("more/sms-ios")'>📱 @L["sms_ios_guide"]</button>
+    }
+</div>
+
+@if (App.PendingCaptureCount > 0)
+{
+    <button type="button" class="btn ghost block" @onclick='() => Nav.NavigateTo("captures")'>📩 @L.T("captures_to_review", ("n", App.PendingCaptureCount))</button>
+}
+
+<SectionHead Title="@L["sms_senders"]" />
+<div class="card stack">
+    <p class="muted small">@L["sms_senders_desc"]</p>
+    @foreach (var x in Senders)
+    {
+        var snd = x;
+        <div class="reminder" @key="snd.Id">
+            <div class="reminder-head">
+                <label class="switch">
+                    <input type="checkbox" role="switch" checked="@snd.Enabled" aria-label="@snd.DisplayName"
+                           @onchange='e => App.ActAsync(s => App.Core.UpdateSmsSender(s, snd.Id, enabled: e.Value is true))' />
+                    <span class="switch-ui" aria-hidden="true"></span>
+                </label>
+                <span class="grow"><span class="tx-title">@snd.DisplayName</span> <span class="tx-sub" dir="ltr">@snd.SenderId</span></span>
+                <button type="button" class="icon-btn danger-txt" aria-label="@L["delete"]"
+                        @onclick='() => App.ActAsync(s => App.Core.DeleteSmsSender(s, snd.Id), L["deleted"])'><Icon Name="trash" /></button>
+            </div>
+            <label class="field">
+                <span class="field-label">@L["wallet"]</span>
+                <select value="@snd.WalletId" @onchange='e => App.ActAsync(s => App.Core.UpdateSmsSender(s, snd.Id, walletId: e.Value?.ToString()))'>
+                    @foreach (var w in App.ActiveWallets)
+                    {
+                        <option value="@w.Id">@App.WalletLabel(w)</option>
+                    }
+                </select>
+            </label>
+        </div>
+    }
+    @{ var suggestions = SmsSenderPresets.All.Where(p => !Senders.Any(x => WafraService.NormalizeSender(x.SenderId) == WafraService.NormalizeSender(p.SenderId))).ToList(); }
+    @if (suggestions.Count > 0)
+    {
+        <p class="field-label">@L["sms_suggested_senders"]</p>
+        <div class="chips-row" role="group" aria-label="@L["sms_suggested_senders"]">
+            @foreach (var p in suggestions)
+            {
+                var preset = p;
+                <button type="button" class="chip sms-preset" @onclick="() => AddPresetAsync(preset)">+ @(L.IsRtl ? preset.DisplayNameAr : preset.DisplayNameEn)</button>
+            }
+        </div>
+    }
+    <form class="stack" novalidate @onsubmit="AddCustomAsync">
+        <label class="field">
+            <span class="field-label">@L["sms_sender_id"]</span>
+            <input type="text" dir="ltr" maxlength="40" autocomplete="off" placeholder="ArabBank" @bind="_newSender" />
+        </label>
+        <button type="submit" class="btn ghost small">+ @L["sms_add_sender"]</button>
+    </form>
+</div>
+
+<SectionHead Title="@L["sms_rules"]" />
+<div class="card stack">
+    @if (Rules.Count == 0)
+    {
+        <p class="muted small">@L["sms_rules_empty"]</p>
+    }
+    @foreach (var x in Rules)
+    {
+        var rule = x;
+        var type = App.Cat(rule.CatId)?.Type ?? TxType.Expense;
+        <div class="reminder sms-rule" @key="rule.Id">
+            <div class="reminder-head">
+                <span class="grow"><span class="tx-title" dir="auto">@rule.MerchantPattern</span></span>
+                <button type="button" class="icon-btn danger-txt" aria-label="@L["delete"]"
+                        @onclick='() => App.ActAsync(s => App.Core.DeleteCaptureRule(s, rule.Id), L["deleted"])'><Icon Name="trash" /></button>
+            </div>
+            <div class="time-row">
+                <select aria-label="@L["category"]" value="@rule.CatId" @onchange='e => App.ActAsync(s => App.Core.UpdateCaptureRule(s, rule.Id, catId: e.Value?.ToString()))'>
+                    @foreach (var c in App.OrderedCats(type))
+                    {
+                        <option value="@c.Id">@($"{c.Icon} {App.CatName(c)}")</option>
+                    }
+                </select>
+                <select aria-label="@L["sms_rule_mode"]" value="@(rule.Mode == CaptureMode.Auto ? "auto" : "ask")"
+                        @onchange='e => App.ActAsync(s => App.Core.UpdateCaptureRule(s, rule.Id, mode: e.Value?.ToString() == "auto" ? CaptureMode.Auto : CaptureMode.Ask))'>
+                    <option value="ask">@L["capture_remember_ask"]</option>
+                    <option value="auto">@L["capture_remember_auto"]</option>
+                </select>
+            </div>
+        </div>
+    }
+</div>
+
+<SectionHead Title="@L["sms_paste"]" />
+<form class="card stack" novalidate @onsubmit="PasteAsync">
+    <p class="muted small">@L["sms_paste_desc"]</p>
+    <label class="field">
+        <span class="field-label">@L["sms_sender_optional"]</span>
+        <input type="text" dir="ltr" maxlength="40" autocomplete="off" @bind="_pasteSender" />
+    </label>
+    <label class="field">
+        <span class="field-label">@L["sms_text"]</span>
+        <textarea rows="4" dir="auto" class="sms-text" maxlength="1000" @bind="_pasteText" @bind:event="oninput"></textarea>
+    </label>
+    <div class="btn-row">
+        <button type="submit" class="btn primary sms-paste-go" disabled="@(_busy || string.IsNullOrWhiteSpace(_pasteText))">@L["sms_read"]</button>
+        <button type="button" class="btn ghost sms-sample-btn" @onclick="FillSample">🧪 @L["sms_test_sample"]</button>
+    </div>
+</form>
+
+@code {
+    private bool _busy, _denied;
+    private string _newSender = "", _pasteSender = "", _pasteText = "";
+
+    private const string SampleEn = "Your card 1234 was debited with JOD 10.000 at CARREFOUR on {d} 14:35. Balance JOD 532.120";
+
+    private List<SmsSender> Senders => App.State.SmsSenders.Where(x => !x.Deleted).ToList();
+    private List<CaptureRule> Rules => App.State.CaptureRules.Where(x => !x.Deleted).ToList();
+
+    private async Task ToggleAsync(ChangeEventArgs e)
+    {
+        var on = e.Value is true;
+        _denied = false;
+        if (on && Sms.IsSupported)
+        {
+            bool ok;
+            try { ok = await Sms.IsEnabledAsync() || await Sms.RequestPermissionAsync(); }
+            catch { ok = false; }
+            if (!ok) { _denied = true; App.NotifyChanged(); return; }
+        }
+        await App.ActAsync(s => s.Settings.SmsCaptureEnabled = on, on ? L["sms_enabled"] : null);
+    }
+
+    private string DefaultWalletFor(WalletKind kind) =>
+        App.ActiveWallets.FirstOrDefault(w => w.Kind == kind)?.Id ?? App.DefaultWalletId ?? App.ActiveWallets.FirstOrDefault()?.Id ?? "";
+
+    private Task AddPresetAsync(SmsSenderPreset p) =>
+        App.ActAsync(s => App.Core.AddSmsSender(s, p.SenderId, L.IsRtl ? p.DisplayNameAr : p.DisplayNameEn, DefaultWalletFor(p.Kind)));
+
+    private async Task AddCustomAsync()
+    {
+        var id = _newSender.Trim();
+        if (id.Length == 0) { App.ShowError("err_capture"); return; }
+        if (await App.ActAsync(s => App.Core.AddSmsSender(s, id, id, DefaultWalletFor(WalletKind.Bank))) != ActResult.Rejected) _newSender = "";
+    }
+
+    private void FillSample()
+    {
+        _pasteSender = "ArabBank";
+        _pasteText = SampleEn.Replace("{d}", App.Today.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture))
+            .Replace("CARREFOUR", "CARREFOUR " + Random.Shared.Next(100, 999)); // a new fingerprint each test
+    }
+
+    private async Task PasteAsync()
+    {
+        if (_busy || string.IsNullOrWhiteSpace(_pasteText)) return;
+        _busy = true;
+        try
+        {
+            var r = await App.IngestSharedSmsAsync(string.IsNullOrWhiteSpace(_pasteSender) ? null : _pasteSender.Trim(), _pasteText);
+            if (r is { Status: SmsIngestStatuses.Pending or SmsIngestStatuses.AutoAdded }) _pasteText = ""; // never kept
+        }
+        finally { _busy = false; }
+    }
+}

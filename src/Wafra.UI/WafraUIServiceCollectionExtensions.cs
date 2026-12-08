@@ -29,6 +29,9 @@ public static class WafraUIServiceCollectionExtensions
         services.TryAddScoped<Loc>();
         services.TryAddScoped<ToastService>();
         services.TryAddScoped<UiState>();
+        // v4: hosts register their own INotificationService (MAUI local notifications / web Notification API); default = no-op.
+        services.TryAddScoped<INotificationService, NoOpNotificationService>();
+        services.TryAddScoped<ISmsCaptureService, NoOpSmsCaptureService>();
         services.TryAddScoped<AppState>();
         return services;
     }

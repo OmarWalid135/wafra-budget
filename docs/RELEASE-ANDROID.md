@@ -94,6 +94,16 @@ Notes:
 - WhatsApp reminders open a `https://wa.me/...` link in another app; again no data is collected by Wafra.
 - `android:allowBackup="true"` lets Android's own device backup (the user's Google account) include the database. That is user-controlled OS backup, not developer collection.
 
+### v4 changes (notifications, bank SMS)
+- The table above holds for a build **without** Firebase. A build with FCM (`google-services.json` present) must
+  declare **Device or other IDs → collected, not shared, optional, purpose App functionality**. See
+  [NOTIFICATIONS.md](NOTIFICATIONS.md#google-play-data-safety).
+- `POST_NOTIFICATIONS` (Android 13+) is declared for reminders. No exact-alarm permission is used.
+- The **default** build includes `RECEIVE_SMS` (`WAFRA_SMS`, bank SMS capture). Play then requires the
+  **Permissions Declaration Form** ("SMS-based money management"). Either submit it as described in
+  [SMS-CAPTURE.md](SMS-CAPTURE.md), or build the Play AAB with `-p:WafraSms=false`. SMS content is processed on the
+  device only, so "Messages" stays not collected.
+
 ## 5. Store listing checklist
 
 - App icon 512×512 PNG: `app/icon-512.png`.

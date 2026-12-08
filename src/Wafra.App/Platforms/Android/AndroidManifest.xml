@@ -2,14 +2,26 @@
 <!-- minSdk (24) / targetSdk come from Wafra.App.csproj (SupportedOSPlatformVersion / TargetFramework).
      Wafra stores everything on the device: no INTERNET permission is needed for app data.
      INTERNET is kept only because the Blazor WebView and Launcher (wa.me reminders) open https links. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <application
         android:allowBackup="true"
         android:icon="@mipmap/appicon"
         android:roundIcon="@mipmap/appicon_round"
         android:label="Wafra"
-        android:supportsRtl="true"></application>
+        android:supportsRtl="true">
+        <!-- FCM (only active in builds with google-services.json): background announcements use this channel. -->
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="announcements" />
+    </application>
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- SPEC v4 B: reminders. Android 13+ asks POST_NOTIFICATIONS at runtime (wizard step 8 / Settings only).
+         RECEIVE_BOOT_COMPLETED lets scheduled reminders survive a reboot. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Inexact reminders are fine: never declare exact-alarm permissions (Play policy restricts them),
+         even if a library's manifest would merge them in. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" tools:node="remove" />
     <!-- Android 11+ package visibility: lets Launcher.CanOpenAsync / OpenAsync resolve https
          (WhatsApp wa.me reminders) and the share sheet targets. -->
     <queries>

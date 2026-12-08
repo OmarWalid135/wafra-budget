@@ -1,0 +1,31 @@
+@* More → Help: re-run the guided tour, quick tips. *@
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@inject NavigationManager Nav
+
+<div class="card stack">
+    <p class="small">@L["help_tour_desc"]</p>
+    <button type="button" class="btn primary block" @onclick="ShowTour">🧭 @L["show_tour"]</button>
+</div>
+
+<SectionHead Title="@L["help_tips"]" />
+<div class="card">
+    <ul class="ob-tips">
+        <li>@L["tip_1"]</li>
+        <li>@L["tip_2"]</li>
+        <li>@L["tip_3"]</li>
+        <li>@L["tip_4"]</li>
+    </ul>
+</div>
+<p class="muted small pad center">@L["privacy_note"]</p>
+
+@code {
+    protected override void OnInitialized()
+    {
+        // wafra://tour → more/help?tour=1
+        if (Nav.Uri.Contains("tour=1", StringComparison.Ordinal)) ShowTour();
+    }
+
+    private void ShowTour() => Ui.StartTour();
+}

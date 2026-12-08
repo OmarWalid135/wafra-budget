@@ -17,7 +17,7 @@
 <button type="button" class="tx-row @(isTransfer ? "is-transfer" : "")" @onclick="() => Ui.OpenKeypad(x.Id)">
     <span class="cat-ico" aria-hidden="true">@(isTransfer ? "🔁" : c?.Icon ?? "📦")</span>
     <span class="tx-main">
-        <span class="tx-title">@title</span>
+        <span class="tx-title">@title@if (x.Source == TxSources.Sms){<span class="badge sms" title="@L["sms_badge_title"]">SMS</span>}</span>
         @if (subs.Count > 0)
         {
             <span class="tx-sub">@string.Join(" · ", subs)</span>

@@ -22,7 +22,8 @@ else
             var c = isGoal ? null : App.Cat(r.CatId);
             var g = isGoal ? App.State.Goals.FirstOrDefault(x => x.Id == r.GoalId && !x.Deleted) : null;
             var title = isGoal ? L.T("goal_saving_x", ("g", g?.Name ?? L["unknown"])) : (string.IsNullOrEmpty(r.Note) ? App.CatName(c) : r.Note);
-            var subs = new List<string> { r.Freq == RecurrenceFreq.Weekly ? L.T("weekly_on", ("d", L.WeekdayName(r.Day))) : L.T("monthly_on", ("d", r.Day)) };
+            var subs = new List<string> { L.Schedule(r.Freq, r.Day) };
+            if (r.Variable) subs.Add(L["income_variable_tag"]);
             if (r.Active) subs.Add(L.T("next_on", ("d", L.DateShort(r.NextDate))));
             if (r.RemainingCount is { } n) subs.Add(L.T("n_left", ("n", n)));
             if (!r.Active && !string.IsNullOrEmpty(r.PausedReason)) subs.Add("⚠️ " + L["recurring_paused"] + " · " + (L.Has(r.PausedReason) ? L[r.PausedReason] : r.PausedReason));

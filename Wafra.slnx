@@ -2,11 +2,14 @@
   <Folder Name="/src/">
     <Project Path="src/Wafra.App/Wafra.App.csproj" />
     <Project Path="src/Wafra.Core/Wafra.Core.csproj" />
+    <Project Path="src/Wafra.Mcp/Wafra.Mcp.csproj" />
     <Project Path="src/Wafra.UI/Wafra.UI.csproj" />
     <Project Path="src/Wafra.Web/Wafra.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Wafra.Core.Tests/Wafra.Core.Tests.csproj" />
+    <Project Path="tests/Wafra.Mcp.Tests/Wafra.Mcp.Tests.csproj" />
+    <Project Path="tests/Wafra.UI.Tests/Wafra.UI.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/WafraProIssuer/WafraProIssuer.csproj" />

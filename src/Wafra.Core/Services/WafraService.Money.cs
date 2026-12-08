@@ -375,20 +375,41 @@ public sealed partial class WafraService
                         ["goalId"] = g.Id, ["name"] = g.Name, ["saved"] = p.Saved, ["expectedByNow"] = p.ExpectedByNow, ["currency"] = c,
                     }, g.Deadline ?? t0));
         }
+        foreach (var (r, occ) in VariableIncomeDue(state, t0))
+            items.Add(new BriefingItem(BriefingKind.Income, Severity.Med, BriefingKeys.IncomeCheck,
+                new Dictionary<string, object?>
+                {
+                    ["name"] = SourceName(state, r), ["amount"] = r.Amount, ["currency"] = c, ["date"] = occ, ["recurringId"] = r.Id,
+                    ["catId"] = r.CatId, ["memberId"] = r.MemberId, ["deepLink"] = "wafra://income/" + r.Id,
+                }, occ));
         bool PostedToday(string? recurringId, DateOnly date, string? created) =>
             !string.IsNullOrEmpty(recurringId) && (date == t0 || IsoDate.LocalDateOfStamp(created) == t0);
-        var names = new List<string>();
+        // Grouped by recurring rule: a catch-up that posted several occurrences of one rule shows that rule once ("name ×n").
+        var ruleOrder = new List<string>(); var ruleName = new Dictionary<string, string>(); var ruleCount = new Dictionary<string, int>();
+        void Posted(string rid, string name)
+        {
+            if (!ruleCount.ContainsKey(rid)) { ruleOrder.Add(rid); ruleName[rid] = name; ruleCount[rid] = 0; }
+            ruleCount[rid]++;
+        }
         foreach (var t in Live(state.Tx))
-            if (PostedToday(t.RecurringId, t.Date, t.Created)) names.Add(string.IsNullOrEmpty(t.Note) ? CategoryName(state, t.CatId, l) : t.Note);
+            if (PostedToday(t.RecurringId, t.Date, t.Created)) Posted(t.RecurringId!, string.IsNullOrEmpty(t.Note) ? CategoryName(state, t.CatId, l) : t.Note);
         foreach (var t in Live(state.GoalTx))
-            if (PostedToday(t.RecurringId, t.Date, t.Created)) names.Add(Find(state.Goals, t.GoalId)?.Name ?? t.Note ?? "");
-        if (names.Count > 0)
+            if (PostedToday(t.RecurringId, t.Date, t.Created)) Posted(t.RecurringId!, Find(state.Goals, t.GoalId)?.Name ?? t.Note ?? "");
+        if (ruleOrder.Count > 0)
+        {
+            var shown = ruleOrder.Take(3).ToList();
             items.Add(new BriefingItem(BriefingKind.Posted, Severity.Low, BriefingKeys.Posted,
-                new Dictionary<string, object?> { ["count"] = names.Count, ["names"] = names.Take(3).ToList() }, t0));
+                new Dictionary<string, object?>
+                {
+                    ["count"] = ruleOrder.Count, ["occurrences"] = ruleCount.Values.Sum(),
+                    ["names"] = shown.Select(r => ruleCount[r] > 1 ? ruleName[r] + " ×" + ruleCount[r] : ruleName[r]).ToList(),
+                    ["counts"] = shown.Select(r => ruleCount[r]).ToList(),
+                }, t0));
+        }
         var sorted = items.OrderBy(i => i.Severity).ThenBy(i => i.Date).Take(4).ToList();
-        var safe = SafeToSpendToday(state, t0);
+        var sts = SafeToSpend(state, t0); var safe = sts.Amount;
         sorted.Add(new BriefingItem(BriefingKind.Safe, safe > 0 ? Severity.Low : Severity.Med, BriefingKeys.Safe,
-            new Dictionary<string, object?> { ["amount"] = safe, ["currency"] = c }, t0));
+            new Dictionary<string, object?> { ["amount"] = safe, ["currency"] = c, ["basis"] = sts.Basis, ["until"] = sts.NextIncome, ["days"] = sts.Days }, t0));
         return sorted.OrderBy(i => i.Severity).ThenBy(i => i.Date).ToList();
     }
 

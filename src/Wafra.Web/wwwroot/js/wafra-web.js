@@ -228,3 +228,100 @@ export async function verifyP256(spkiB64, payloadB64, signatureB64) {
     return false;
   }
 }
+
+// ---------- Notifications (SPEC v4 B, web) ----------
+// Honest limits (docs/NOTIFICATIONS.md): no server push. Reminders fire only while a tab / the installed PWA is open
+// (timers for items due in the next 24 h), plus a catch-up on open for reminders that came due while closed.
+const NOTIF_KEY = 'wafra.notif.v1';
+const NOTIF_WINDOW_MS = 24 * 3600 * 1000;
+let notifTimers = [];
+let notifRef = null;
+
+export function notifPermission() {
+  if (typeof Notification === 'undefined') return 'unsupported';
+  return Notification.permission; // 'granted' | 'denied' | 'default'
+}
+
+export async function notifRequest() {
+  if (typeof Notification === 'undefined') return 'unsupported';
+  if (Notification.permission !== 'default') return Notification.permission;
+  try { return await Notification.requestPermission(); } catch (e) { return 'denied'; }
+}
+
+async function notifShow(n) {
+  if (notifPermission() !== 'granted') return false;
+  const opts = { body: n.body, tag: n.key, icon: 'icon-192.png', badge: 'icon-192.png', data: { link: n.link || 'wafra://home' } };
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) { await reg.showNotification(n.title, opts); return true; }
+    }
+  } catch (e) { /* fall back below */ }
+  try {
+    const plain = new Notification(n.title, opts);
+    plain.onclick = () => { window.focus(); deliverLink(opts.data.link); plain.close(); };
+    return true;
+  } catch (e) { return false; } // e.g. Android Chrome requires the service-worker path
+}
+
+function deliverLink(link) {
+  if (notifRef && typeof link === 'string' && link.startsWith('wafra:')) notifRef.invokeMethodAsync('OnNotificationLink', link).catch(() => { });
+}
+
+/** Called once by WebNotificationService: taps forwarded by the service worker reach .NET. */
+export function notifInit(dotnetRef) {
+  notifRef = dotnetRef;
+  if ('serviceWorker' in navigator && !window.__wafraSwMsg) {
+    window.__wafraSwMsg = true;
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (e.data && e.data.type === 'wafra-link') deliverLink(e.data.link);
+    });
+  }
+}
+
+function loadNotifState() {
+  try { return JSON.parse(localStorage.getItem(NOTIF_KEY) || 'null') || { items: [], shown: [] }; }
+  catch (e) { return { items: [], shown: [] }; }
+}
+
+/**
+ * items: [{ key, fireAt: 'yyyy-MM-ddTHH:mm:ss' (local), title, body, link }]. Replaces every timer.
+ * Returns the number of reminders armed for this session.
+ */
+export async function notifSchedule(items) {
+  notifTimers.forEach(clearTimeout);
+  notifTimers = [];
+  const now = Date.now();
+  const prev = loadNotifState();
+  const shown = new Set(prev.shown || []);
+
+  // Catch-up on open: reminders that came due while the app was closed (last 24 h, max 3, each once).
+  if (notifPermission() === 'granted') {
+    const missed = (prev.items || [])
+      .filter(n => !shown.has(n.key))
+      .filter(n => { const t = new Date(n.fireAt).getTime(); return t <= now && t > now - NOTIF_WINDOW_MS; })
+      .slice(0, 3);
+    for (const n of missed) { if (await notifShow(n)) shown.add(n.key); }
+  }
+
+  let armed = 0;
+  for (const n of (items || [])) {
+    const delay = new Date(n.fireAt).getTime() - now;
+    if (!(delay > 0) || delay > NOTIF_WINDOW_MS) continue;
+    notifTimers.push(setTimeout(async () => {
+      const st = loadNotifState();
+      if ((st.shown || []).includes(n.key)) return;
+      if (await notifShow(n)) {
+        st.shown = [...(st.shown || []), n.key].slice(-200);
+        try { localStorage.setItem(NOTIF_KEY, JSON.stringify(st)); } catch (e) { }
+      }
+    }, delay));
+    armed++;
+  }
+  try { localStorage.setItem(NOTIF_KEY, JSON.stringify({ items: items || [], shown: [...shown].slice(-200) })); } catch (e) { }
+  return armed;
+}
+
+export async function notifTest(title, body) {
+  return notifShow({ key: 'wafra-test', title, body, link: 'wafra://settings/notifications' });
+}

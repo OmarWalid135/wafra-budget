@@ -65,7 +65,7 @@ public class RecurringTests : TestBase
         Assert.False(Core.DeleteRecurring(s, wk.Id));
         Assert.Equal(4, s.Tx.Count);
         s = Fresh();
-        for (var i = 0; i < 3; i++) Core.AddRecurring(s, Rule("cat_bills", 1, RecurrenceFreq.Monthly, 1), D("2026-12-01"));
+        for (var i = 0; i < WafraService.Limits.FreeRecurring; i++) Core.AddRecurring(s, Rule("cat_bills", 1, RecurrenceFreq.Monthly, 1), D("2026-12-01"));
         Throws(ErrorCodes.ProRequired, () => Core.AddRecurring(s, Rule("cat_bills", 1, RecurrenceFreq.Monthly, 1)));
         Pro(s);
         Assert.NotNull(Core.AddRecurring(s, Rule("cat_bills", 1, RecurrenceFreq.Monthly, 1), D("2026-12-01")));
@@ -318,7 +318,7 @@ public class ProTests : TestBase
         Assert.True(await Core.ActivateProAsync(s, "  " + code.Insert(20, "\n ") + " ")); // whitespace from WhatsApp is ignored
         Assert.True(WafraService.IsPro(s));
         Assert.Equal(code, s.Settings.ProCode);
-        Assert.Equal(new WafraLimits(2, 3, 2, 3, 1, 0), WafraService.Limits);
+        Assert.Equal(new WafraLimits(FreeGoals: 2, FreeRecurring: 6, FreeWallets: 3, FreeDebts: 3, FreeMembers: 2, FreeAssets: 0), WafraService.Limits);
     }
 
     [Fact]

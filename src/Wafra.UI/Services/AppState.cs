@@ -14,7 +14,7 @@ public enum ActResult { Rejected, AppliedNotSaved, Saved }
 /// <summary>Why a write failed: I/O (quota, blocked; Retry), Conflict (another tab saved; reload), ReadOnly (recovery).</summary>
 public enum SaveFailure { Io, Conflict, ReadOnly }
 
-public sealed partial class AppState
+public sealed partial class AppState : IDisposable
 {
     private readonly IWafraStore _store;
     private readonly Loc _loc;
@@ -26,9 +26,13 @@ public sealed partial class AppState
     private Task? _initTask;
 
     public AppState(IWafraStore store, WafraService core, Loc loc, ToastService toast, UiState ui, IPlatformServices platform,
-        IEntitlementService? entitlements = null)
+        IEntitlementService? entitlements = null, INotificationService? notifications = null,
+        Microsoft.Extensions.Logging.ILogger<AppState>? logger = null)
     {
         _ent = entitlements ?? new FreeTierEntitlementService();
+        _notifications = notifications ?? new NoOpNotificationService();
+        _logger = logger;
+        Saved += ScheduleNotifications;
         _store = store;
         Core = core;
         _loc = loc;
@@ -36,6 +40,8 @@ public sealed partial class AppState
         _ui = ui;
         _platform = platform;
         if (store is IWafraStoreEvents ev) ev.ExternalChange += OnExternalChange;
+        // NOTE: no ctor dependency may need the WebView/JS/navigation: hosts also resolve AppState headless
+        // (fresh DI scope, app closed) to call IngestSmsAsync.
         State = WafraService.DefaultState("ar");
         Today = core.Clock.Today;
         _ui.Month = MonthStart(Today);
@@ -139,6 +145,7 @@ public sealed partial class AppState
             var posted = PostDue();
             if (posted > 0) { _version++; if (await SaveAsync()) _toast.Show(_loc.T("recurring_posted", ("n", posted))); }
         }
+        ScheduleNotifications();
         NotifyChanged();
     }
 
@@ -363,4 +370,22 @@ public sealed partial class AppState
 
     // ------------------------------------------------------------------ helpers
     public static DateOnly MonthStart(DateOnly d) => new(d.Year, d.Month, 1);
+
+    // ------------------------------------------------------------------ disposal (scoped; also headless scopes)
+    private bool _disposed;
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (_store is IWafraStoreEvents ev) ev.ExternalChange -= OnExternalChange;
+        Saved -= ScheduleNotifications;
+        _notifCts?.Cancel();
+        _notifCts?.Dispose();
+        _notifCts = null;
+        Changed = null;
+        Saved = null;
+        GoProRequested = null;
+        NavigateRequested = null;
+    }
 }

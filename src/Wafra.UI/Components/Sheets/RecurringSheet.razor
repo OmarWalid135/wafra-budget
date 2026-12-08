@@ -1,13 +1,28 @@
 @inject AppState App
 @inject Loc L
 
-<FormSheet Title="@(Rule is null ? L["add_recurring"] : L["edit_recurring"])" OnSubmit="SubmitAsync" OnClose="OnClose">
+<FormSheet Title="@(IncomeOnly ? (Rule is null ? L["income_add"] : L["income_edit"]) : Rule is null ? L["add_recurring"] : L["edit_recurring"])" OnSubmit="SubmitAsync" OnClose="OnClose">
+    @if (!IncomeOnly)
+    {
     <div class="seg" role="radiogroup">
         <label class="seg-opt"><input type="radio" name="rtype" checked="@(_type == TxType.Expense)" @onchange="() => SetType(TxType.Expense)" /><span>@L["expense"]</span></label>
         <label class="seg-opt"><input type="radio" name="rtype" checked="@(_type == TxType.Income)" @onchange="() => SetType(TxType.Income)" /><span>@L["income"]</span></label>
     </div>
+    }
+    @if (_type == TxType.Income)
+    {
+        <label class="field">
+            <span class="field-label">@L["income_name"]</span>
+            <input type="text" maxlength="60" autocomplete="off" class="inc-name" placeholder="@L["income_name_ph"]" @bind="_note" @bind:event="oninput" />
+        </label>
+        <label class="switch row-switch">
+            <span class="tx-main"><span class="tx-title">@L["income_variable"]</span><span class="tx-sub">@L["income_variable_desc"]</span></span>
+            <input type="checkbox" role="switch" class="inc-variable" checked="@_variable" @onchange="e => _variable = e.Value is true" />
+            <span class="switch-ui" aria-hidden="true"></span>
+        </label>
+    }
     <label class="field">
-        <span class="field-label">@L["amount"]</span>
+        <span class="field-label">@(_type == TxType.Income && _variable ? L["income_expected_month"] : L["amount"])</span>
         <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_amount" @bind:event="oninput" />
     </label>
     <label class="field">
@@ -24,13 +39,14 @@
             <span class="field-label">@L["frequency"]</span>
             <select value="@_freq" @onchange="OnFreq">
                 <option value="@RecurrenceFreq.Monthly">@L["monthly"]</option>
+                <option value="@RecurrenceFreq.Biweekly">@L["biweekly"]</option>
                 <option value="@RecurrenceFreq.Weekly">@L["weekly"]</option>
             </select>
         </label>
         <label class="field">
             <span class="field-label">@L["day"]</span>
             <select @bind="_day">
-                @if (_freq == RecurrenceFreq.Weekly)
+                @if (_freq != RecurrenceFreq.Monthly)
                 {
                     @for (var i = 0; i < 7; i++)
                     {
@@ -59,15 +75,38 @@
             </select>
         </label>
     }
+    @if (_type == TxType.Income && App.Members.Count > 1)
+    {
+        <label class="field">
+            <span class="field-label">@L["income_whose"]</span>
+            <select @bind="_member">
+                <option value="">—</option>
+                @foreach (var m in App.Members)
+                {
+                    <option value="@m.Id">@m.Name</option>
+                }
+            </select>
+        </label>
+    }
+    @if (_type != TxType.Income)
+    {
     <label class="field">
         <span class="field-label">@L["note_optional"]</span>
         <input type="text" maxlength="80" autocomplete="off" placeholder="@L["recurring_note_ph"]" @bind="_note" @bind:event="oninput" />
     </label>
+    }
 </FormSheet>
 
 @code {
     [Parameter] public Recurring? Rule { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
+    /// <summary>Income sources page: no expense/income switch; name, "amount varies", whose.</summary>
+    [Parameter] public bool IncomeOnly { get; set; }
+    /// <summary>New income source: preselect this category (type chip).</summary>
+    [Parameter] public string? CatId { get; set; }
+
+    private bool _variable;
+    private string _member = "";
 
     private TxType _type = TxType.Expense;
     private RecurrenceFreq _freq = RecurrenceFreq.Monthly;
@@ -85,11 +124,14 @@
             _catId = Rule.CatId ?? "";
             _wallet = Rule.WalletId;
             _note = Rule.Note ?? "";
+            _variable = Rule.Variable;
+            _member = Rule.MemberId ?? "";
         }
         else
         {
             _day = App.Today.Day;
             _wallet = App.DefaultWalletId ?? "";
+            if (IncomeOnly) { _type = TxType.Income; _catId = CatId ?? ""; _wallet = App.ActiveWallets.FirstOrDefault(w => w.Kind == WalletKind.Bank)?.Id ?? _wallet; }
         }
         if (string.IsNullOrEmpty(_catId)) _catId = App.ActiveCats(_type).FirstOrDefault()?.Id ?? "";
     }
@@ -103,7 +145,7 @@
     private void OnFreq(ChangeEventArgs e)
     {
         _freq = Enum.TryParse<RecurrenceFreq>(e.Value?.ToString(), out var f) ? f : RecurrenceFreq.Monthly;
-        _day = _freq == RecurrenceFreq.Weekly ? (int)App.Today.DayOfWeek : (Rule?.Day ?? App.Today.Day);
+        _day = _freq != RecurrenceFreq.Monthly ? (int)App.Today.DayOfWeek : (Rule?.Day ?? App.Today.Day);
     }
 
     private async Task<ActResult> SubmitAsync()
@@ -118,11 +160,14 @@
                 {
                     Kind = RecurringKind.Tx, Type = _type, Amount = amount, CatId = _catId, Freq = _freq, Day = _day,
                     Note = _note.Trim(), WalletId = wallet,
+                    Variable = _type == TxType.Income && _variable, MemberId = _type == TxType.Income && _member.Length > 0 ? _member : null,
                 }, App.Today);
             else
                 App.Core.UpdateRecurring(s, Rule.Id, new RecurringPatch
                 {
                     Type = _type, Amount = amount, CatId = _catId, Freq = _freq, Day = _day, Note = _note.Trim(), WalletId = wallet,
+                    Variable = _type == TxType.Income && _variable,
+                    MemberId = _type == TxType.Income ? (_member.Length > 0 ? _member : null) : null,
                 }, App.Today);
             posted = App.Core.PostDueRecurring(s, App.Today).Count;
         }, okMsg: null);

@@ -1,0 +1,16 @@
+@* iOS: step-by-step guide for the Shortcuts personal automation that forwards a bank SMS to wafra://sms?sender=..&text=.. *@
+@inject Loc L
+
+<div class="card stack">
+    <p class="small">@L["sms_ios_intro"]</p>
+    <ol class="steps">
+        @for (var i = 1; i <= 8; i++)
+        {
+            <li>@L["sms_ios_step" + i]</li>
+        }
+    </ol>
+    <p class="field-label">@L["sms_ios_url"]</p>
+    <p class="code sms-sample" dir="ltr">wafra://sms?sender=[Sender]&amp;text=[Message]</p>
+    <p class="muted small">@L["sms_ios_note"]</p>
+</div>
+<p class="muted small pad center">🔒 @L["sms_privacy"]</p>

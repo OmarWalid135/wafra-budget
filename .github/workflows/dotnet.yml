@@ -9,6 +9,9 @@ name: dotnet
 # for sideloading/testing but cannot be uploaded to Google Play. Store signing (upload key via
 # GitHub Secrets) is documented in docs/RELEASE-ANDROID.md, section "Signing in CI (optional)".
 # iOS builds need macOS + Xcode and are done on the owner's Mac (docs/RELEASE-IOS.md).
+# Optional secrets (Firebase, docs/NOTIFICATIONS.md): FIREBASE_ANDROID_JSON_B64 (used below) and
+# FIREBASE_IOS_PLIST_B64 (for a future macOS job: echo "$FIREBASE_IOS_PLIST_B64" | base64 -d >
+# src/Wafra.App/Platforms/iOS/GoogleService-Info.plist). Absent secrets = FCM disabled, build still green.
 
 on:
   push:
@@ -41,6 +44,19 @@ jobs:
 
       - name: Test Wafra.Core
         run: dotnet test tests/Wafra.Core.Tests -c Release --logger "trx;LogFileName=core-tests.trx" --results-directory TestResults
+
+      - name: Syntax-check JS modules (bUnit mocks JS, so it can't catch these)
+        shell: bash
+        run: |
+          for f in src/Wafra.UI/wwwroot/js/*.js src/Wafra.Web/wwwroot/js/*.js src/Wafra.Web/wwwroot/service-worker*.js; do
+            cp "$f" "$RUNNER_TEMP/chk.mjs" && node --check "$RUNNER_TEMP/chk.mjs" || { echo "::error file=$f::JS syntax error"; exit 1; }
+          done
+
+      - name: Test Wafra.UI (bUnit)
+        run: dotnet test tests/Wafra.UI.Tests -c Release --logger "trx;LogFileName=ui-tests.trx" --results-directory TestResults
+
+      - name: Test Wafra.Mcp
+        run: dotnet test tests/Wafra.Mcp.Tests -c Release --logger "trx;LogFileName=mcp-tests.trx" --results-directory TestResults
 
       - name: Upload test results
         if: always()
@@ -111,6 +127,19 @@ jobs:
           -p:JavaSdkDirectory="$JAVA_HOME"
           -p:AcceptAndroidSDKLicenses=true
 
+      # Optional Firebase (FCM). Writes the git-ignored config only when the owner has added the secret;
+      # without it the app builds with FCM disabled (feature flag in Wafra.App.csproj). Values never reach the log.
+      - name: Firebase config (optional)
+        env:
+          FIREBASE_ANDROID_JSON_B64: ${{ secrets.FIREBASE_ANDROID_JSON_B64 }}
+        run: |
+          if [ -n "$FIREBASE_ANDROID_JSON_B64" ]; then
+            echo "$FIREBASE_ANDROID_JSON_B64" | base64 -d > src/Wafra.App/Platforms/Android/google-services.json
+            echo "FCM enabled for this build (google-services.json written)."
+          else
+            echo "FIREBASE_ANDROID_JSON_B64 not set: building with FCM disabled."
+          fi
+
       # Release + APK format: trimmed, assemblies embedded (runs standalone when sideloaded),
       # signed with the debug key because no keystore is supplied. versionCode = run number.
       - name: Build APK
@@ -125,9 +154,47 @@ jobs:
       - name: List outputs
         run: ls -la artifacts/android
 
+      - name: Remove Firebase config from the workspace
+        if: always()
+        run: rm -f src/Wafra.App/Platforms/Android/google-services.json
+
       - uses: actions/upload-artifact@v4
         with:
           name: wafra-android-apk
           path: artifacts/android/*-Signed.apk
           if-no-files-found: error
           retention-days: 30
+
+  # Optional iOS compile check (simulator, unsigned). Manual only: Actions -> dotnet -> Run workflow.
+  # Needs a macOS runner whose Xcode matches the installed .NET iOS workload. Store builds stay on the owner's Mac.
+  ios:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Install maui-ios workload
+        run: dotnet workload install maui-ios
+
+      - name: Firebase config (optional)
+        env:
+          FIREBASE_IOS_PLIST_B64: ${{ secrets.FIREBASE_IOS_PLIST_B64 }}
+        run: |
+          if [ -n "$FIREBASE_IOS_PLIST_B64" ]; then
+            echo "$FIREBASE_IOS_PLIST_B64" | base64 -D > src/Wafra.App/Platforms/iOS/GoogleService-Info.plist
+            echo "FCM enabled for this build (GoogleService-Info.plist written)."
+          else
+            echo "FIREBASE_IOS_PLIST_B64 not set: building with FCM disabled."
+          fi
+
+      - name: Build for the iOS simulator
+        run: dotnet build src/Wafra.App/Wafra.App.csproj -f net10.0-ios -c Debug -p:RuntimeIdentifier=iossimulator-arm64
+
+      - name: Remove Firebase config from the workspace
+        if: always()
+        run: rm -f src/Wafra.App/Platforms/iOS/GoogleService-Info.plist

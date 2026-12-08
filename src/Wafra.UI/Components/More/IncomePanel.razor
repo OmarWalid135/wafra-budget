@@ -1,0 +1,81 @@
+@* More → Income sources: every income rule (salary, freelance, rental…) with expected vs. received this month; add (type
+   chips), edit, pause, delete. Variable sources get a "Did you receive it?" check-in. ?focus=<id> from wafra://income/<id>. *@
+@inject AppState App
+@inject Loc L
+@inject NavigationManager Nav
+@{
+    var month = App.Today;
+    var rows = App.Safe(() => WafraService.IncomeBySource(App.State, month), new List<IncomeSourceRow>());
+    var expected = rows.Sum(r => r.Expected);
+    var received = rows.Sum(r => r.Received);
+    var paused = WafraService.IncomeSources(App.State).Where(r => !r.Active && rows.All(x => x.RecurringId != r.Id)).ToList();
+}
+
+<div class="card income-summary">
+    <div class="stats">
+        <Stat Label="@L["income_expected"]" Value="expected" />
+        <Stat Label="@L["income_received"]" Value="received" Class="pos" />
+    </div>
+    @if (expected > 0)
+    {
+        <Bar Pct="@(Math.Min(100m, received * 100m / expected))" />
+    }
+</div>
+
+<IncomeCheckCard Focus="@_focus" />
+
+@if (rows.Count == 0 && paused.Count == 0)
+{
+    <EmptyState Emoji="💰" Message="@L["income_empty"]" />
+}
+else
+{
+    <div class="card list">
+        @foreach (var row in rows)
+        {
+            var x = row;
+            var rule = x.RecurringId is null ? null : WafraService.Find(App.State.Recurring, x.RecurringId);
+            <IncomeSourceItem Row="x" Rule="rule" Focused="@(_focus is not null && _focus == x.RecurringId)" OnEdit="() => Open(rule, null)" />
+        }
+        @foreach (var r in paused)
+        {
+            var rule = r;
+            <IncomeSourceItem Row="@(new IncomeSourceRow(rule.Id, App.IncomeSourceName(rule), rule.CatId, rule.MemberId, rule.Freq, rule.Variable, 0m, 0m, 0))"
+                              Rule="rule" OnEdit="() => Open(rule, null)" />
+        }
+    </div>
+}
+
+<SectionHead Title="@L["income_add_another"]" />
+<div class="chips-row income-types" role="group" aria-label="@L["income_add_another"]">
+    @foreach (var (key, catId) in AppState.IncomeTypes)
+    {
+        var cid = catId;
+        var cat = App.Cat(cid);
+        if (cat is null || cat.Archived) continue;
+        <button type="button" class="chip income-type" data-key="@key" @onclick="() => Open(null, cid)">+ @($"{cat.Icon} {App.CatName(cat)}")</button>
+    }
+</div>
+<p class="muted small pad">@L["income_free_note"]</p>
+
+@if (_open)
+{
+    <RecurringSheet Rule="_rule" IncomeOnly="true" CatId="@_newCat" OnClose="() => _open = false" />
+}
+
+@code {
+    private bool _open;
+    private Recurring? _rule;
+    private string? _newCat;
+    private string? _focus;
+
+    protected override void OnInitialized()
+    {
+        // wafra://income/<id> → more/income?focus=<id>
+        var q = new Uri(Nav.Uri).Query.TrimStart('?');
+        foreach (var kv in q.Split('&', StringSplitOptions.RemoveEmptyEntries))
+            if (kv.StartsWith("focus=", StringComparison.Ordinal)) _focus = Uri.UnescapeDataString(kv[6..]);
+    }
+
+    private void Open(Recurring? r, string? catId) { _rule = r; _newCat = catId; _open = true; }
+}

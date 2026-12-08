@@ -86,6 +86,15 @@
 
 @code {
     private bool _newOpen;
+    private bool _newHandled;
+
+    /// <summary>Deep link wafra://goals/new → goals?new=1 opens the new-goal sheet once.</summary>
+    [SupplyParameterFromQuery(Name = "new")] public string? NewParam { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (!_newHandled && NewParam == "1") { _newHandled = true; _newOpen = true; }
+    }
     private Goal? _contributeGoal;
     private int _dir = 1;
 

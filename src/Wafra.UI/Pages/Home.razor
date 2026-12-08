@@ -18,6 +18,27 @@
     </button>
 </header>
 
+@* 0. v4 setup checklist (until done or dismissed) *@
+<SetupChecklistCard />
+
+@* bank SMS captures waiting for review *@
+@if (App.PendingCaptureCount is > 0 and var pendingCaptures)
+{
+    <section class="card">
+        <button type="button" class="review-card link-reset" @onclick='() => Nav.NavigateTo("captures")'>
+            <span class="cat-ico" aria-hidden="true">📩</span>
+            <span class="tx-main"><span class="tx-title">@L.T("captures_to_review", ("n", pendingCaptures))</span><span class="tx-sub">@L["captures_to_review_sub"]</span></span>
+            <Icon Name="chevNext" Class="flip-rtl chev" />
+        </button>
+    </section>
+}
+
+@* variable income: "Did you receive <name>?" with one-tap log *@
+@if (isCur)
+{
+    <IncomeCheckCard />
+}
+
 @* 1. Today briefing (current month only) *@
 @if (isCur)
 {
@@ -63,7 +84,15 @@
     <section class="hero">
         <p class="hero-label">@L["safe_today"]</p>
         <p class="hero-amount"><Amt Value="safeAmt" /></p>
-        <p class="hero-sub">@(sum.TotalBudget > 0 ? L.T("safe_sub_budget", ("left", L.Money(sum.BudgetLeft)), ("days", daysLeft)) : L.T("safe_sub_income", ("days", daysLeft)))</p>
+        @{ var safeInfo = App.Safe<SafeToSpendInfo?>(() => WafraService.SafeToSpend(App.State, today), null); }
+        @if (safeInfo is { Basis: "cashflow", NextIncome: DateOnly payday })
+        {
+            <p class="hero-sub safe-until">@L.T("safe_until_payday", ("d", L.DateShort(payday)), ("days", safeInfo.Days))</p>
+        }
+        else
+        {
+            <p class="hero-sub">@(sum.TotalBudget > 0 ? L.T("safe_sub_budget", ("left", L.Money(sum.BudgetLeft)), ("days", daysLeft)) : L.T("safe_sub_income", ("days", daysLeft)))</p>
+        }
     </section>
 }
 else
@@ -80,10 +109,32 @@ else
 
 @* 4. Month cards *@
 <div class="stats">
-    <Stat Label="@L["income"]" Value="sum.Income" Class="pos" />
+    <button type="button" class="stat-btn income-toggle" aria-expanded="@(_incomeOpen ? "true" : "false")" @onclick="() => _incomeOpen = !_incomeOpen">
+        <Stat Label="@(L["income"] + " ▾")" Value="sum.Income" Class="pos" />
+    </button>
     <Stat Label="@L["expenses"]" Value="sum.Expense" Class="neg" />
     <Stat Label="@L["net"]" Value="sum.Net" Signed="true" Class="@(sum.Net < 0 ? "neg" : "pos")" />
 </div>
+
+@if (_incomeOpen)
+{
+    @* income by source: expected vs. received this month *@
+    var srcs = sum.IncomeBySource.Count > 0 ? sum.IncomeBySource : App.Safe(() => WafraService.IncomeBySource(App.State, month), new List<IncomeSourceRow>());
+    <section class="card income-breakdown" aria-label="@L["income_by_source"]">
+        @if (srcs.Count == 0)
+        {
+            <p class="muted small">@L["income_empty"]</p>
+        }
+        @foreach (var x in srcs)
+        {
+            <div class="kv">
+                <span>@x.Name@(x.Variable ? " · " + L["income_variable_tag"] : "")</span>
+                <span><Amt Value="x.Received" Class="pos" />@if (x.Expected > 0){<span class="muted small"> / @L.Money(x.Expected)</span>}</span>
+            </div>
+        }
+        <button type="button" class="link-btn" @onclick='() => Nav.NavigateTo("more/income")'>@L["income_manage"]</button>
+    </section>
+}
 
 @* 5. Daily vs monthly *@
 @{
@@ -173,6 +224,8 @@ else
 }
 
 @code {
+    private bool _incomeOpen;
+
     private static string Pct(decimal v) => Math.Max(0m, Math.Min(100m, v)).ToString("0.0", CultureInfo.InvariantCulture);
 
     private static string SevClass(Severity s) => s switch { Severity.High => "high", Severity.Med => "med", _ => "low" };
@@ -180,7 +233,7 @@ else
     private static string BriefEmoji(BriefingKind k) => k switch
     {
         BriefingKind.Safe => "💚", BriefingKind.Bill => "🧾", BriefingKind.Debt => "🤝",
-        BriefingKind.Budget => "⚠️", BriefingKind.Goal => "🎯", BriefingKind.Posted => "🔁", BriefingKind.RecurringPaused => "⏸️", _ => "•"
+        BriefingKind.Budget => "⚠️", BriefingKind.Goal => "🎯", BriefingKind.Posted => "🔁", BriefingKind.RecurringPaused => "⏸️", BriefingKind.Income => "💰", _ => "•"
     };
 
     private void GoBrief(BriefingItem it)
@@ -193,6 +246,7 @@ else
             BriefingKind.Goal => "goals",
             BriefingKind.Posted => "tx",
             BriefingKind.Budget => "more/budgets",
+            BriefingKind.Income => "more/income" + (it.Params.TryGetValue("recurringId", out var rid) && rid is string id ? "?focus=" + Uri.EscapeDataString(id) : ""),
             _ => null
         };
         if (target is not null) Nav.NavigateTo(target);

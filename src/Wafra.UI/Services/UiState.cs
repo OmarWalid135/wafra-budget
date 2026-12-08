@@ -1,7 +1,7 @@
 namespace Wafra.UI.Services;
 
 /// <summary>Requests to open the Quick Add keypad (new, edit an existing tx, or start as a transfer).</summary>
-public sealed record KeypadRequest(string? EditTxId = null, string? Type = null);
+public sealed record KeypadRequest(string? EditTxId = null, string? Type = null, string? CaptureId = null);
 
 /// <summary>
 /// Pure UI state shared across pages: the selected month, transaction filters, the open sheet stack
@@ -25,6 +25,9 @@ public sealed class UiState
     public bool AnySheetOpen => _sheetClosers.Count > 0 || KeypadOpen;
 
     public void OpenKeypad(string? editTxId = null, string? type = null) => KeypadRequested?.Invoke(new KeypadRequest(editTxId, type));
+
+    /// <summary>Opens the keypad prefilled from a pending bank-SMS capture ("approve capture" mode).</summary>
+    public void OpenCapture(string captureId) => KeypadRequested?.Invoke(new KeypadRequest(null, null, captureId));
 
     public void SetKeypadOpen(bool open)
     {
@@ -53,6 +56,22 @@ public sealed class UiState
     }
 
     public void NotifyChanged() => Changed?.Invoke();
+
+    /// <summary>Guided tour (coach marks) currently shown.</summary>
+    public bool TourActive { get; private set; }
+
+    public void StartTour()
+    {
+        TourActive = true;
+        Changed?.Invoke();
+    }
+
+    public void EndTour()
+    {
+        if (!TourActive) return;
+        TourActive = false;
+        Changed?.Invoke();
+    }
 
     /// <summary>Hardware keyboard keys mapped by wafra.js ('0'-'9', '.', '+', '-', '*', '/', 'back', 'clear', '=', 'save', 'escape').</summary>
     public event Func<string, Task>? HardwareKey;

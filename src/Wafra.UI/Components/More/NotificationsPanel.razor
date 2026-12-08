@@ -1,0 +1,185 @@
+@* Settings → Notifications: master toggle, per-type toggles, reminder time, quiet hours, expense ("log your spending")
+   reminders (toggle, time, weekday chips, label, add from presets, delete), "Send test notification". *@
+@inject AppState App
+@inject Loc L
+
+@{
+    var n = App.State.Settings.Notifications ?? WafraService.DefaultNotifications();
+    var list = n.EntryReminders ?? [];
+}
+
+@if (_permitted == false)
+{
+    <div class="card stack">
+        <p class="small">🔕 @L["notif_permission_off"]</p>
+        <button type="button" class="btn primary block notif-allow" disabled="@_busy" @onclick="AllowAsync">@L["notif_allow"]</button>
+    </div>
+}
+
+<div class="card">
+    <label class="switch row-switch">
+        <span class="tx-main"><span class="tx-title">@L["notif_master"]</span><span class="tx-sub">@L["notif_master_desc"]</span></span>
+        <input type="checkbox" role="switch" class="notif-master" checked="@n.Enabled" @onchange='e => SetAsync(x => x.Enabled = e.Value is true)' />
+        <span class="switch-ui" aria-hidden="true"></span>
+    </label>
+</div>
+
+@if (n.Enabled)
+{
+    <SectionHead Title="@L["notif_types"]" />
+    <div class="card">
+        @foreach (var (key, get, set) in Types)
+        {
+            <label class="switch row-switch">
+                <span class="tx-main"><span class="tx-title">@L[key]</span></span>
+                <input type="checkbox" role="switch" checked="@get(n)" @onchange='e => SetAsync(x => set(x, e.Value is true))' />
+                <span class="switch-ui" aria-hidden="true"></span>
+            </label>
+        }
+    </div>
+
+    <SectionHead Title="@L["notif_reminder_time"]" />
+    <div class="card stack">
+        <div class="time-row">
+            <span class="tx-sub">@L["notif_reminder_time_desc"]</span>
+            <input type="time" dir="ltr" aria-label="@L["notif_reminder_time"]" value="@Loc.TimeText(n.ReminderTime)"
+                   @onchange='e => SetTimeAsync(e, (x, t) => x.ReminderTime = t)' />
+        </div>
+        <p class="field-label">@L["notif_quiet"]</p>
+        <div class="time-row">
+            <label class="field"><span class="field-label">@L["notif_quiet_from"]</span>
+                <input type="time" dir="ltr" value="@Loc.TimeText(n.QuietStart)" @onchange='e => SetTimeAsync(e, (x, t) => x.QuietStart = t)' />
+            </label>
+            <label class="field"><span class="field-label">@L["notif_quiet_to"]</span>
+                <input type="time" dir="ltr" value="@Loc.TimeText(n.QuietEnd)" @onchange='e => SetTimeAsync(e, (x, t) => x.QuietEnd = t)' />
+            </label>
+        </div>
+        <p class="muted small">@L["notif_quiet_desc"]</p>
+    </div>
+
+    @if (n.DailyNudge)
+    {
+        <SectionHead Title="@L["entry_reminders"]" />
+        <div class="card entry-reminders">
+            <p class="muted small">@L["entry_reminders_desc"]</p>
+            @foreach (var r in list)
+            {
+                var rem = r;
+                <div class="reminder @(rem.Enabled ? "" : "inactive")" @key="rem.Id">
+                    <div class="reminder-head">
+                        <label class="switch">
+                            <input type="checkbox" role="switch" checked="@rem.Enabled" aria-label="@ReminderName(rem)"
+                                   @onchange='e => App.ActAsync(s => WafraService.UpdateEntryReminder(s, rem.Id, enabled: e.Value is true))' />
+                            <span class="switch-ui" aria-hidden="true"></span>
+                        </label>
+                        <input type="time" dir="ltr" aria-label="@L["entry_time"]" value="@Loc.TimeText(rem.Time)" @onchange="e => SetReminderTimeAsync(rem, e)" />
+                        <span class="grow tx-sub">@ReminderName(rem)</span>
+                        <button type="button" class="icon-btn danger-txt" aria-label="@L["delete"]"
+                                @onclick='() => App.ActAsync(s => WafraService.DeleteEntryReminder(s, rem.Id), L["deleted"])'><Icon Name="trash" /></button>
+                    </div>
+                    <div class="weekday-chips" role="group" aria-label="@ReminderName(rem)">
+                        @foreach (var d in L.WeekOrder)
+                        {
+                            var day = d;
+                            var on = rem.Days.Contains(day);
+                            <button type="button" class="chip meta @(on ? "selected" : "")" aria-pressed="@(on ? "true" : "false")" @onclick="() => ToggleDayAsync(rem, day)">@L.WeekdayShort(day)</button>
+                        }
+                    </div>
+                    <input type="text" maxlength="30" placeholder="@L["entry_label"]" aria-label="@L["entry_label"]" value="@rem.Label"
+                           @onchange='e => App.ActAsync(s => WafraService.UpdateEntryReminder(s, rem.Id, label: e.Value?.ToString() ?? ""))' />
+                </div>
+            }
+            @if (list.Count < WafraService.MaxEntryReminders)
+            {
+                <p class="field-label">@L["entry_add"]</p>
+                <div class="chips-row" role="group" aria-label="@L["entry_add"]">
+                    @foreach (var p in EntryReminderPresets.All.Where(p => !list.Any(r => r.Id == p.Id)))
+                    {
+                        var preset = p;
+                        <button type="button" class="chip entry-preset" @onclick="() => App.ActAsync(s => WafraService.AddEntryReminderPreset(s, preset.Id))">
+                            + @(L[preset.LabelKey] + " · ")<bdi dir="ltr">@Loc.TimeText(preset.Time)</bdi>
+                        </button>
+                    }
+                    <button type="button" class="chip entry-custom" @onclick="AddCustomAsync">+ @L["entry_time"]</button>
+                </div>
+            }
+            else
+            {
+                <p class="muted small">@L.T("entry_max", ("n", WafraService.MaxEntryReminders))</p>
+            }
+        </div>
+    }
+
+    <button type="button" class="btn ghost block notif-test" disabled="@_busy" @onclick="TestAsync">🔔 @L["notif_test"]</button>
+}
+
+@code {
+    private bool? _permitted;
+    private bool _busy;
+
+    private static readonly (string Key, Func<NotificationSettings, bool> Get, Action<NotificationSettings, bool> Set)[] Types =
+    [
+        ("notif_type_bills", n => n.Bills, (n, v) => n.Bills = v),
+        ("notif_type_debts", n => n.Debts, (n, v) => n.Debts = v),
+        ("notif_type_budget", n => n.Budget, (n, v) => n.Budget = v),
+        ("notif_type_goals", n => n.Goals, (n, v) => n.Goals = v),
+        ("notif_type_entry", n => n.DailyNudge, (n, v) => n.DailyNudge = v),
+        ("notif_type_captures", n => n.Captures, (n, v) => n.Captures = v),
+        ("notif_type_income", n => n.Income, (n, v) => n.Income = v),
+    ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { _permitted = await App.Notifications.IsPermittedAsync(); }
+        catch { _permitted = null; }
+    }
+
+    private string ReminderName(EntryReminder r)
+    {
+        if (!string.IsNullOrEmpty(r.Label)) return r.Label;
+        var preset = EntryReminderPresets.All.FirstOrDefault(p => p.Id == r.Id);
+        return preset is not null ? L[preset.LabelKey] : L["notif_entry_title"];
+    }
+
+    private Task SetAsync(Action<NotificationSettings> set) => App.ActAsync(s =>
+    {
+        s.Settings.Notifications ??= WafraService.DefaultNotifications();
+        set(s.Settings.Notifications);
+    });
+
+    private Task SetTimeAsync(ChangeEventArgs e, Action<NotificationSettings, TimeOnly> set)
+    {
+        if (!Loc.TryParseTime(e.Value?.ToString(), out var t)) { App.ShowError("err_reminder"); return Task.CompletedTask; }
+        return SetAsync(n => set(n, t));
+    }
+
+    private Task SetReminderTimeAsync(EntryReminder r, ChangeEventArgs e)
+    {
+        if (!Loc.TryParseTime(e.Value?.ToString(), out var t)) { App.ShowError("err_reminder"); return Task.CompletedTask; }
+        return App.ActAsync(s => WafraService.UpdateEntryReminder(s, r.Id, time: t));
+    }
+
+    private Task ToggleDayAsync(EntryReminder r, DayOfWeek d)
+    {
+        var days = r.Days.Contains(d) ? r.Days.Where(x => x != d).ToList() : r.Days.Append(d).ToList();
+        if (days.Count == 0) { App.ShowError("entry_days_none"); return Task.CompletedTask; }
+        return App.ActAsync(s => WafraService.UpdateEntryReminder(s, r.Id, days: days));
+    }
+
+    private Task AddCustomAsync() => App.ActAsync(s => WafraService.AddEntryReminder(s, new TimeOnly(20, 0)));
+
+    private async Task AllowAsync()
+    {
+        _busy = true;
+        try { _permitted = await App.RequestNotificationPermissionAsync(); }
+        finally { _busy = false; }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        try { await App.SendTestNotificationAsync(); _permitted = await App.Notifications.IsPermittedAsync(); }
+        catch { /* reported by AppState */ }
+        finally { _busy = false; }
+    }
+}

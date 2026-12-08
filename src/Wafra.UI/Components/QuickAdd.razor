@@ -32,7 +32,20 @@
             }
         </div>
 
-        @if (!editing && _type != TxType.Transfer && _picks.Count > 0 && _expr.Length == 0)
+        @if (_capture is { } cap)
+        {
+            @* approve-capture mode (bank SMS): amount/wallet/note/date prefilled, suggested category highlighted *@
+            <div class="kp-capture" role="note">
+                <span class="badge sms">SMS</span>
+                <span>@L.T("capture_from", ("s", CaptureSender(cap)), ("a", L.MoneyIn(cap.Amount, cap.Currency)))</span>
+                @if (!string.Equals(cap.Currency, App.Currency, StringComparison.OrdinalIgnoreCase))
+                {
+                    <span class="muted small">@L["capture_convert"]</span>
+                }
+            </div>
+        }
+
+        @if (!editing && _capture is null && _type != TxType.Transfer && _picks.Count > 0 && _expr.Length == 0)
         {
             <div class="kp-picks chips-row" role="group" aria-label="@L["quick_picks"]">
                 @foreach (var p in _picks)
@@ -102,8 +115,8 @@
                         <div class="chips-row cats-row" role="radiogroup" aria-label="@L["category"]">
                             @foreach (var c in App.OrderedCats(_type))
                             {
-                                <button type="button" role="radio" class="chip @(_catId == c.Id ? "selected" : "")" aria-checked="@(_catId == c.Id ? "true" : "false")"
-                                        @onclick="() => PickCat(c.Id)">@($"{c.Icon} {App.CatName(c)}")</button>
+                                <button type="button" role="radio" class="chip @(_catId == c.Id ? "selected" : "") @(_capture?.SuggestedCatId == c.Id ? "suggested" : "")" aria-checked="@(_catId == c.Id ? "true" : "false")"
+                                        @onclick="() => PickCat(c.Id)">@($"{c.Icon} {App.CatName(c)}")@if (_capture?.SuggestedCatId == c.Id){<span class="sr-only"> (@L["suggested"])</span>}</button>
                             }
                         </div>
                     }
@@ -156,6 +169,40 @@
     </div>
 }
 
+@if (_remember is { } rem)
+{
+    @* after approving a capture: "Next time for <merchant>: Ask me / Add automatically / Don't remember" *@
+    <div class="remember-prompt card" role="dialog" aria-labelledby="remember-h">
+        @if (rem.RuleId is not null)
+        {
+            <p id="remember-h" class="small"><strong>@L.T("capture_remember_q", ("m", rem.Merchant))</strong></p>
+        }
+        @if (rem.Sender is not null)
+        {
+            @* the sender isn't in the allowlist yet: offer to add it, mapped to the wallet just used *@
+            <label class="check-row small remember-sender">
+                <input type="checkbox" checked="@_addSender" @onchange="e => _addSender = e.Value is true" />
+                <span>@L.T("capture_add_sender", ("s", rem.Sender), ("w", App.WalletName(rem.WalletId)))</span>
+            </label>
+        }
+        @if (rem.RuleId is null)
+        {
+            <div class="btn-row">
+                <button type="button" class="btn small primary remember-ok" @onclick="() => RememberAsync(CaptureMode.Ask)">@L["ok"]</button>
+                <button type="button" class="btn small ghost remember-none" @onclick="() => { _remember = null; }">@L["not_now"]</button>
+            </div>
+        }
+        else
+        {
+        <div class="btn-row">
+            <button type="button" class="btn small ghost remember-ask" @onclick="() => RememberAsync(CaptureMode.Ask)">@L["capture_remember_ask"]</button>
+            <button type="button" class="btn small primary remember-auto" @onclick="() => RememberAsync(CaptureMode.Auto)">@L["capture_remember_auto"]</button>
+            <button type="button" class="btn small ghost remember-none" @onclick="() => RememberAsync(null)">@L["capture_remember_none"]</button>
+        </div>
+        }
+    </div>
+}
+
 @code {
     private const int MaxExpr = 32;
 
@@ -183,6 +230,32 @@
     private bool _focusPending;
     /// <summary>Set while this sheet's transaction is applied in memory but not yet persisted (W04).</summary>
     private PendingSave? _pending;
+    /// <summary>Approve-capture mode (bank SMS).</summary>
+    private PendingCapture? _capture;
+    private sealed record RememberPrompt(string? RuleId, string Merchant, string? Sender, string? WalletId);
+    private RememberPrompt? _remember;
+    private bool _addSender = true;
+
+    private string CaptureSender(PendingCapture c) =>
+        App.State.SmsSenders.FirstOrDefault(x => x.Id == c.SenderRef && !x.Deleted)?.DisplayName
+        ?? (c.Sender == WafraService.UnknownSender ? L["sms_unknown_sender"] : c.Sender);
+
+    private async Task RememberAsync(CaptureMode? mode)
+    {
+        var rem = _remember;
+        _remember = null;
+        if (rem is null) return;
+        var addSender = rem.Sender is not null && _addSender && rem.WalletId is not null;
+        if (!addSender && rem.RuleId is null) return;
+        if (!addSender && mode == CaptureMode.Ask) { App.ToastIfSaved(L["capture_remember_saved"]); return; } // the rule was stored as "ask"
+        await App.ActAsync(s =>
+        {
+            if (addSender) App.Core.AddSmsSender(s, rem.Sender!, rem.Sender, rem.WalletId!);
+            if (rem.RuleId is null || mode == CaptureMode.Ask) return;
+            if (mode is null) App.Core.DeleteCaptureRule(s, rem.RuleId);
+            else App.Core.UpdateCaptureRule(s, rem.RuleId, mode: mode);
+        }, mode is null && !addSender ? null : L["capture_remember_saved"]);
+    }
 
     private sealed record PendingSave(string Message, ToastAction? Action);
 
@@ -266,6 +339,8 @@
         _toWalletId = null;
         _memberId = App.CurrentMemberId;
         _editId = null;
+        _capture = null;
+        _remember = null;
         var tx = req.EditTxId is null ? null : WafraService.Find(App.State.Tx, req.EditTxId);
         if (tx is not null)
         {
@@ -279,6 +354,18 @@
             _memberId = tx.MemberId ?? _memberId;
             _note = tx.Note ?? "";
             _date = tx.Date;
+        }
+        else if (req.CaptureId is not null && WafraService.Find(App.State.PendingCaptures, req.CaptureId) is { Status: CaptureStatus.Pending } cap)
+        {
+            _capture = cap;
+            _id = WafraService.Uid();
+            _type = cap.Direction == CaptureDirection.Credit ? TxType.Income : TxType.Expense;
+            _expr = L.PlainNum(cap.Amount);
+            _justEvaluated = true;
+            _walletId = App.CaptureWalletId(cap) ?? _walletId; // unmapped sender → first bank wallet, not Cash
+            _note = cap.Merchant ?? "";
+            _date = DateOnly.FromDateTime(cap.OccurredAt.DateTime);
+            _catId = App.Cat(cap.SuggestedCatId) is { } sc && sc.Type == _type ? sc.Id : null;
         }
         else
         {
@@ -314,7 +401,7 @@
     }
 
     // ------------------------------------------------------------ chips & panels
-    private IEnumerable<TxType> TypeOptions(bool editing) =>
+    private IEnumerable<TxType> TypeOptions(bool editing) => _capture is not null ? [_type] :
         new[] { TxType.Expense, TxType.Income, TxType.Transfer }.Where(t => t != TxType.Transfer || App.ActiveWallets.Count > 1 || _type == TxType.Transfer);
 
     private string TypeLabel(TxType t) => t switch { TxType.Income => L["income"], TxType.Transfer => L["transfer"], _ => L["expense"] };
@@ -464,6 +551,7 @@
             var amount = Value();
             if (amount is null) { App.ShowError(HasOp(_expr) ? "err_expr" : "err_amount"); return; }
             if (amount <= 0) { App.ShowError("err_amount"); return; }
+            if (_capture is { } capture) { await ApproveCaptureAsync(capture, amount.Value); return; }
             var isNew = _editId is null;
             var id = _id;
             _pending = null; // this attempt reports its own outcome (avoids a double toast via App.Saved)
@@ -493,6 +581,29 @@
             else await HandleResultAsync(result, L["updated"], null);
         }
         finally { _busy = false; }
+    }
+
+    /// <summary>Approve-capture Save: ApproveCapture (stores an "ask" rule for the merchant when none exists yet), then the
+    /// remember prompt. Not idempotent, so AppliedNotSaved closes too (the global Retry re-saves the live state).</summary>
+    private async Task ApproveCaptureAsync(PendingCapture capture, decimal amount)
+    {
+        if (_catId is null) { App.ShowError("err_category"); return; }
+        var merchant = capture.Merchant ?? "";
+        var remember = capture.RuleId is null && SmsParser.NormalizeMerchant(merchant).Length > 0;
+        var newSender = App.UnmappedSharedSender(capture);
+        CaptureApproval? appr = null;
+        var catId = _catId; var member = _memberId; var note = _note; var wallet = _walletId;
+        var result = await App.ActAsync(s =>
+            appr = App.Core.ApproveCapture(s, capture.Id, catId, member, note, remember ? CaptureMode.Ask : null, amount, wallet));
+        if (result == ActResult.Rejected) return;
+        Platform.Haptic();
+        _capture = null;
+        await CloseAsync();
+        if (result != ActResult.Saved || appr is null) return;
+        App.ToastIfSaved(L.T("saved_x", ("x", L.Money(amount))));
+        _addSender = true;
+        if (appr.Rule is not null || newSender is not null) _remember = new RememberPrompt(appr.Rule?.Id, merchant, newSender, wallet);
+        StateHasChanged();
     }
 
     private async Task QuickPickAsync(QuickPick p)

@@ -150,20 +150,7 @@ public sealed partial class AppState
     /// <summary>Formats a Today-briefing item: money for amounts, dates, |days|, joined names.</summary>
     public string BriefText(BriefingItem it)
     {
-        var vars = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var (k, v) in it.Params)
-        {
-            vars[k] = v switch
-            {
-                decimal d when k is "pct" or "percent" => (int)Math.Round(d),
-                string code when k == "reason" => _loc.Has(code) ? _loc[code] : _loc["err_generic"],
-                decimal d => _loc.Money(d),
-                int i when k == "days" => Math.Abs(i),
-                DateOnly dt => _loc.DateShort(dt),
-                IEnumerable<string> names => _loc.JoinList(names),
-                _ => v,
-            };
-        }
+        var vars = FormatParams(it.Params);
         return _loc.T(it.TitleKey, vars);
     }
 }

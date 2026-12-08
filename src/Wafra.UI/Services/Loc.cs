@@ -55,16 +55,19 @@ public sealed partial class Loc
     public string this[string key] => Raw(key);
 
     public bool Has(string key) =>
-        LocStringsExtra.En.ContainsKey(key) || LocStrings.Ar.ContainsKey(key) || LocStrings.En.ContainsKey(key);
+        LocStringsExtra.En.ContainsKey(key) || LocStringsV4.En.ContainsKey(key) || LocStrings.Ar.ContainsKey(key) || LocStrings.En.ContainsKey(key);
 
     private string Raw(string key)
     {
         // hand-written supplement first (LocStrings.Extra.cs), then the strings generated from app/i18n.js; EN fallback
         var extra = IsRtl ? LocStringsExtra.Ar : LocStringsExtra.En;
         if (extra.TryGetValue(key, out var s)) return s;
+        var v4 = IsRtl ? LocStringsV4.Ar : LocStringsV4.En;
+        if (v4.TryGetValue(key, out s)) return s;
         var dict = IsRtl ? LocStrings.Ar : LocStrings.En;
         if (dict.TryGetValue(key, out s)) return s;
         if (LocStringsExtra.En.TryGetValue(key, out s)) return s;
+        if (LocStringsV4.En.TryGetValue(key, out s)) return s;
         if (LocStrings.En.TryGetValue(key, out s)) return s;
         return key;
     }
@@ -113,6 +116,17 @@ public sealed partial class Loc
     }
 
     public string Money(decimal? n, bool signed = false) => Money(n ?? 0m, signed);
+
+    /// <summary>Money in an explicit currency (e.g. a USD bank SMS while the ledger is JOD).</summary>
+    public string MoneyIn(decimal n, string? currency)
+    {
+        var c = string.IsNullOrWhiteSpace(currency) ? _currency : currency.Trim().ToUpperInvariant();
+        if (c == _currency) return Money(n);
+        var saved = _currency;
+        _currency = c; // formatting only; no Changed event
+        try { return Money(n); }
+        finally { _currency = saved; }
+    }
 
     /// <summary>Plain number for inputs/keypad: "12.5" (no grouping, trailing zeros trimmed).</summary>
     public string PlainNum(decimal n)
@@ -178,6 +192,23 @@ public sealed partial class Loc
     public string MonthTitle(DateOnly d) => MonthTitle(Iso(d));
     public string DayLabel(DateOnly d, DateOnly today) => DayLabel(Iso(d), Iso(today));
 
+    private static readonly string[] DaysEnShort = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    private static readonly string[] DaysArShort = ["أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت"];
+
+    /// <summary>"Sun" / "أحد".</summary>
+    public string WeekdayShort(DayOfWeek d) => (IsRtl ? DaysArShort : DaysEnShort)[(int)d];
+
+    /// <summary>Week order for day chips: Arabic (Jordan) starts on Saturday, English on Sunday.</summary>
+    public IReadOnlyList<DayOfWeek> WeekOrder => IsRtl
+        ? [DayOfWeek.Saturday, DayOfWeek.Sunday, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday]
+        : [DayOfWeek.Sunday, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday];
+
+    /// <summary>"21:00" (24 h, Latin digits, both languages).</summary>
+    public static string TimeText(TimeOnly t) => t.ToString("HH:mm", CultureInfo.InvariantCulture);
+
+    public static bool TryParseTime(string? s, out TimeOnly t) =>
+        TimeOnly.TryParseExact(NormalizeDigits(s ?? "").Trim(), ["HH:mm", "H:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out t);
+
     /// <summary>Joins a list with the language's comma.</summary>
     public string JoinList(IEnumerable<string> items) => string.Join(IsRtl ? "، " : ", ", items);
 
@@ -194,4 +225,12 @@ public sealed partial class Loc
         }
         return sb.ToString();
     }
+
+    /// <summary>"Monthly on day 25" / "Every Thursday" / "Every other Thursday".</summary>
+    public string Schedule(Wafra.Core.RecurrenceFreq f, int day) => f switch
+    {
+        Wafra.Core.RecurrenceFreq.Weekly => T("weekly_on", ("d", WeekdayName(day))),
+        Wafra.Core.RecurrenceFreq.Biweekly => T("biweekly_on", ("d", WeekdayName(day))),
+        _ => T("monthly_on", ("d", day)),
+    };
 }

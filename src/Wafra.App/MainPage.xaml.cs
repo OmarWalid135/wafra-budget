@@ -8,6 +8,17 @@ public partial class MainPage : ContentPage
 	public MainPage()
 	{
 		InitializeComponent();
+		// Notification taps (also on cold start) are delivered to AppState through this WebView.
+		var services = IPlatformApplication.Current?.Services;
+		var router = services?.GetService<Wafra.App.Services.NotificationTapRouter>();
+		router?.Attach(blazorWebView);
+		// Construct the notification service now so its tap handler is subscribed before AppState asks for it.
+		_ = services?.GetService<INotificationService>();
+#if ANDROID || IOS
+		// Cold start from a reminder tap: the plugin records it during launch.
+		var launch = Plugin.LocalNotification.LocalNotificationCenter.LaunchNotificationDetails;
+		if (launch?.DidNotificationLaunchApp == true) router?.Deliver(launch.Request?.ReturningData);
+#endif
 	}
 
 	/// <summary>

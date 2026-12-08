@@ -1,0 +1,303 @@
+using System.ComponentModel;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+using Wafra.Core;
+
+namespace Wafra.Mcp;
+
+/// <summary>
+/// Write tools: registered only with --allow-write, and each one re-checks it (LedgerStore.Write). Every change goes through
+/// WafraService (validation; DomainException codes become readable errors), is saved atomically after a session backup, and
+/// is appended to the audit log so undo_last_write can revert it.
+/// </summary>
+[McpServerToolType]
+public sealed class WriteTools(LedgerStore ledger)
+{
+    private const string AmountHelp = "Amount in the ledger currency (JOD: up to 3 decimals). Accepts \"3.5\", Arabic digits \"٣٫٥\", \"1,250\", " +
+        "a trailing currency word (\"3.5 JOD\", \"٣٫٥ دينار\") or a simple expression \"2.5+1.25\".";
+    private const string WalletHelp = "Wallet id, name or kind word (\"cash\"/\"كاش\"/\"نقدي\", \"bank\"/\"البنك\", \"cliq\"). Default: the first active wallet.";
+    private const string DateHelp = "yyyy-MM-dd, \"today\" or \"yesterday\" (default today).";
+    private const string Confirm = " Confirm the amount, category and wallet with the user before calling when anything is ambiguous. Undo with undo_last_write.";
+
+    private static string Cur(WafraState s) => WafraService.Cur(s);
+    private string Lang(WafraState s) => ledger.Lang(s);
+
+    private object CategoryTotals(WafraState s, string catId, DateOnly date)
+    {
+        var m = WafraService.MonthSummary(s, date);
+        var line = m.ByCategory.FirstOrDefault(c => c.CatId == catId);
+        return new
+        {
+            month = date.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture),
+            categorySpentThisMonth = line?.Spent ?? 0, categoryBudget = line?.Budget ?? 0, categoryBudgetPct = line?.Pct,
+            monthIncome = m.Income, monthExpense = m.Expense, monthNet = m.Net,
+        };
+    }
+
+    // ================================================================ add_expense / add_income
+
+    [McpServerTool(Name = "add_expense", Title = "Add an expense", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Record money spent. Example: \"سجل قهوة ٣٫٥ دينار من الكاش\" → {amount:'٣٫٥', category:'قهوة', wallet:'كاش'}. " +
+        "Category: id (cat_coffee), key (coffee), English/Arabic name (Coffee / قهوة) or a common word (taxi→transport, بنزين→transport, شاورما→fastfood, " +
+        "كهرباء→bills, صيدلية→health). Returns the created transaction, the wallet's new balance, the category's month spend vs. budget and safe-to-spend today." + Confirm)]
+    public CallToolResult AddExpense(
+        [Description(AmountHelp)] string amount,
+        [Description("Expense category (AR/EN name, key or id). See list_categories.")] string category,
+        [Description(WalletHelp)] string? wallet = null,
+        [Description("Household member who spent it (name or id; default the current member).")] string? member = null,
+        [Description(DateHelp)] string? date = null,
+        [Description("Optional note (max 200 chars), e.g. the shop.")] string? note = null)
+        => Output.Run(() => AddTx(TxType.Expense, "add_expense", amount, category, wallet, member, date, note));
+
+    [McpServerTool(Name = "add_income", Title = "Add income", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Record money received (salary/الراتب, side income/دخل إضافي, gift/هدية or any income category). " +
+        "Example: \"Got my 850 JOD salary in the bank\" → {amount:'850', category:'salary', wallet:'bank'}. Returns the transaction, wallet balance and month totals." + Confirm)]
+    public CallToolResult AddIncome(
+        [Description(AmountHelp)] string amount,
+        [Description("Income category (salary, side, gift or their Arabic names). See list_categories type=income.")] string category,
+        [Description(WalletHelp)] string? wallet = null,
+        [Description("Household member (name or id; default current).")] string? member = null,
+        [Description(DateHelp)] string? date = null,
+        [Description("Optional note.")] string? note = null)
+        => Output.Run(() => AddTx(TxType.Income, "add_income", amount, category, wallet, member, date, note));
+
+    private ToolOutput AddTx(TxType type, string tool, string amount, string category, string? wallet, string? member, string? date, string? note) =>
+        ledger.Write(tool, s =>
+        {
+            var lang = Lang(s); var cur = Cur(s);
+            var a = Resolve.Amount(s, amount);
+            var cat = Resolve.Category(s, category, type);
+            var w = string.IsNullOrWhiteSpace(wallet) ? null : Resolve.Wallet(s, wallet);
+            var mem = string.IsNullOrWhiteSpace(member) ? null : Resolve.Member(s, member);
+            var d = Resolve.Date(date, ledger.Today);
+            var tx = ledger.Core.AddTx(s, new TxInput { Type = type, Amount = a, CatId = cat.Id, WalletId = w?.Id, MemberId = mem?.Id, Date = d, Note = note })!;
+            var bal = WafraService.WalletBalance(s, tx.WalletId);
+            var data = new
+            {
+                currency = cur,
+                created = Views.Tx(s, tx, lang),
+                walletBalance = bal,
+                totals = CategoryTotals(s, cat.Id, tx.Date),
+                safeToSpendToday = WafraService.SafeToSpendToday(s, ledger.Today),
+            };
+            var catName = WafraService.CategoryName(s, cat.Id, lang);
+            var wName = WafraService.FindAny(s.Wallets, tx.WalletId)?.Name;
+            var summary = type == TxType.Expense
+                ? Texts.L(lang, $"Recorded expense {Texts.Money(tx.Amount, cur)} for {catName} from {wName} on {tx.Date.ToIso()}. {wName} balance: {Texts.Money(bal, cur)}.",
+                    $"تم تسجيل مصروف {Texts.Money(tx.Amount, cur)} على {catName} من {wName} بتاريخ {tx.Date.ToIso()}. رصيد {wName}: {Texts.Money(bal, cur)}.")
+                : Texts.L(lang, $"Recorded income {Texts.Money(tx.Amount, cur)} ({catName}) into {wName} on {tx.Date.ToIso()}. {wName} balance: {Texts.Money(bal, cur)}.",
+                    $"تم تسجيل دخل {Texts.Money(tx.Amount, cur)} ({catName}) في {wName} بتاريخ {tx.Date.ToIso()}. رصيد {wName}: {Texts.Money(bal, cur)}.");
+            return (new ToolOutput(summary, data), new AuditInfo(new[] { new AuditRecord("tx", tx.Id) }));
+        });
+
+    // ================================================================ add_transfer
+
+    [McpServerTool(Name = "add_transfer", Title = "Transfer between wallets", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Move money between two of the user's own wallets (e.g. ATM withdrawal bank → cash, top-up bank → CliQ). Not an expense or income. " +
+        "Example: \"سحبت ٥٠ من البنك\" → {amount:'50', fromWallet:'bank', toWallet:'cash'}. Returns both new balances." + Confirm)]
+    public CallToolResult AddTransfer(
+        [Description(AmountHelp)] string amount,
+        [Description("Source wallet (id, name or kind word).")] string fromWallet,
+        [Description("Destination wallet (id, name or kind word).")] string toWallet,
+        [Description(DateHelp)] string? date = null,
+        [Description("Optional note.")] string? note = null,
+        [Description("Household member (default current).")] string? member = null)
+        => Output.Run(() => ledger.Write("add_transfer", s =>
+        {
+            var lang = Lang(s); var cur = Cur(s);
+            var a = Resolve.Amount(s, amount);
+            var fw = Resolve.Wallet(s, fromWallet); var tw = Resolve.Wallet(s, toWallet);
+            var mem = string.IsNullOrWhiteSpace(member) ? null : Resolve.Member(s, member);
+            var tx = ledger.Core.AddTransfer(s, new TransferInput
+            {
+                FromWalletId = fw.Id, ToWalletId = tw.Id, Amount = a, Date = Resolve.Date(date, ledger.Today), Note = note, MemberId = mem?.Id,
+            })!;
+            var fb = WafraService.WalletBalance(s, fw.Id); var tb = WafraService.WalletBalance(s, tw.Id);
+            var data = new { currency = cur, created = Views.Tx(s, tx, lang), fromWalletBalance = fb, toWalletBalance = tb };
+            return (new ToolOutput(Texts.L(lang, $"Moved {Texts.Money(a, cur)} from {fw.Name} ({Texts.Money(fb, cur)}) to {tw.Name} ({Texts.Money(tb, cur)}).",
+                $"تم تحويل {Texts.Money(a, cur)} من {fw.Name} ({Texts.Money(fb, cur)}) إلى {tw.Name} ({Texts.Money(tb, cur)})."), data),
+                new AuditInfo(new[] { new AuditRecord("tx", tx.Id) }));
+        }));
+
+    // ================================================================ contribute_to_goal
+
+    [McpServerTool(Name = "contribute_to_goal", Title = "Save into a goal", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Deposit money into a savings goal (e.g. Laptop/لابتوب, Emergency fund/صندوق الطوارئ). A negative amount (\"-20\") withdraws from the goal " +
+        "(cannot go below 0). If a wallet is given (or the goal has one), the money leaves/returns to that wallet. Returns the goal's new progress and monthly amount still needed." + Confirm)]
+    public CallToolResult ContributeToGoal(
+        [Description("Goal id or name (AR/EN). See list_goals.")] string goal,
+        [Description(AmountHelp + " Prefix with '-' to withdraw.")] string amount,
+        [Description("Wallet the money comes from (default: the goal's wallet, else none).")] string? wallet = null,
+        [Description(DateHelp)] string? date = null,
+        [Description("Optional note.")] string? note = null)
+        => Output.Run(() => ledger.Write("contribute_to_goal", s =>
+        {
+            var lang = Lang(s); var cur = Cur(s);
+            var g = Resolve.Goal(s, goal);
+            var a = Resolve.Amount(s, amount, allowNegative: true);
+            var w = string.IsNullOrWhiteSpace(wallet) ? null : Resolve.Wallet(s, wallet);
+            var gt = ledger.Core.Contribute(s, g.Id, a, Resolve.Date(date, ledger.Today), w?.Id, note);
+            var p = ledger.Core.GoalProgress(s, g.Id, ledger.Today);
+            var data = new
+            {
+                currency = cur,
+                created = new { id = gt.Id, goalId = gt.GoalId, amount = gt.Amount, date = gt.Date, walletId = gt.WalletId, note = string.IsNullOrEmpty(gt.Note) ? null : gt.Note },
+                goal = Views.Goal(s, ledger.Core, g, ledger.Today),
+                walletBalance = gt.WalletId is null ? (decimal?)null : WafraService.WalletBalance(s, gt.WalletId),
+            };
+            var verb = a > 0 ? Texts.L(lang, "Saved", "تم ادخار") : Texts.L(lang, "Withdrew", "تم سحب");
+            return (new ToolOutput(Texts.L(lang, $"{verb} {Texts.Money(Math.Abs(a), cur)} {(a > 0 ? "into" : "from")} {g.Name}: {Texts.Money(p.Saved, cur)} of {Texts.Money(p.Target, cur)} ({p.Pct}%).",
+                $"{verb} {Texts.Money(Math.Abs(a), cur)} {(a > 0 ? "في" : "من")} {g.Name}: {Texts.Money(p.Saved, cur)} من {Texts.Money(p.Target, cur)} ({p.Pct}%)."), data),
+                new AuditInfo(new[] { new AuditRecord("goalTx", gt.Id) }));
+        }));
+
+    // ================================================================ debts
+
+    [McpServerTool(Name = "record_debt", Title = "Record a personal debt", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Record money lent to or borrowed from a person (friends/family, not bank loans). direction: \"lent\" = they owe me (سلّفت), " +
+        "\"borrowed\" = I owe them (استلفت). If a wallet is given, the money leaves it (lent) or enters it (borrowed). " +
+        "Example: \"I lent Ahmad 40 JOD cash, he'll pay back on the 25th\" → {person:'Ahmad', direction:'lent', amount:'40', wallet:'cash', dueDate:'2026-12-25'}." + Confirm)]
+    public CallToolResult RecordDebt(
+        [Description("Person's name.")] string person,
+        [Description("lent (they owe me) | borrowed (I owe them).")] string direction,
+        [Description(AmountHelp)] string amount,
+        [Description("Date of the loan: " + DateHelp)] string? date = null,
+        [Description("Optional due date yyyy-MM-dd.")] string? dueDate = null,
+        [Description("Optional wallet the money left/entered (default: none, no wallet effect).")] string? wallet = null,
+        [Description("Optional note.")] string? note = null)
+        => Output.Run(() => ledger.Write("record_debt", s =>
+        {
+            var lang = Lang(s); var cur = Cur(s);
+            var dir = Resolve.Direction(direction);
+            var a = Resolve.Amount(s, amount);
+            var w = string.IsNullOrWhiteSpace(wallet) ? null : Resolve.Wallet(s, wallet);
+            var d = ledger.Core.AddDebt(s, new DebtInput
+            {
+                Person = person, Direction = dir, Amount = a, Date = Resolve.Date(date, ledger.Today), DueDate = Resolve.Date(dueDate, ledger.Today),
+                WalletId = w?.Id, Note = note,
+            });
+            var sum = ledger.Core.DebtsSummary(s, ledger.Today);
+            var data = new { currency = cur, created = Views.Debt(s, d, ledger.Today), owedToMe = sum.OwedToMe, iOwe = sum.IOwe,
+                walletBalance = d.WalletId is null ? (decimal?)null : WafraService.WalletBalance(s, d.WalletId) };
+            var text = dir == DebtDirection.Lent
+                ? Texts.L(lang, $"Recorded: {d.Person} owes you {Texts.Money(a, cur)}. Total owed to you: {Texts.Money(sum.OwedToMe, cur)}.", $"تم التسجيل: {d.Person} عليه لك {Texts.Money(a, cur)}. مجموع ما لك: {Texts.Money(sum.OwedToMe, cur)}.")
+                : Texts.L(lang, $"Recorded: you owe {d.Person} {Texts.Money(a, cur)}. Total you owe: {Texts.Money(sum.IOwe, cur)}.", $"تم التسجيل: عليك لـ{d.Person} {Texts.Money(a, cur)}. مجموع ما عليك: {Texts.Money(sum.IOwe, cur)}.");
+            return (new ToolOutput(text, data), new AuditInfo(new[] { new AuditRecord("debt", d.Id) }));
+        }));
+
+    [McpServerTool(Name = "pay_debt", Title = "Record a debt repayment", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Record a (partial) repayment of an open personal debt, in either direction (they paid me back, or I paid them). " +
+        "The debt closes automatically when the outstanding amount reaches 0; paying more than outstanding fails (err_overpay). amount \"all\" pays the full outstanding." + Confirm)]
+    public CallToolResult PayDebt(
+        [Description("Debt id or the person's name (when they have one open debt). See list_debts.")] string debt,
+        [Description(AmountHelp + " Or \"all\" / \"كامل\" for the full outstanding.")] string amount,
+        [Description(DateHelp)] string? date = null,
+        [Description("Wallet the payment went into/out of (default: the debt's wallet, else none).")] string? wallet = null)
+        => Output.Run(() => ledger.Write("pay_debt", s =>
+        {
+            var lang = Lang(s); var cur = Cur(s);
+            var d = Resolve.Debt(s, debt);
+            var a = Resolve.Norm(amount) is "all" or "full" or "كامل" or "كل" or "الكل" ? WafraService.DebtOutstanding(s, d.Id) : Resolve.Amount(s, amount);
+            var w = string.IsNullOrWhiteSpace(wallet) ? null : Resolve.Wallet(s, wallet);
+            var p = ledger.Core.PayDebt(s, d.Id, a, Resolve.Date(date, ledger.Today), w?.Id);
+            var left = WafraService.DebtOutstanding(s, d.Id);
+            var data = new
+            {
+                currency = cur,
+                created = new { id = p.Id, debtId = p.DebtId, amount = p.Amount, date = p.Date, walletId = p.WalletId },
+                debt = Views.Debt(s, d, ledger.Today),
+                walletBalance = p.WalletId is null ? (decimal?)null : WafraService.WalletBalance(s, p.WalletId),
+            };
+            return (new ToolOutput(Texts.L(lang, $"Recorded a {Texts.Money(a, cur)} repayment with {d.Person}; outstanding {Texts.Money(left, cur)}{(d.Closed ? " (closed)" : "")}.",
+                $"تم تسجيل سداد {Texts.Money(a, cur)} مع {d.Person}؛ المتبقي {Texts.Money(left, cur)}{(d.Closed ? " (مُغلق)" : "")}."), data),
+                new AuditInfo(new[] { new AuditRecord("debtPayment", p.Id) }));
+        }));
+
+    // ================================================================ set_budget
+
+    [McpServerTool(Name = "set_budget", Title = "Set a monthly category budget", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Set the monthly budget of an EXPENSE category (\"0\" removes it). Example: \"خلي ميزانية القهوة ٢٠ دينار\" → {category:'قهوة', amount:'20'}. " +
+        "Returns the category and this month's spend vs. the new budget. Undo restores the previous budget.")]
+    public CallToolResult SetBudget(
+        [Description("Expense category (AR/EN name, key or id).")] string category,
+        [Description("Monthly budget amount; \"0\" = no budget. " + AmountHelp)] string amount)
+        => Output.Run(() => ledger.Write("set_budget", s =>
+        {
+            var lang = Lang(s); var cur = Cur(s);
+            var cat = Resolve.Category(s, category, TxType.Expense);
+            var a = Money.NormalizeDigits(amount ?? "").Trim() is "0" or "0.0" or "0.00" or "0.000" ? 0m : Resolve.Amount(s, amount);
+            var prev = cat.Budget;
+            var c = ledger.Core.SetBudget(s, cat.Id, a);
+            var data = new { currency = cur, category = Views.Category(c), previousBudget = prev, totals = CategoryTotals(s, c.Id, ledger.Today) };
+            var name = WafraService.CategoryName(s, c.Id, lang);
+            return (new ToolOutput(Texts.L(lang, $"{name} budget set to {Texts.Money(c.Budget, cur)}/month.", $"تم ضبط ميزانية {name} على {Texts.Money(c.Budget, cur)} شهرياً."), data),
+                new AuditInfo(new[] { new AuditRecord("categoryBudget", c.Id) }, Prev: prev));
+        }));
+
+    // ================================================================ undo
+
+    [McpServerTool(Name = "undo_last_write", Title = "Undo the last change made by this assistant", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
+    [Description("Reverts the most recent write made through this MCP server that has not been undone yet (from the audit log): " +
+        "soft-deletes the created transaction/transfer/goal deposit/debt/repayment (a tombstone, so the deletion also syncs to the phone on import), " +
+        "or restores the previous budget. Call repeatedly to undo further back. It never touches records created in the app.")]
+    public CallToolResult UndoLastWrite() => Output.Run(() => ledger.Write("undo_last_write", s =>
+    {
+        var lang = Lang(s);
+        var audit = ledger.ReadAudit();
+        var undone = audit.Where(e => e.UndoOf is not null).Select(e => e.UndoOf!).ToHashSet();
+        var last = audit.LastOrDefault(e => e.Tool is not ("undo_last_write" or "create_ledger") && e.Records.Count > 0 && !undone.Contains(e.Op))
+            ?? throw new ToolError("Nothing to undo: no earlier write by this MCP server is left in the audit log.");
+        var reverted = new List<object>();
+        foreach (var r in last.Records) reverted.Add(Revert(s, r, last.Prev));
+        return (new ToolOutput(Texts.L(lang, $"Undid {last.Tool} from {last.Ts}.", $"تم التراجع عن {last.Tool} ({last.Ts})."),
+                new { undone = new { op = last.Op, tool = last.Tool, ts = last.Ts }, reverted }),
+            new AuditInfo(last.Records, UndoOf: last.Op));
+    }));
+
+    private object Revert(WafraState s, AuditRecord r, decimal? prev)
+    {
+        switch (r.Kind)
+        {
+            case "tx":
+                return new { kind = r.Kind, id = r.Id, deleted = ledger.Core.DeleteTx(s, r.Id) };
+            case "debt":
+                return new { kind = r.Kind, id = r.Id, deleted = ledger.Core.DeleteDebt(s, r.Id) };
+            case "goalTx":
+            {
+                var gt = WafraService.Find(s.GoalTx, r.Id);
+                if (gt is null) return new { kind = r.Kind, id = r.Id, deleted = false };
+                var cur = WafraService.Cur(s);
+                if (Money.ToMinor(WafraService.GoalSaved(s, gt.GoalId), cur) - Money.ToMinor(gt.Amount, cur) < 0)
+                    throw new ToolError("Cannot undo this deposit: money was withdrawn from the goal afterwards (saved would go below 0).");
+                SoftDelete(s, gt);
+                return new { kind = r.Kind, id = r.Id, deleted = true };
+            }
+            case "debtPayment":
+            {
+                var p = WafraService.Find(s.DebtPayments, r.Id);
+                if (p is null) return new { kind = r.Kind, id = r.Id, deleted = false };
+                SoftDelete(s, p);
+                var d = WafraService.FindAny(s.Debts, p.DebtId);
+                var reopened = false;
+                if (d is { Deleted: false, Closed: true } && WafraService.DebtOutstanding(s, d.Id) > 0) { d.Closed = false; Stamp(s, d); reopened = true; }
+                return new { kind = r.Kind, id = r.Id, deleted = true, debtReopened = reopened };
+            }
+            case "categoryBudget":
+            {
+                var c = ledger.Core.SetBudget(s, r.Id, prev ?? 0m);
+                return new { kind = r.Kind, id = r.Id, restoredBudget = c.Budget };
+            }
+            default:
+                throw new ToolError($"Cannot undo records of kind \"{r.Kind}\".");
+        }
+    }
+
+    // WafraService has no public delete for goal deposits / debt payments; mirror its SoftDelete + Touch (tombstone, LWW stamp, device).
+    private void SoftDelete(WafraState s, SyncEntity e) { e.Deleted = true; Stamp(s, e); }
+    private void Stamp(WafraState s, SyncEntity e)
+    {
+        var now = ledger.Core.Clock.Now.ToUniversalTime();
+        e.UpdatedAt = now > e.UpdatedAt ? now : e.UpdatedAt.AddTicks(1);
+        e.DeviceId = s.Settings.DeviceId;
+    }
+}

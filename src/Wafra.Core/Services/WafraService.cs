@@ -14,7 +14,7 @@ public sealed partial class WafraService
 {
     public const int StateVersion = 2;
     public const int MaxText = 200;
-    public static readonly WafraLimits Limits = new(FreeGoals: 2, FreeRecurring: 3, FreeWallets: 2, FreeDebts: 3, FreeMembers: 1, FreeAssets: 0);
+    public static readonly WafraLimits Limits = new(FreeGoals: 2, FreeRecurring: 6, FreeWallets: 3, FreeDebts: 3, FreeMembers: 2, FreeAssets: 0);
     public static IReadOnlyList<string> Currencies => Money.Currencies;
 
     public IClock Clock { get; }
@@ -275,6 +275,11 @@ public sealed partial class WafraService
         ("cat_salary", TxType.Income, "Salary", "الراتب", "💼", CategoryKind.Monthly),
         ("cat_side", TxType.Income, "Side income", "دخل إضافي", "💵", CategoryKind.Daily),
         ("cat_gift", TxType.Income, "Gift", "هدية", "🎁", CategoryKind.Daily),
+        ("cat_freelance", TxType.Income, "Freelance", "عمل حر", "💻", CategoryKind.Daily),
+        ("cat_rental", TxType.Income, "Rental income", "إيجار عقار", "🏘️", CategoryKind.Monthly),
+        ("cat_business", TxType.Income, "Business", "تجارة/مشروع", "🏪", CategoryKind.Daily),
+        ("cat_allowance", TxType.Income, "Allowance", "مصروف/إعانة", "🤲", CategoryKind.Monthly),
+        ("cat_other_income", TxType.Income, "Other income", "دخل آخر", "💰", CategoryKind.Daily),
     };
 
     public static List<Category> DefaultCategories() => DefaultCategoryRows.Select(c => new Category
@@ -304,7 +309,7 @@ public sealed partial class WafraService
                 Lang = l, Currency = "JOD", ProCode = "", Onboarded = false,
                 Members = new() { new Member { Id = "m_me", Name = l == "ar" ? "أنا" : "Me" } },
                 CurrentMemberId = "m_me", GoldPrices = new(), GoldPricesUpdated = null, OpenOnKeypad = true,
-                DeviceId = Uid(),
+                DeviceId = Uid(), Notifications = DefaultNotifications(),
             },
             Categories = DefaultCategories(),
             Wallets = DefaultWallets(l),
@@ -336,10 +341,13 @@ public sealed partial class WafraService
         if (Find(s.Members, s.CurrentMemberId) is null)
             s.CurrentMemberId = (Live(s.Members).FirstOrDefault() ?? s.Members[0]).Id;
         s.GoldPrices ??= new GoldPrices();
+        s.SetupProgress ??= new();
+        MigrateNotifications(s);
         if (addDefaults && string.IsNullOrEmpty(s.DeviceId)) s.DeviceId = Uid();
         state.Categories ??= new(); state.Wallets ??= new(); state.Tx ??= new(); state.Recurring ??= new();
         state.Goals ??= new(); state.GoalTx ??= new(); state.Debts ??= new(); state.DebtPayments ??= new();
         state.Loans ??= new(); state.Assets ??= new();
+        state.SmsSenders ??= new(); state.PendingCaptures ??= new(); state.CaptureRules ??= new();
         if (addDefaults)
         {
             foreach (var c in d.Categories) if (FindAny(state.Categories, c.Id) is null) state.Categories.Add(c);
@@ -489,7 +497,7 @@ public sealed partial class WafraService
         {
             Id = input.Id ?? Uid(), Type = TxType.Transfer, Amount = Amount(state, input.Amount), CatId = null,
             WalletId = from, ToWalletId = to, MemberId = MemberOrDefault(state, input.MemberId),
-            Note = CleanText(input.Note), Date = date, Created = NowStamp(),
+            Note = CleanText(input.Note), Date = date, Created = NowStamp(), Source = TxSources.Manual,
         };
         return AddRecord(state, state.Tx, tx);
     }
@@ -506,6 +514,8 @@ public sealed partial class WafraService
                 Date = input.Date, Note = input.Note, MemberId = input.MemberId,
             });
         CheckTypeCat(state, input.Type, input.CatId);
+        var source = input.Source ?? (string.IsNullOrEmpty(input.RecurringId) ? TxSources.Manual : TxSources.Recurring);
+        if (!TxSources.All.Contains(source)) throw Fail(ErrorCodes.Type);
         var amount = Amount(state, input.Amount);
         var date = input.Date ?? Today;
         var tx = new Tx
@@ -514,6 +524,7 @@ public sealed partial class WafraService
             WalletId = WalletOrDefault(state, input.WalletId), MemberId = MemberOrDefault(state, input.MemberId),
             Note = CleanText(input.Note), Date = date, Created = NowStamp(),
             RecurringId = string.IsNullOrEmpty(input.RecurringId) ? null : input.RecurringId,
+            Source = source, CaptureId = string.IsNullOrEmpty(input.CaptureId) ? null : input.CaptureId,
         };
         return AddRecord(state, state.Tx, tx);
     }
@@ -599,11 +610,16 @@ public sealed partial class WafraService
             .Select(x => new MemberSpend(x.k, Money.FromMinor(x.v, c))).ToList();
         return new MonthSummary(from, to, Money.FromMinor(income, c), Money.FromMinor(expense, c), Money.FromMinor(income - expense, c),
             byCategory, Money.FromMinor(totalBudget, c), Money.FromMinor(totalBudget - expense, c),
-            new SpentTotal(Money.FromMinor(daily, c)), new SpentTotal(Money.FromMinor(monthly, c)), byMember);
+            new SpentTotal(Money.FromMinor(daily, c)), new SpentTotal(Money.FromMinor(monthly, c)), byMember)
+        { IncomeBySource = IncomeBySource(state, date) };
     }
 
-    /// <summary>max(0, (totalBudget − expenseSoFar) / daysLeftInclToday), or (income − expense)/daysLeft without budgets; floored to the minor unit.</summary>
-    public static decimal SafeToSpendToday(WafraState state, DateOnly date)
+    /// <summary>Safe to spend today (see <see cref="SafeToSpend"/> for the rule).</summary>
+    public static decimal SafeToSpendToday(WafraState state, DateOnly date) => SafeToSpend(state, date).Amount;
+
+    /// <summary>Month formula: max(0, (totalBudget − expenseSoFar) / daysLeftInclToday), or (income − expense)/daysLeft without budgets;
+    /// floored to the minor unit.</summary>
+    internal static decimal MonthSafeToSpend(WafraState state, DateOnly date)
     {
         var (from, to) = IsoDate.MonthRange(date);
         var c = Cur(state);

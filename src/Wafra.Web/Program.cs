@@ -13,6 +13,8 @@ builder.RootComponents.Add<HeadOutlet>("head::after");
 builder.Services.AddSingleton<WafraWebJs>();
 builder.Services.AddSingleton<IWafraStore, LocalStorageWafraStore>();
 builder.Services.AddSingleton<IPlatformServices, WebPlatformServices>();
+// SPEC v4 B: reminders via the Notification API + service worker (scoped: taps reach this app's AppState).
+builder.Services.AddScoped<INotificationService, WebNotificationService>();
 // Signed Pro codes: WebCrypto ECDSA P-256 with Core's ProCode.ProductionPublicKeySpki (fails closed on the placeholder).
 builder.Services.AddSingleton<IEntitlementVerifier, WebCryptoEntitlementVerifier>();
 

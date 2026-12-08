@@ -7,7 +7,8 @@ public sealed partial class WafraService
 {
     // ================================================================ backup / household merge
     private static readonly string[] CollectionKeys =
-        { "categories", "wallets", "tx", "recurring", "goals", "goalTx", "debts", "debtPayments", "loans", "assets" };
+        { "categories", "wallets", "tx", "recurring", "goals", "goalTx", "debts", "debtPayments", "loans", "assets",
+          "smsSenders", "pendingCaptures", "captureRules" };
 
     /// <summary>
     /// Backup envelope {app:'wafra', version:2, exported, state} as indented JSON (same format as JS exportJSON).
@@ -25,6 +26,7 @@ public sealed partial class WafraService
             s.Recurring.RemoveAll(x => x.Deleted); s.Goals.RemoveAll(x => x.Deleted); s.GoalTx.RemoveAll(x => x.Deleted);
             s.Debts.RemoveAll(x => x.Deleted); s.DebtPayments.RemoveAll(x => x.Deleted); s.Loans.RemoveAll(x => x.Deleted);
             s.Assets.RemoveAll(x => x.Deleted);
+            s.SmsSenders.RemoveAll(x => x.Deleted); s.PendingCaptures.RemoveAll(x => x.Deleted); s.CaptureRules.RemoveAll(x => x.Deleted);
         }
         return WafraJson.SerializeBackup(new WafraBackup { App = "wafra", Version = StateVersion, Exported = NowStamp(), State = s });
     }
@@ -62,13 +64,29 @@ public sealed partial class WafraService
     private static bool ValidTx(Tx x, string cur)
     {
         if (!(Amt(x.Amount, cur) && x.Date != default && !string.IsNullOrEmpty(x.WalletId))) return false;
+        if (x.Source is not null && !TxSources.All.Contains(x.Source)) return false;
         return x.Type == TxType.Transfer ? Str(x.ToWalletId) : x.Type is TxType.Expense or TxType.Income && Str(x.CatId);
     }
+    private static bool ValidSmsSender(SmsSender x, string cur) => !string.IsNullOrWhiteSpace(x.SenderId) && Str(x.DisplayName)
+        && !string.IsNullOrEmpty(x.WalletId);
+    private static bool ValidCapture(PendingCapture x, string cur)
+    {
+        var c = string.IsNullOrEmpty(x.Currency) ? "" : x.Currency.ToUpperInvariant();
+        return !string.IsNullOrEmpty(x.Fingerprint) && Str(x.Sender)
+            && Money.Currencies.Contains(c) && Amt(x.Amount, c) && (x.Balance is null || Amt(x.Balance.Value, c, positive: false, allowNegative: true))
+            && Enum.IsDefined(x.Direction) && Enum.IsDefined(x.Status) && x.OccurredAt != default
+            && (x.Status is CaptureStatus.Pending or CaptureStatus.Dismissed || !string.IsNullOrEmpty(x.TxId));
+    }
+    private static bool ValidCaptureRule(CaptureRule x, string cur) => !string.IsNullOrWhiteSpace(x.MerchantPattern)
+        && !string.IsNullOrEmpty(x.CatId) && Enum.IsDefined(x.Mode) && Enum.IsDefined(x.Match);
     private static bool ValidRecurring(Recurring x, string cur)
     {
         if (!(Amt(x.Amount, cur) && Enum.IsDefined(x.Freq) && x.NextDate != default && x.RemainingCount is null or (>= 0 and <= MaxRemainingCount)
               && !string.IsNullOrEmpty(x.WalletId))) return false;
         if (x.Freq == RecurrenceFreq.Monthly ? x.Day is < 1 or > 31 : x.Day is < 0 or > 6) return false;
+        if (x.Freq == RecurrenceFreq.Biweekly && x.Anchor is null) return false;
+        if (x.Anchor is DateOnly an && (x.Freq == RecurrenceFreq.Monthly || IsoDate.DayOfWeek(an) != x.Day)) return false;
+        if (x.Variable && !(x.Kind == RecurringKind.Tx && x.Type == TxType.Income)) return false;
         return x.Kind == RecurringKind.Goal ? Str(x.GoalId) : x.Kind == RecurringKind.Tx && x.Type is TxType.Expense or TxType.Income && Str(x.CatId);
     }
     private static bool ValidGoal(Goal x, string cur) => Str(x.Name) && Amt(x.Target, cur) && (x.AutoMonthly is null || Amt(x.AutoMonthly.Value, cur));
@@ -158,7 +176,8 @@ public sealed partial class WafraService
             var hadMembers = members.Count > 0;
             foreach (var (k, list) in new (string, System.Collections.IList?)[] { ("categories", src.Categories), ("wallets", src.Wallets),
                 ("tx", src.Tx), ("recurring", src.Recurring), ("goals", src.Goals), ("goalTx", src.GoalTx), ("debts", src.Debts),
-                ("debtPayments", src.DebtPayments), ("loans", src.Loans), ("assets", src.Assets) })
+                ("debtPayments", src.DebtPayments), ("loans", src.Loans), ("assets", src.Assets), ("smsSenders", src.SmsSenders),
+                ("pendingCaptures", src.PendingCaptures), ("captureRules", src.CaptureRules) })
                 if (list is not null) for (var i = 0; i < list.Count; i++) if (list[i] is null) throw Fail(ErrorCodes.Backup, $"{k}[{i}]");
 
             MigrateInto(src, false); // W08: a newer state schema inside the envelope → err_newer_version
@@ -175,6 +194,9 @@ public sealed partial class WafraService
             CheckAll(src.DebtPayments, "debtPayments", ValidDebtPayment, srcCur, seen);
             CheckAll(src.Loans, "loans", ValidLoan, srcCur, seen);
             CheckAll(src.Assets, "assets", ValidAsset, srcCur, seen);
+            CheckAll(src.SmsSenders, "smsSenders", ValidSmsSender, srcCur, seen);
+            CheckAll(src.PendingCaptures, "pendingCaptures", ValidCapture, srcCur, seen);
+            CheckAll(src.CaptureRules, "captureRules", ValidCaptureRule, srcCur, seen);
 
             // referential integrity against incoming ∪ local (W07: also recurring wallets, loan and optional wallet refs)
             bool Has<T>(string key, List<T> local, string? id) where T : SyncEntity =>
@@ -205,6 +227,16 @@ public sealed partial class WafraService
                 if (!Has("recurring", state.Recurring, l.RecurringId) || !OptWallet(l.WalletId) || (!string.IsNullOrEmpty(l.CatId) && !HasCat(l.CatId)))
                     throw Fail(ErrorCodes.Backup, $"loans[{i}]");
             }
+            for (var i = 0; i < src.SmsSenders.Count; i++) if (!HasWallet(src.SmsSenders[i].WalletId)) throw Fail(ErrorCodes.Backup, $"smsSenders[{i}]");
+            for (var i = 0; i < src.PendingCaptures.Count; i++)
+            {
+                var x = src.PendingCaptures[i];
+                if (!OptWallet(x.WalletId) || (!string.IsNullOrEmpty(x.SuggestedCatId) && !HasCat(x.SuggestedCatId))
+                    || (!string.IsNullOrEmpty(x.TxId) && !Has("tx", state.Tx, x.TxId)))
+                    throw Fail(ErrorCodes.Backup, $"pendingCaptures[{i}]");
+            }
+            for (var i = 0; i < src.CaptureRules.Count; i++)
+                if (!HasCat(src.CaptureRules[i].CatId) || !OptWallet(src.CaptureRules[i].WalletId)) throw Fail(ErrorCodes.Backup, $"captureRules[{i}]");
             return p;
         }
     }
@@ -250,6 +282,9 @@ public sealed partial class WafraService
         MergeList(state.DebtPayments, src.DebtPayments, household, ref added, ref updated);
         MergeList(state.Loans, src.Loans, household, ref added, ref updated);
         MergeList(state.Assets, src.Assets, household, ref added, ref updated);
+        MergeList(state.SmsSenders, src.SmsSenders, household, ref added, ref updated);
+        MergeList(state.PendingCaptures, src.PendingCaptures, household, ref added, ref updated);
+        MergeList(state.CaptureRules, src.CaptureRules, household, ref added, ref updated);
         var ls = state.Settings;
         foreach (var m in p.Members)
         {
@@ -291,6 +326,7 @@ public sealed partial class WafraService
         state.Categories = draft.Categories; state.Wallets = draft.Wallets; state.Tx = draft.Tx; state.Recurring = draft.Recurring;
         state.Goals = draft.Goals; state.GoalTx = draft.GoalTx; state.Debts = draft.Debts; state.DebtPayments = draft.DebtPayments;
         state.Loans = draft.Loans; state.Assets = draft.Assets;
+        state.SmsSenders = draft.SmsSenders; state.PendingCaptures = draft.PendingCaptures; state.CaptureRules = draft.CaptureRules;
         var ls = state.Settings; var ds = draft.Settings;
         ls.Members = ds.Members; ls.CurrentMemberId = ds.CurrentMemberId; ls.GoldPrices = ds.GoldPrices;
         ls.GoldPricesUpdated = ds.GoldPricesUpdated; ls.Currency = ds.Currency;
@@ -319,7 +355,8 @@ public sealed partial class WafraService
         bool Old(SyncEntity x) => x.Deleted && x.UpdatedAt < olderThan;
         return state.Settings.Members.RemoveAll(Old) + state.Categories.RemoveAll(Old) + state.Wallets.RemoveAll(Old)
             + state.Tx.RemoveAll(Old) + state.Recurring.RemoveAll(Old) + state.Goals.RemoveAll(Old) + state.GoalTx.RemoveAll(Old)
-            + state.Debts.RemoveAll(Old) + state.DebtPayments.RemoveAll(Old) + state.Loans.RemoveAll(Old) + state.Assets.RemoveAll(Old);
+            + state.Debts.RemoveAll(Old) + state.DebtPayments.RemoveAll(Old) + state.Loans.RemoveAll(Old) + state.Assets.RemoveAll(Old)
+            + state.SmsSenders.RemoveAll(Old) + state.PendingCaptures.RemoveAll(Old) + state.CaptureRules.RemoveAll(Old);
     }
 
     // ================================================================ csv
@@ -371,7 +408,8 @@ public sealed partial class WafraService
         decimal R(decimal x) => Money.Round(x, c);
         var fresh = !state.Tx.Any();
         int[] Counts() => new[] { state.Categories.Count, state.Wallets.Count, state.Tx.Count, state.Recurring.Count, state.Goals.Count,
-            state.GoalTx.Count, state.Debts.Count, state.DebtPayments.Count, state.Loans.Count, state.Assets.Count };
+            state.GoalTx.Count, state.Debts.Count, state.DebtPayments.Count, state.Loans.Count, state.Assets.Count,
+            state.SmsSenders.Count, state.PendingCaptures.Count, state.CaptureRules.Count };
         var before = Counts();
         var from = IsoDate.MonthRange(t0.AddMonths(-2)).From;
         var s = state.Settings;

@@ -1,5 +1,13 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Maui.LifecycleEvents;
 using Wafra.App.Services;
+#if ANDROID || IOS
+using Plugin.LocalNotification;
+using Plugin.LocalNotification.Core.Models.AndroidOption;
+#endif
+#if WAFRA_FCM
+using Plugin.Firebase.CloudMessaging;
+#endif
 using Wafra.Core;
 using Wafra.UI;
 using Wafra.UI.Services;
@@ -18,11 +26,51 @@ public static class MauiProgram
 				fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
 			});
 
+#if ANDROID || IOS
+		// SPEC v4 B layer 1: on-device reminders. Android channels are created here (user-visible in system settings).
+		builder.UseLocalNotification(config => config.AddAndroid(android =>
+		{
+			android.AddChannel(new AndroidNotificationChannelRequest
+			{
+				Id = MauiNotificationService.RemindersChannelId,
+				Name = "Reminders / التذكيرات",
+				Description = "Bills, debts, budgets, goals and the daily nudge",
+				Importance = AndroidImportance.Default,
+			});
+			android.AddChannel(new AndroidNotificationChannelRequest
+			{
+				Id = MauiNotificationService.AnnouncementsChannelId,
+				Name = "Announcements / إعلانات",
+				Description = "News about Wafra (no personal data)",
+				Importance = AndroidImportance.Low,
+			});
+			android.AddChannel(new AndroidNotificationChannelRequest
+			{
+				Id = MauiNotificationService.CapturesChannelId,
+				Name = "Bank SMS / رسائل البنك",
+				Description = "A bank SMS was captured: confirm or categorize it",
+				Importance = AndroidImportance.High,
+			});
+		}));
+#endif
+		ConfigureFirebase(builder);
+		ConfigureDeepLinks(builder);
+
 		builder.Services.AddMauiBlazorWebView();
 
 		// Host-specific implementations of the shared ports.
 		builder.Services.AddSingleton<IWafraStore, SqliteWafraStore>();
 		builder.Services.AddSingleton<IPlatformServices, MauiPlatformServices>();
+		builder.Services.AddSingleton<NotificationTapRouter>();
+		builder.Services.AddSingleton<FcmBridge>();
+#if ANDROID || IOS
+		builder.Services.AddSingleton<Wafra.UI.Services.INotificationService, MauiNotificationService>();
+#endif
+#if WAFRA_SMS
+		// SPEC v4 C: Android SMS_RECEIVED capture (direct-APK flavour). Without WAFRA_SMS, UI's NoOp is used and only
+		// the share target ("Share → Wafra") and paste remain.
+		builder.Services.AddSingleton<ISmsCaptureService, Wafra.App.Platforms.Android.Sms.AndroidSmsCaptureService>();
+#endif
 
 		// Shared UI services: WafraService (+ system clock), Loc, ToastService, UiState, AppState.
 		builder.Services.AddWafraUI();
@@ -35,5 +83,52 @@ public static class MauiProgram
 #endif
 
 		return builder.Build();
+	}
+
+	/// <summary>
+	/// iOS: wafra:// URLs (Apple Shortcuts automation "Open URL wafra://sms?sender=…&amp;text=…", links) go to
+	/// AppState.HandleDeepLinkAsync. The URL is passed as-is (percent-encoded UTF-8, Arabic included); AppState decodes it.
+	/// Android delivers links through MainActivity (share target) and notification taps.
+	/// </summary>
+	private static void ConfigureDeepLinks(MauiAppBuilder builder)
+	{
+#if IOS
+		builder.ConfigureLifecycleEvents(events => events.AddiOS(ios => ios.OpenUrl((app, url, _) =>
+		{
+			var link = url?.AbsoluteString;
+			if (link is null || !link.StartsWith("wafra:", StringComparison.OrdinalIgnoreCase)) return false;
+			IPlatformApplication.Current?.Services.GetService<NotificationTapRouter>()?.Deliver(link);
+			return true;
+		})));
+#else
+		_ = builder;
+#endif
+	}
+
+	/// <summary>FCM (layer 2) starts only in builds made with the Firebase config file (WAFRA_FCM).</summary>
+	private static void ConfigureFirebase(MauiAppBuilder builder)
+	{
+#if WAFRA_FCM
+		builder.ConfigureLifecycleEvents(events =>
+		{
+#if ANDROID
+			events.AddAndroid(android => android.OnCreate((activity, _) =>
+			{
+				Plugin.Firebase.Core.Platforms.Android.CrossFirebase.Initialize(activity, () => Platform.CurrentActivity!);
+				FirebaseCloudMessagingImplementation.ChannelId = MauiNotificationService.AnnouncementsChannelId;
+				FirebaseCloudMessagingImplementation.OnNewIntent(activity.Intent);
+			}).OnNewIntent((_, intent) => FirebaseCloudMessagingImplementation.OnNewIntent(intent)));
+#elif IOS
+			events.AddiOS(ios => ios.WillFinishLaunching((_, _) =>
+			{
+				Plugin.Firebase.Core.Platforms.iOS.CrossFirebase.Initialize();
+				FirebaseCloudMessagingImplementation.Initialize();
+				return false;
+			}));
+#endif
+		});
+#else
+		_ = builder;
+#endif
 	}
 }
