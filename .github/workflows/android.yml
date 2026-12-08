@@ -1,0 +1,55 @@
+name: android-prototype (legacy)
+
+# LEGACY (v2): builds a debug APK of the Capacitor shell around the JS prototype in app/.
+# Since the v3 platform decision the production Android app is the .NET MAUI app,
+# built by .github/workflows/dotnet.yml. Kept for manual runs only.
+# Capacitor 9 requires Node >= 24 and JDK 21.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Capacitor (dev tooling only)
+        run: npm ci
+
+      - name: Generate Android project
+        run: npx cap add android
+
+      - name: Copy web app into the native shell
+        run: npx cap sync android
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wafra-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30

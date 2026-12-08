@@ -160,3 +160,34 @@ Wafra must feel like the phone's built-in calculator: **instant, always ready, n
 - Below the keypad: a one-row horizontal scroll of category chips (the last-used first), with wallet/member as small chips. **Save = 3 taps total** (digits → category → Save). Hardware-keyboard digits work on desktop.
 - **Launch to add:** the manifest has a `shortcuts` entry "Add expense" (`./?add=1`), and when `?add=1` is present the app opens directly into the keypad. A setting "Open app on keypad" (default ON) makes every launch open the keypad first; closing it shows Home with the Today briefing.
 - Haptic feedback via `navigator.vibrate(10)` where available; key press visual feedback; no animations > 150ms. Target: first paint < 1s, keypad interactive immediately.
+
+## Platforms (owner requirement): iOS, Android, Website, one codebase, $0
+| Platform | Delivery | Cost |
+|---|---|---|
+| Website | The PWA in `app/`, hosted on the owner's AWS server | $0 |
+| Android | (a) PWA install from Chrome; (b) a **native APK** wrapping `app/` with **Capacitor** (`com.wafra.app`), built by **GitHub Actions** (ubuntu runner, no local SDK) and published as a workflow artifact for sideloading. Google Play listing ($25) is the owner's later decision. | $0 |
+| iOS | PWA via Safari → Share → Add to Home Screen (standalone, offline). Requires `apple-touch-icon` (180×180 PNG), `apple-mobile-web-app-capable`, `apple-mobile-web-app-status-bar-style`, `apple-mobile-web-app-title`, and safe-area insets (`env(safe-area-inset-*)`, `viewport-fit=cover`). App Store needs $99/year + a Mac, so it's **out of scope under $0**; the Capacitor `ios/` project can be added later. | $0 |
+Rules: the web app must not depend on Capacitor APIs (plain web APIs only); the native shell just loads `app/` from local assets (`webDir: "app"`). No secrets or signing keys in the repo; debug APK only (an unsigned release or keystore comes later, via GitHub Secrets set by the owner).
+
+---
+
+# v3 PLATFORM DECISION (owner, 2026-12-08): .NET MAUI + Blazor, C#
+The owner has a Mac, an Apple Developer account and a Google Play Console account, so we ship **real store apps**. **The production codebase is C# / .NET 10.** The vanilla-JS app in `app/` becomes the **clickable prototype and UX reference**; `app/core.js` + `tests/core.test.js` (261 assertions) are the **behavioral reference** the C# core must match.
+
+## Solution `Wafra.slnx`
+| Project | Type | Role |
+|---|---|---|
+| `src/Wafra.Core` | classlib net10.0 | Domain: models + `WafraService` (port of core.js, 1:1 semantics, PascalCase). Money as **`decimal`** rounded per currency (JOD 3 dp). No UI, no I/O. Persistence through the `IWafraStore` interface (defined here). |
+| `src/Wafra.UI` | Razor Class Library | ALL screens/components (Home + Today briefing, Transactions, Wallets/Assets/Debts/Loans, Goals, More/Household/Settings/Pro, the **calculator keypad** Quick Add, onboarding). CSS in `wwwroot` (start from `app/styles.css`). i18n AR/EN via a simple `Loc` service with dictionaries (start from `app/i18n.js`), RTL via `dir` on the root. |
+| `src/Wafra.App` | MAUI Blazor Hybrid | Android, iOS, MacCatalyst, Windows. `IWafraStore` = **SQLite** (`sqlite-net-pcl`) in `FileSystem.AppDataDirectory`. App id `com.wafra.app`. Haptics via MAUI `HapticFeedback`. File share for "Share with partner" via MAUI `Share` API. |
+| `src/Wafra.Web` | Blazor WebAssembly PWA | Website, static files, offline (service worker), hosted on the owner's AWS server. `IWafraStore` = browser **localStorage** via JS interop (JSON). |
+| `tests/Wafra.Core.Tests` | xUnit | Port of the JS test suite: every rule, plus the checklist items. |
+
+## Database
+- Device: SQLite (free). Web: browser storage (free).
+- Household sync (v4, later): Lambda + DynamoDB **always-free** tier, with a household code and per-record last-write-wins; alternative: the owner's on-prem DB behind the same sync API.
+
+## Rules
+- No secrets in the repo: no signing keys, keystores, provisioning profiles, AWS keys or tokens. Store signing happens on the owner's Mac/PC (keystore and certificates live outside the repo; CI uses GitHub Secrets set by the owner).
+- Shared UI must not reference MAUI APIs directly; use interfaces (`IWafraStore`, `IPlatformServices`: Share file, Pick file, Haptic, OpenUrl) implemented per host.
+- Same UX requirements as v2 (must-use, calculator keypad, 3 taps, RTL, Today briefing).

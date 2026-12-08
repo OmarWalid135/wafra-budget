@@ -1,0 +1,34 @@
+# --- JS prototype / Capacitor (legacy) ---
+node_modules/
+android/
+ios/
+.deploy/
+
+# --- .NET build output ---
+bin/
+obj/
+publish/
+artifacts/
+*.user
+*.suo
+.vs/
+TestResults/
+*.binlog
+
+# --- Signing material: NEVER commit (lives on the owner's machine / GitHub Secrets) ---
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.keystore.base64
+*.jks.base64
+
+# --- OS / editor / secrets ---
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*

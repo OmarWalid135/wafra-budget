@@ -1,0 +1,8 @@
+{
+  "appId": "com.wafra.app",
+  "appName": "Wafra",
+  "webDir": "app",
+  "android": {
+    "allowMixedContent": false
+  }
+}

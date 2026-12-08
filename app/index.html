@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="وفرة: مدير أموال البيت، يعمل دون إنترنت. Wafra: an offline household money manager.">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="color-scheme" content="light dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Wafra">
+  <meta name="format-detection" content="telephone=no">
+  <title>وفرة | Wafra</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip_to_content">Skip to content</a>
+
+  <!-- Screens are rendered by app.js into these containers (DOM APIs + textContent only). -->
+  <main id="main" class="main" tabindex="-1">
+    <section id="view-home" class="view" data-view="home" aria-label="Home"></section>
+    <section id="view-tx" class="view" data-view="tx" aria-label="Transactions" hidden></section>
+    <section id="view-wallets" class="view" data-view="wallets" aria-label="Wallets" hidden></section>
+    <section id="view-goals" class="view" data-view="goals" aria-label="Goals" hidden></section>
+    <section id="view-more" class="view" data-view="more" aria-label="More" hidden></section>
+  </main>
+
+  <!-- First run / recovery: full-screen, rendered by app.js -->
+  <section id="onboarding" class="onboarding" hidden></section>
+
+  <button type="button" id="fab" class="fab" data-action="open-add" data-i18n-aria="add_transaction" aria-label="Add">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+
+  <nav class="tabbar" id="tabbar" data-i18n-aria="main_nav" aria-label="Main">
+    <button type="button" class="tab" data-action="tab" data-tab="home" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11.5 12 4l9 7.5M5.5 10v9.5h13V10"/></svg>
+      <span data-i18n="tab_home">Home</span>
+    </button>
+    <button type="button" class="tab" data-action="tab" data-tab="tx">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      <span data-i18n="tab_tx">Transactions</span>
+    </button>
+    <button type="button" class="tab" data-action="tab" data-tab="wallets">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7.5h14.5a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 18.5V7.5Zm0 0V6a2 2 0 0 1 2-2h10M15.5 13.75h1"/></svg>
+      <span data-i18n="tab_wallets">Wallets</span>
+    </button>
+    <button type="button" class="tab" data-action="tab" data-tab="goals">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12h.01"/></svg>
+      <span data-i18n="tab_goals">Goals</span>
+    </button>
+    <button type="button" class="tab" data-action="tab" data-tab="more">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+      <span data-i18n="tab_more">More</span>
+    </button>
+  </nav>
+
+  <div id="backdrop" class="backdrop" data-action="close-sheet" hidden></div>
+
+  <!-- Quick Add: calculator keypad sheet (content rendered by app.js) -->
+  <div id="sheet-add" class="sheet sheet-add" role="dialog" aria-modal="true" aria-labelledby="add-title" hidden></div>
+
+  <!-- Generic bottom sheet for forms (goal, wallet, debt, ...) -->
+  <div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></div>
+
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+
+  <noscript><p class="noscript">وفرة تحتاج JavaScript. Wafra needs JavaScript enabled.</p></noscript>
+
+  <script src="i18n.js"></script>
+  <script src="core.js"></script>
+  <script src="app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('./sw.js').catch(function () { /* offline cache unavailable; app still works */ });
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,128 @@
+name: dotnet
+
+# .NET 10 pipeline for the production codebase (v3 platform decision):
+#   1. test    - xUnit tests of Wafra.Core
+#   2. web     - publish the Blazor WebAssembly PWA (Wafra.Web) -> artifact "wafra-web"
+#   3. android - build the MAUI Android APK (Wafra.App)        -> artifact "wafra-android-apk"
+#
+# NO SECRETS are used. The APK is signed with the auto-generated Android *debug* key, which is fine
+# for sideloading/testing but cannot be uploaded to Google Play. Store signing (upload key via
+# GitHub Secrets) is documented in docs/RELEASE-ANDROID.md, section "Signing in CI (optional)".
+# iOS builds need macOS + Xcode and are done on the owner's Mac (docs/RELEASE-IOS.md).
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotnet-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_VERSION: '10.0.x'
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Test Wafra.Core
+        run: dotnet test tests/Wafra.Core.Tests -c Release --logger "trx;LogFileName=core-tests.trx" --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-test-results
+          path: TestResults
+          retention-days: 14
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      # wasm-tools enables IL trimming + native relinking (smaller download). Same as the owner's PC.
+      - name: Install wasm-tools workload
+        run: dotnet workload install wasm-tools
+
+      - name: Publish Wafra.Web
+        run: dotnet publish src/Wafra.Web -c Release -o publish/web
+
+      - name: Report size
+        run: du -sh publish/web/wwwroot && du -sh publish/web/wwwroot/_framework
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wafra-web
+          # Only wwwroot is deployed (static files). See docs/DEPLOY-WEB.md.
+          path: publish/web/wwwroot
+          if-no-files-found: error
+          retention-days: 30
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: '21'
+
+      - name: Install maui-android workload
+        run: dotnet workload install maui-android
+
+      # The runner ships an Android SDK at $ANDROID_HOME; this installs any missing platform/build-tools
+      # the .NET Android SDK asks for and accepts the licenses non-interactively.
+      - name: Install Android dependencies
+        run: >
+          dotnet build src/Wafra.App/Wafra.App.csproj -f net10.0-android
+          -t:InstallAndroidDependencies
+          -p:AndroidSdkDirectory="$ANDROID_HOME"
+          -p:JavaSdkDirectory="$JAVA_HOME"
+          -p:AcceptAndroidSDKLicenses=true
+
+      # Release + APK format: trimmed, assemblies embedded (runs standalone when sideloaded),
+      # signed with the debug key because no keystore is supplied. versionCode = run number.
+      - name: Build APK
+        run: >
+          dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release
+          -p:AndroidPackageFormats=apk
+          -p:ApplicationVersion=${{ github.run_number }}
+          -p:AndroidSdkDirectory="$ANDROID_HOME"
+          -p:JavaSdkDirectory="$JAVA_HOME"
+          -o artifacts/android
+
+      - name: List outputs
+        run: ls -la artifacts/android
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wafra-android-apk
+          path: artifacts/android/*-Signed.apk
+          if-no-files-found: error
+          retention-days: 30

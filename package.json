@@ -1,0 +1,21 @@
+{
+  "name": "wafra-budget",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Wafra | وفرة: Household Money Manager (offline PWA + Capacitor Android shell)",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node tests/core.test.js",
+    "serve": "python -m http.server 8080 --directory app",
+    "android:add": "cap add android",
+    "android:sync": "cap sync android"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/cli": "^9.1.1",
+    "@capacitor/core": "^9.1.1"
+  }
+}

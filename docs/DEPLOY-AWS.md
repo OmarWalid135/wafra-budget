@@ -1,0 +1,204 @@
+# Deploy to AWS: S3 (private) + CloudFront (OAC) at $0
+
+The result is `https://dxxxxxxxxxxxx.cloudfront.net`: free HTTPS on CloudFront's default domain, with no domain to buy. The bucket stays **private**, and only CloudFront can read it through Origin Access Control (OAC).
+
+Commands are written for **PowerShell** on Windows and run from the repo root. JSON goes in small files (`file://`) to avoid quoting problems in PowerShell.
+
+## 0. Prerequisites
+
+- AWS CLI v2 is installed, and `aws configure` has been run with an IAM user or SSO profile (not the root user).
+- The deployment uses the `us-east-1` region. CloudFront and Budgets are global, and the bucket can live in any region.
+
+```powershell
+$Region    = 'us-east-1'
+$AccountId = aws sts get-caller-identity --query Account --output text
+$Bucket    = "wafra-budget-app-$AccountId"          # must be globally unique
+mkdir .deploy -Force | Out-Null                      # scratch JSON files (git-ignored)
+```
+
+## 1. Create a private S3 bucket
+
+```powershell
+aws s3api create-bucket --bucket $Bucket --region $Region
+# Outside us-east-1, add: --create-bucket-configuration LocationConstraint=$Region
+
+aws s3api put-public-access-block --bucket $Bucket `
+  --public-access-block-configuration "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
+```
+
+New buckets already default to "Bucket owner enforced" (ACLs disabled). Do **not** enable S3 static website hosting, because OAC works with the REST endpoint.
+
+## 2. Create the Origin Access Control
+
+```powershell
+@'
+{
+  "Name": "wafra-oac",
+  "Description": "Wafra CloudFront -> S3",
+  "SigningProtocol": "sigv4",
+  "SigningBehavior": "always",
+  "OriginAccessControlOriginType": "s3"
+}
+'@ | Set-Content .deploy\oac.json -Encoding ascii
+
+$OacId = aws cloudfront create-origin-access-control `
+  --origin-access-control-config file://.deploy/oac.json `
+  --query OriginAccessControl.Id --output text
+```
+
+## 3. Create the CloudFront distribution
+
+This configuration uses the managed **CachingOptimized** policy (`658327ea-f89d-4fab-a63d-7e88639e58f6`). That policy honours the `Cache-Control` headers set by the deploy script and enables gzip and brotli compression. `PriceClass_200` includes Middle East edge locations, so users in Amman are served nearby, and the free tier still applies.
+
+```powershell
+$CallerRef = "wafra-$(Get-Date -Format yyyyMMddHHmmss)"
+@"
+{
+  "CallerReference": "$CallerRef",
+  "Comment": "Wafra PWA",
+  "Enabled": true,
+  "DefaultRootObject": "index.html",
+  "HttpVersion": "http2and3",
+  "IsIPV6Enabled": true,
+  "PriceClass": "PriceClass_200",
+  "Origins": {
+    "Quantity": 1,
+    "Items": [{
+      "Id": "wafra-s3",
+      "DomainName": "$Bucket.s3.$Region.amazonaws.com",
+      "S3OriginConfig": { "OriginAccessIdentity": "" },
+      "OriginAccessControlId": "$OacId"
+    }]
+  },
+  "DefaultCacheBehavior": {
+    "TargetOriginId": "wafra-s3",
+    "ViewerProtocolPolicy": "redirect-to-https",
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+    "Compress": true,
+    "AllowedMethods": { "Quantity": 2, "Items": ["GET", "HEAD"],
+      "CachedMethods": { "Quantity": 2, "Items": ["GET", "HEAD"] } }
+  },
+  "ViewerCertificate": { "CloudFrontDefaultCertificate": true }
+}
+"@ | Set-Content .deploy\dist.json -Encoding ascii
+
+$Dist = aws cloudfront create-distribution --distribution-config file://.deploy/dist.json `
+  --query "Distribution.[Id,ARN,DomainName]" --output text
+$DistributionId, $DistArn, $Domain = $Dist -split "\s+"
+"Distribution: $DistributionId  https://$Domain"
+```
+
+Deployment to all edge locations takes about 5–10 minutes. To wait for it, run `aws cloudfront wait distribution-deployed --id $DistributionId`.
+
+## 4. Let only this distribution read the bucket
+
+```powershell
+@"
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "AllowCloudFrontOAC",
+    "Effect": "Allow",
+    "Principal": { "Service": "cloudfront.amazonaws.com" },
+    "Action": "s3:GetObject",
+    "Resource": "arn:aws:s3:::$Bucket/*",
+    "Condition": { "StringEquals": { "AWS:SourceArn": "$DistArn" } }
+  }]
+}
+"@ | Set-Content .deploy\bucket-policy.json -Encoding ascii
+
+aws s3api put-bucket-policy --bucket $Bucket --policy file://.deploy/bucket-policy.json
+```
+
+## 5. Deploy the app (every release)
+
+1. **Bump `CACHE_VERSION`** in `app/sw.js` (for example `'v1'` to `'v2'`). If you skip this, installed users keep the old version.
+2. Run:
+
+```powershell
+.\scripts\deploy-aws.ps1 -Bucket $Bucket -DistributionId $DistributionId
+# optional: -AwsProfile myprofile
+```
+
+The script does the equivalent of the following:
+
+| Files | `Cache-Control` | Why |
+|---|---|---|
+| `sw.js`, `index.html`, `manifest.webmanifest` | `no-cache` | The browser must revalidate on every load, so updates are detected immediately. |
+| Everything else (`*.css`, `*.js`, `icon.svg`) | `public, max-age=604800` (7 days) | Long cache. File names aren't content-hashed, so a year-long `immutable` would be unsafe. The SW refetches its precache with `cache: 'reload'` anyway. |
+
+```powershell
+aws s3 sync app/ s3://$Bucket --delete --cache-control "public, max-age=604800" `
+  --exclude sw.js --exclude index.html --exclude manifest.webmanifest
+aws s3 cp app/sw.js s3://$Bucket/sw.js --cache-control no-cache --content-type "text/javascript; charset=utf-8"
+aws s3 cp app/manifest.webmanifest s3://$Bucket/manifest.webmanifest --cache-control no-cache --content-type "application/manifest+json; charset=utf-8"
+aws s3 cp app/index.html s3://$Bucket/index.html --cache-control no-cache --content-type "text/html; charset=utf-8"
+```
+
+### Invalidation
+
+```powershell
+aws cloudfront create-invalidation --distribution-id $DistributionId --paths "/*"
+```
+
+`/*` counts as **one** path, and the first 1,000 paths per month are free.
+
+## 6. Verify
+
+```powershell
+curl.exe -sI "https://$Domain/sw.js"   | Select-String "cache-control|content-type"
+curl.exe -sI "https://$Domain/app.js"  | Select-String "cache-control"
+curl.exe -s -o NUL -w "%{http_code}`n" "https://$Bucket.s3.amazonaws.com/index.html"   # expect 403 (private)
+```
+
+Then, in Chrome on Android, open `https://$Domain`, install the app, and long-press the icon to see the **Add expense** shortcut. Turn on airplane mode and relaunch; the app must open.
+
+## 7. $0 safety: budget alarm at $1
+
+```powershell
+@'
+{ "BudgetName": "wafra-zero-spend", "BudgetLimit": { "Amount": "1", "Unit": "USD" },
+  "TimeUnit": "MONTHLY", "BudgetType": "COST" }
+'@ | Set-Content .deploy\budget.json -Encoding ascii
+
+@'
+[
+  { "Notification": { "NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN",
+                      "Threshold": 1, "ThresholdType": "PERCENTAGE" },
+    "Subscribers": [ { "SubscriptionType": "EMAIL", "Address": "owner@example.com" } ] },
+  { "Notification": { "NotificationType": "FORECASTED", "ComparisonOperator": "GREATER_THAN",
+                      "Threshold": 100, "ThresholdType": "PERCENTAGE" },
+    "Subscribers": [ { "SubscriptionType": "EMAIL", "Address": "owner@example.com" } ] }
+]
+'@ | Set-Content .deploy\budget-notify.json -Encoding ascii
+
+aws budgets create-budget --account-id $AccountId `
+  --budget file://.deploy/budget.json `
+  --notifications-with-subscribers file://.deploy/budget-notify.json
+```
+
+Replace `owner@example.com` before you run this. The first alert fires as soon as any actual spend appears (above 1% of $1), and the second fires when the month is forecast to exceed $1. The first two budgets are free. **A budget only alerts; it does not stop spending.** If it fires, check Cost Explorer and disable the distribution if needed.
+
+## 8. Free tier and cost notes
+
+| Service | Free allowance | Wafra's usage | After the free tier |
+|---|---|---|---|
+| **CloudFront** | **Always free:** 1 TB data out and 10 M HTTP(S) requests per month | The app is about 100 KB, and the SW serves repeat visits from the device cache, so it would take roughly 10 M visits to reach 1 TB. | The always-free allowance doesn't expire. |
+| **S3** | 5 GB storage, 20 K GET, and 2 K PUT per month for the **first 12 months** | Under 1 MB stored; GETs only on CloudFront cache misses | **About $0.01/month or less** (storage is about $0.000023, plus a few thousand GETs at $0.0004 per 1 K). S3 → CloudFront transfer is free. |
+| Invalidations | 1,000 paths/month | 1 per deploy | $0.005 per path above that |
+| Budgets | 2 budgets free | 1 | |
+
+> **Check your account's free tier terms.** AWS changed its free tier for accounts created after mid-2025: new accounts get a credit-based Free plan instead of the classic 12-month offers. CloudFront's always-free allowance still applies, but confirm under **Billing → Free tier** for your account. The $1 budget alarm is the backstop either way.
+
+**Optional retention proxy (PRD §7):** CloudFront standard (legacy) logging can be enabled into a separate private S3 bucket. Log delivery is free, and you pay only for S3 storage, which is pennies. Count unique daily requesters of `/sw.js`. Set a lifecycle rule to delete logs after 90 days.
+
+## Sub-path hosting
+
+`sw.js` and the manifest use relative URLs, so the app also works under a path such as `/wafra/`. CloudFront's `DefaultRootObject` only applies at `/`, though. A request for `/wafra/` would also need a CloudFront Function that rewrites directory requests to `index.html`. Hosting at the root, as above, avoids that.
+
+## Teardown
+
+```powershell
+aws s3 rm s3://$Bucket --recursive; aws s3api delete-bucket --bucket $Bucket
+# CloudFront: disable the distribution (get-distribution-config → set Enabled=false → update-distribution with --if-match ETag), wait, then delete-distribution.
+```
