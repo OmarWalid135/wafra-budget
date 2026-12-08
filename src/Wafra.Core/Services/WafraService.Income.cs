@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Wafra.Core;
 
 /// <summary>
@@ -34,28 +37,46 @@ public sealed partial class WafraService
         for (var d = FirstOccurrence(r.Freq, r.Day, from, r.Anchor); d <= to; d = d.AddDays(step)) yield return d;
     }
 
-    /// <summary>One upcoming schedule date of a rule: Posted = a record rec_&lt;rule&gt;_&lt;date&gt; (Tx or GoalTx, live or deleted) exists.</summary>
-    public readonly record struct ScheduledOccurrence(DateOnly Date, bool Posted);
+    /// <summary>W44: what the ledger holds for one schedule date (record id rec_&lt;rule&gt;_&lt;date&gt;, Tx or GoalTx).</summary>
+    public enum OccurrenceState
+    {
+        /// <summary>No record: still needs a post (consumes RemainingCount).</summary>
+        Missing,
+        /// <summary>A live record exists (RecordDate = its actual date, e.g. an advance posting).</summary>
+        PostedLive,
+        /// <summary>Only a tombstone exists: never re-posted, and the money is not coming (not a payday, not reserved).</summary>
+        PostedDeleted,
+    }
+
+    /// <summary>One upcoming schedule date of a rule. Posted = a record (live or deleted) exists; RecordDate = the live record's date.</summary>
+    public readonly record struct ScheduledOccurrence(DateOnly Date, OccurrenceState State, DateOnly? RecordDate = null)
+    {
+        public bool Posted => State != OccurrenceState.Missing;
+    }
 
     /// <summary>
     /// W27/W42: the shared finite-schedule iterator, with the same rules as CatchUpRecurring (W38). From NextDate (unposted backlog
-    /// included) every schedule date in order; a date that already has a record is yielded with Posted = true and does NOT consume
+    /// included) every schedule date in order; a date that already has a record (PostedLive / PostedDeleted) does NOT consume
     /// RemainingCount; each date that still needs a post consumes one, and the iteration ends when none are left (a finished rule
     /// yields nothing more). Inactive or deleted rules yield nothing.
     /// </summary>
     public static IEnumerable<ScheduledOccurrence> UpcomingOccurrences(WafraState s, Recurring r, int max = 400) =>
         UpcomingOccurrences(r, RecordIds(s), max);
 
-    private static IEnumerable<ScheduledOccurrence> UpcomingOccurrences(Recurring r, HashSet<string> recordIds, int max = 400)
+    private static IEnumerable<ScheduledOccurrence> UpcomingOccurrences(Recurring r, Dictionary<string, (bool Live, DateOnly Date)> records, int max = 400)
     {
         if (r.Deleted || !r.Active || r.NextDate == default) yield break;
         var remaining = r.RemainingCount;
         var d = r.NextDate;
         for (var i = 0; i < max; i++, d = NextOccurrence(r.Freq, r.Day, d))
         {
-            if (recordIds.Contains(OccurrenceId(r.Id, d))) { yield return new(d, true); continue; }
+            if (records.TryGetValue(OccurrenceId(r.Id, d), out var rec))
+            {
+                yield return rec.Live ? new(d, OccurrenceState.PostedLive, rec.Date) : new(d, OccurrenceState.PostedDeleted);
+                continue;
+            }
             if (remaining is int rc) { if (rc <= 0) yield break; remaining = rc - 1; }
-            yield return new(d, false);
+            yield return new(d, OccurrenceState.Missing);
         }
     }
 
@@ -63,12 +84,16 @@ public sealed partial class WafraService
     public static IEnumerable<DateOnly> PendingOccurrences(WafraState s, Recurring r, int max = 400) =>
         UpcomingOccurrences(s, r, max).Where(o => !o.Posted).Select(o => o.Date);
 
-    /// <summary>Ids of every Tx and GoalTx (live or deleted).</summary>
-    private static HashSet<string> RecordIds(WafraState s)
+    /// <summary>Every Tx and GoalTx id (live or deleted) → (live, date); a live record wins over a tombstone with the same id.</summary>
+    private static Dictionary<string, (bool Live, DateOnly Date)> RecordIds(WafraState s)
     {
-        var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var t in s.Tx) ids.Add(t.Id);
-        foreach (var g in s.GoalTx) ids.Add(g.Id);
+        var ids = new Dictionary<string, (bool Live, DateOnly Date)>(StringComparer.Ordinal);
+        void Put(string id, bool deleted, DateOnly date)
+        {
+            if (!ids.TryGetValue(id, out var cur) || (!cur.Live && !deleted)) ids[id] = (!deleted, date);
+        }
+        foreach (var t in s.Tx) Put(t.Id, t.Deleted, t.Date);
+        foreach (var g in s.GoalTx) Put(g.Id, g.Deleted, g.Date);
         return ids;
     }
 
@@ -162,11 +187,13 @@ public sealed partial class WafraService
     /// Tx.Occurrence) and a canonical one (OccurrenceId) for the same occurrence from two offline devices would both survive. For every
     /// (RecurringId, occurrence) group with more than one live income tx that includes the canonical id: the canonical tx is kept,
     /// carrying the receipt (amount/date/wallet/member/note) of the newest member by CompareVersion; every other member is tombstoned.
-    /// W43: changed records get a version derived only from the group — UpdatedAt = max(UpdatedAt of the group) + 1 tick, DeviceId
-    /// ReconcileDeviceId — never the wall clock. It beats every participating record (so it propagates), every device computes the
-    /// identical record, and re-importing the same backup later cannot out-date a local edit made after the first import. It runs on
-    /// the merged result (after the LWW comparison) and when a ledger is loaded — never on an incoming payload. Groups without a canonical tx (two check-ins logged by an old build — possibly genuine partial
-    /// receipts) are left alone. Runs after every merge/restore and in Migrate. Returns the number of groups resolved.
+    /// W43: changed records get a version derived only from the group, never the wall clock: UpdatedAt = max(UpdatedAt of the group)
+    /// + 1 tick, and (W45) DeviceId = ReconcileDeviceIdFor(newest) = "reconcile:" + a hash of the winning receipt's id and full
+    /// version. It beats every participating record (so it propagates); identical inputs give identical records on every device (so
+    /// re-importing the same backup is a no-op and cannot out-date a later local edit); and two devices that resolved DIFFERENT
+    /// winners at the same tick get different DeviceIds, so LWW orders them and both converge. Runs on the merged result (after the
+    /// LWW comparison) and when a ledger is loaded, never on an incoming payload. Groups without a canonical tx (two check-ins logged
+    /// by an old build, possibly genuine partial receipts) are left alone. Returns the number of groups resolved.
     /// </summary>
     internal static int ReconcileVariableConfirmations(WafraState s)
     {
@@ -187,13 +214,14 @@ public sealed partial class WafraService
             if (keep is null) continue;
             var newest = items.Aggregate((a, b) => CompareVersion(a, b) >= 0 ? a : b);
             var version = items.Max(t => t.UpdatedAt).ToUniversalTime().AddTicks(1);
+            var device = ReconcileDeviceIdFor(newest);
             if (!ReferenceEquals(newest, keep))
             {
                 keep.Amount = newest.Amount; keep.Date = newest.Date; keep.WalletId = newest.WalletId; keep.MemberId = newest.MemberId;
                 keep.Note = newest.Note; keep.Occurrence = g.Key.Occ;
-                Stamp(keep, version);
+                Stamp(keep, version, device);
             }
-            foreach (var t in items.Where(t => !ReferenceEquals(t, keep))) { t.Deleted = true; Stamp(t, version); }
+            foreach (var t in items.Where(t => !ReferenceEquals(t, keep))) { t.Deleted = true; Stamp(t, version, device); }
             resolved++;
         }
         return resolved;
@@ -207,13 +235,21 @@ public sealed partial class WafraService
         return t.Id.StartsWith(prefix, StringComparison.Ordinal) && IsoDate.TryParse(t.Id[prefix.Length..], out var d) ? d : null;
     }
 
-    /// <summary>DeviceId stamped on records changed by ReconcileVariableConfirmations (a deterministic, device-independent version).</summary>
-    public const string ReconcileDeviceId = "reconcile";
+    /// <summary>Prefix of the DeviceId stamped by ReconcileVariableConfirmations.</summary>
+    public const string ReconcileDevicePrefix = "reconcile:";
 
-    private static void Stamp(SyncEntity e, DateTimeOffset version)
+    /// <summary>W45: the deterministic DeviceId of a reconciliation whose winning receipt is <paramref name="winner"/>:
+    /// "reconcile:" + the first 16 hex chars of SHA-256(winner.Id | winner.UpdatedAt UTC ticks | winner.DeviceId).</summary>
+    public static string ReconcileDeviceIdFor(SyncEntity winner)
+    {
+        var key = winner.Id + "|" + winner.UpdatedAt.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + (winner.DeviceId ?? "");
+        return ReconcileDevicePrefix + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16];
+    }
+
+    private static void Stamp(SyncEntity e, DateTimeOffset version, string deviceId)
     {
         e.UpdatedAt = version;
-        e.DeviceId = ReconcileDeviceId;
+        e.DeviceId = deviceId;
     }
 
     private static DateOnly LegacyOccurrence(Recurring r, DateOnly date)
@@ -325,13 +361,20 @@ public sealed partial class WafraService
         var recordIds = RecordIds(state);
         foreach (var r in IncomeSources(state).Where(r => !r.Variable))
         {
-            // the first scheduled occurrence after today (an advance post dated then still arrives then); backlog occurrences consume
-            // the remaining count (W27)
+            // W44: the first date money from this source still arrives after today. Missing → its schedule date; PostedLive → the
+            // record's actual date (an advance posting dated in the future; one dated ≤ today is already in the balance);
+            // PostedDeleted → the user removed it: not a payday. Backlog occurrences consume the remaining count (W27).
             foreach (var n in UpcomingOccurrences(r, recordIds))
             {
-                if (n.Date <= date) continue;
-                if (next is null || n.Date < next) next = n.Date;
-                break;
+                DateOnly? arrives = n.State switch
+                {
+                    OccurrenceState.Missing when n.Date > date => n.Date,
+                    OccurrenceState.PostedLive when n.RecordDate > date => n.RecordDate,
+                    _ => null,
+                };
+                if (arrives is DateOnly a && (next is null || a < next)) next = a;
+                if (n.State == OccurrenceState.Missing && n.Date > date) break; // later occurrences arrive later still
+                if (next is DateOnly nx && n.Date > nx) break;
             }
         }
         if (next is not DateOnly payday) return new SafeToSpendInfo(month, "month", null, 0, 0, 0, 0);

@@ -152,7 +152,8 @@ public sealed class Review4Tests : TestBase
         var id = WafraService.OccurrenceId(fl.Id, D("2026-12-09"));
         var kept = Assert.Single(WafraService.Live(local.Tx), t => t.RecurringId == fl.Id);
         Assert.Equal((id, 380m), (kept.Id, kept.Amount));                     // the newer legacy receipt's amount, on the canonical id
-        Assert.Equal((At(30).AddTicks(1), WafraService.ReconcileDeviceId), (kept.UpdatedAt, kept.DeviceId)); // derived, not the wall clock
+        Assert.Equal((At(30).AddTicks(1), WafraService.ReconcileDeviceIdFor(x.Tx.Single(t => t.Id == "tx_legacy"))), (kept.UpdatedAt, kept.DeviceId)); // derived, not the wall clock
+        var firstVersion = (kept.UpdatedAt, kept.DeviceId);
 
         // the user corrects the amount locally, then imports the same untouched backup again the next day
         Core.LogVariableIncome(local, fl.Id, D("2026-12-09"), 390m, D("2026-12-10"));
@@ -170,6 +171,6 @@ public sealed class Review4Tests : TestBase
         // and two devices resolving the same backup independently produce identical records
         var other = Fresh(); Core.ImportJson(other, backup);
         var o = Assert.Single(WafraService.Live(other.Tx), t => t.RecurringId == fl.Id);
-        Assert.Equal((At(30).AddTicks(1), 380m), (o.UpdatedAt, o.Amount));
+        Assert.Equal((firstVersion.UpdatedAt, firstVersion.DeviceId, 380m), (o.UpdatedAt, o.DeviceId, o.Amount));
     }
 }

@@ -423,6 +423,24 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
     [Fact]
     public void W21_Legacy_BudgetWithEqualTimestampOtherDevice_IsRefused()
     {
+        WritePriorFormatBudget();
+
+        // untouched legacy budget: provably the MCP's own write → undo allowed
+        var probe = Path.Combine(_dir, "copy.json");
+        File.Copy(_path, probe);
+        Data(new WriteTools(new LedgerStore(new WafraMcpOptions { LedgerPath = probe, AllowWrite = true, Lang = "en", Clock = _clock, DeviceId = "mcp-test" })).UndoLastWrite());
+
+        // phone set 55 and back to 40 in the same tick → device differs → refused
+        Tamper(s => s.Categories.Single(x => x.Id == "cat_coffee").DeviceId = "phone-1");
+        var r = new WriteTools(Ledger()).UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("predates device tracking", Output.Text(r));
+        Assert.Equal(40m, WafraService.GetCategory(Ledger(false).Load(), "cat_coffee")!.Budget);
+    }
+
+    /// <summary>A prior-format ledger whose last MCP op is a set_budget (cat_coffee → 40) without a recorded device.</summary>
+    private void WritePriorFormatBudget()
+    {
         var core = new WafraService(_clock);
         var root = JsonNode.Parse(File.ReadAllText(_path))!.AsObject();
         var state = WafraJson.DeserializeState(root["state"]!.ToJsonString())!;
@@ -441,17 +459,88 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
             }),
         };
         File.WriteAllText(_path, file.ToJsonString());
+    }
 
-        // untouched legacy budget: provably the MCP's own write → undo allowed
-        var probe = Path.Combine(_dir, "copy.json");
-        File.Copy(_path, probe);
-        Data(new WriteTools(new LedgerStore(new WafraMcpOptions { LedgerPath = probe, AllowWrite = true, Lang = "en", Clock = _clock, DeviceId = "mcp-test" })).UndoLastWrite());
+    // ------------------------------------------------------------------ review 6 (W21: every persisted field)
 
-        // phone set 55 and back to 40 in the same tick → device differs → refused
-        Tamper(s => s.Categories.Single(x => x.Id == "cat_coffee").DeviceId = "phone-1");
+    [Fact]
+    public void W21_Legacy_SameTickSameDevice_DifferingOnlyInSource_IsRefused()
+    {
+        var (_, txId) = WritePriorFormatLedger("legacy-src", "Legacy coffee");
+        Tamper(s => s.Tx.Single(x => x.Id == txId).Source = TxSources.Sms);
         var r = new WriteTools(Ledger()).UndoLastWrite();
         Assert.True(r.IsError);
-        Assert.Contains("predates device tracking", Output.Text(r));
-        Assert.Equal(40m, WafraService.GetCategory(Ledger(false).Load(), "cat_coffee")!.Budget);
+        Assert.Contains("differs from what the MCP wrote: source", Output.Text(r));
+    }
+
+    /// <summary>Persisted properties of an entity (what WafraJson writes), minus identity/sync metadata. A new field shows up here automatically.</summary>
+    private static List<System.Reflection.PropertyInfo> PersistedProps(Type t) => t.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+        .Where(p => p.CanWrite && p.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonIgnoreAttribute), true).Length == 0
+            && p.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonExtensionDataAttribute), true).Length == 0
+            && !WriteTools.SyncKeys.Contains(JsonNamingPolicy.CamelCase.ConvertName(p.Name)))
+        .ToList();
+
+    /// <summary>A different value of the same type. Unknown types FAIL so a future field can't be skipped silently.</summary>
+    private static object? Different(Type t, object? v)
+    {
+        var u = Nullable.GetUnderlyingType(t) ?? t;
+        if (u == typeof(string)) return (v as string ?? "") + "x";
+        if (u == typeof(decimal)) return ((decimal?)v ?? 0m) + 1m;
+        if (u == typeof(int)) return ((int?)v ?? 0) + 1;
+        if (u == typeof(bool)) return !((bool?)v ?? false);
+        if (u == typeof(DateOnly)) return ((DateOnly?)v ?? T).AddDays(1);
+        if (u.IsEnum)
+        {
+            var all = Enum.GetValues(u).Cast<object>().ToList();
+            return all[(v is null ? 0 : all.IndexOf(v) + 1) % all.Count];
+        }
+        if (u == typeof(LocalizedText)) { var l = v as LocalizedText ?? new(); return new LocalizedText((l.En ?? "") + "x", (l.Ar ?? "") + "x"); }
+        Assert.Fail($"No test mutation for persisted field type {t}: extend Different() so the new field is covered by the undo guard.");
+        return null;
+    }
+
+    /// <summary>The field names listed after "differs from what the MCP wrote:" in an undo refusal.</summary>
+    private static List<string> DiffFields(string msg)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(msg, @"differs from what the MCP wrote: ([^)]*)\)");
+        Assert.True(m.Success, msg);
+        return m.Groups[1].Value.Split(", ").ToList();
+    }
+
+    [Fact]
+    public void W21_Legacy_EveryPersistedTxField_IsCompared()
+    {
+        var props = PersistedProps(typeof(Tx));
+        Assert.Contains(props, p => p.Name == "Source");
+        Assert.Contains(props, p => p.Name == "CaptureId");
+        Assert.Contains(props, p => p.Name == "Occurrence");
+        foreach (var prop in props)
+        {
+            var (_, txId) = WritePriorFormatLedger("legacy-" + prop.Name, "Legacy " + prop.Name);
+            Tamper(s => { var t = s.Tx.Single(x => x.Id == txId); prop.SetValue(t, Different(prop.PropertyType, prop.GetValue(t))); });
+            var r = new WriteTools(Ledger()).UndoLastWrite();
+            Assert.True(r.IsError, $"undo passed although {prop.Name} changed");
+            Assert.Contains(JsonNamingPolicy.CamelCase.ConvertName(prop.Name), DiffFields(Output.Text(r)));
+            Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, txId)!.Deleted);
+        }
+        // control: untouched → undo allowed
+        var (_, ok) = WritePriorFormatLedger("legacy-ok", "Legacy ok");
+        Data(new WriteTools(Ledger()).UndoLastWrite());
+        Assert.True(WafraService.FindAny(Ledger(false).Load().Tx, ok)!.Deleted);
+    }
+
+    [Fact]
+    public void W21_Legacy_EveryPersistedCategoryField_IsCompared()
+    {
+        foreach (var prop in PersistedProps(typeof(Category)))
+        {
+            File.Delete(_path);
+            Ledger().EnsureExists();
+            WritePriorFormatBudget();
+            Tamper(s => { var c = s.Categories.Single(x => x.Id == "cat_coffee"); prop.SetValue(c, Different(prop.PropertyType, prop.GetValue(c))); });
+            var r = new WriteTools(Ledger()).UndoLastWrite();
+            Assert.True(r.IsError, $"undo passed although {prop.Name} changed");
+            Assert.Contains(JsonNamingPolicy.CamelCase.ConvertName(prop.Name), DiffFields(Output.Text(r)));
+        }
     }
 }

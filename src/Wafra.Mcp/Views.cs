@@ -29,6 +29,7 @@ public static class Views
         member = MemberName(s, t.MemberId),
         note = string.IsNullOrEmpty(t.Note) ? null : t.Note,
         recurringId = t.RecurringId,
+        source = t.Source,
     };
 
     public static object Wallet(WafraState s, Wallet w) => new

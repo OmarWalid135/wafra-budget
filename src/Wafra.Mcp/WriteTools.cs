@@ -116,7 +116,7 @@ public sealed class WriteTools(LedgerStore ledger)
             var walletId = Resolve.EffectiveWallet(s, wallet);   // W41: the same ids the fingerprint used
             var memberId = Resolve.EffectiveMember(s, member);
             var d = Resolve.Date(date, ledger.Today);
-            var tx = ledger.Core.AddTx(s, new TxInput { Type = type, Amount = a, CatId = cat.Id, WalletId = walletId, MemberId = memberId, Date = d, Note = note })!;
+            var tx = ledger.Core.AddTx(s, new TxInput { Type = type, Amount = a, CatId = cat.Id, WalletId = walletId, MemberId = memberId, Date = d, Note = note, Source = TxSources.Mcp })!;
             ctx.Created("tx", tx.Id);
             var bal = WafraService.WalletBalance(s, tx.WalletId);
             var data = new
@@ -400,45 +400,128 @@ public sealed class WriteTools(LedgerStore ledger)
             yield return $"{r.Kind} {r.Id} {Predates} (the values the MCP wrote are no longer stored, so it can't be proven unchanged)";
             yield break;
         }
-        var now = Output.ToElement(Projection(s, r.Kind, e));
-        var diff = RecordFields(r.Kind).Where(k => Raw(written.Value, k) != Raw(now, k)).ToList();
+        var expected = ExpectedEntity(s, r, entry, written.Value);
+        if (expected is null)
+        {
+            yield return $"{r.Kind} {r.Id} {Predates} (what the MCP wrote can't be reconstructed any more, so it can't be proven unchanged)";
+            yield break;
+        }
+        var diff = PersistedDiff(e, expected, entry.Ts);
         if (diff.Count > 0)
             yield return $"{r.Kind} {r.Id} {Predates} (differs from what the MCP wrote: {string.Join(", ", diff)})";
     }
 
-    /// <summary>Semantic value of a field (string contents, exact decimal, literal), independent of JSON escaping.</summary>
-    private static string Raw(JsonElement o, string key)
+    /// <summary>Persisted keys never compared: identity and sync metadata (checked separately).</summary>
+    internal static readonly string[] SyncKeys = { "id", "updatedAt", "deviceId", "deleted" };
+
+    /// <summary>
+    /// W21 (review 6): EVERY persisted field of the live entity vs. what the op wrote, generically: both are serialized with the
+    /// ledger's own JSON contract (WafraJson) and all keys are compared by value, so fields added to the entity later are covered
+    /// automatically. Only <see cref="SyncKeys"/> are skipped. "created" is the op's own clock stamp, which can't be replayed
+    /// exactly: it must lie within [op time − 1 s, op time + 5 s].
+    /// </summary>
+    internal static List<string> PersistedDiff(SyncEntity current, SyncEntity expected, string opTs)
     {
-        if (!o.TryGetProperty(key, out var v) || v.ValueKind == JsonValueKind.Null) return "null";
-        return v.ValueKind switch
+        var a = JsonSerializer.SerializeToElement(current, current.GetType(), WafraJson.Options);
+        var b = JsonSerializer.SerializeToElement(expected, expected.GetType(), WafraJson.Options);
+        var keys = a.EnumerateObject().Select(p => p.Name).Union(b.EnumerateObject().Select(p => p.Name)).Except(SyncKeys).OrderBy(k => k, StringComparer.Ordinal);
+        var diff = new List<string>();
+        foreach (var k in keys)
         {
-            JsonValueKind.String => "s:" + v.GetString(),
-            JsonValueKind.Number => "n:" + (v.TryGetDecimal(out var d) ? Money.Normalize(d).ToString(System.Globalization.CultureInfo.InvariantCulture) : v.GetRawText()),
-            _ => v.GetRawText(),
-        };
+            if (k == "created")
+            {
+                var ok = a.TryGetProperty(k, out var c) && c.ValueKind == JsonValueKind.String
+                    && DateTimeOffset.TryParse(c.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var created)
+                    && DateTimeOffset.TryParse(opTs, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var op)
+                    && created >= op.AddSeconds(-1) && created <= op.AddSeconds(5);
+                if (!ok && b.TryGetProperty(k, out _)) diff.Add(k);
+                continue;
+            }
+            if (Sem(a, k) != Sem(b, k)) diff.Add(k);
+        }
+        return diff;
     }
 
-    /// <summary>The record's own stored fields, under the key names the write tools used in their results (display names and derived values excluded).</summary>
-    private static string[] RecordFields(string kind) => kind switch
+    /// <summary>Canonical value: null / missing / "" are equal (the JSON contract omits nulls), decimals exact, objects key-sorted.</summary>
+    private static string Sem(JsonElement o, string key) =>
+        o.TryGetProperty(key, out var v) ? Canonical(v) : "~";
+
+    private static string Canonical(JsonElement v) => v.ValueKind switch
     {
-        "tx" => new[] { "id", "date", "type", "amount", "categoryId", "walletId", "toWalletId", "memberId", "note", "recurringId" },
-        "goalTx" => new[] { "id", "goalId", "amount", "date", "walletId", "note" },
-        "debt" => new[] { "id", "person", "direction", "amount", "date", "dueDate", "closed", "walletId", "note" },
-        "debtPayment" => new[] { "id", "debtId", "amount", "date", "walletId" },
-        "categoryBudget" => new[] { "id", "nameEn", "nameAr", "icon", "type", "kind", "monthlyBudget", "archived" },
-        _ => new[] { "id" },
+        JsonValueKind.Null or JsonValueKind.Undefined => "~",
+        JsonValueKind.String => v.GetString() is { Length: > 0 } str ? "s:" + str : "~",
+        JsonValueKind.Number => "n:" + (v.TryGetDecimal(out var d) ? Money.Normalize(d).ToString(System.Globalization.CultureInfo.InvariantCulture) : v.GetRawText()),
+        JsonValueKind.Object => "{" + string.Join(",", v.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal).Select(p => p.Name + "=" + Canonical(p.Value))) + "}",
+        JsonValueKind.Array => "[" + string.Join(",", v.EnumerateArray().Select(Canonical)) + "]",
+        _ => v.GetRawText(),
     };
 
-    /// <summary>The same projections the write tools returned (so stored and current values serialize identically).</summary>
-    private object Projection(WafraState s, string kind, SyncEntity e) => e switch
+    /// <summary>
+    /// What a pre-device-tracking op wrote, rebuilt by REPLAYING it through WafraService on a scratch copy of the ledger with the
+    /// values from its stored result (that version of the MCP passed no Source/CaptureId/Occurrence/phone, so Core's defaults
+    /// apply exactly as they did then). Categories: the current category with the stored name/icon/type/kind/archived and the budget
+    /// the MCP set. null when the op can't be replayed any more (then undo refuses).
+    /// </summary>
+    private SyncEntity? ExpectedEntity(WafraState s, JournalRecord r, JournalEntry entry, JsonElement w)
     {
-        Tx t => Views.Tx(s, t, ledger.Lang(s)),
-        GoalTx g => new { id = g.Id, goalId = g.GoalId, amount = g.Amount, date = g.Date, walletId = g.WalletId, note = string.IsNullOrEmpty(g.Note) ? null : g.Note },
-        Debt d => Views.Debt(s, d, ledger.Today),
-        DebtPayment p => new { id = p.Id, debtId = p.DebtId, amount = p.Amount, date = p.Date, walletId = p.WalletId },
-        Category c => Views.Category(c),
-        _ => new { id = e.Id },
-    };
+        string? S(string k) => w.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        decimal D(string k) => w.TryGetProperty(k, out var v) && v.TryGetDecimal(out var d) ? d : throw new ToolError(k);
+        DateOnly? Dt(string k) => IsoDate.TryParse(S(k), out var d) ? d : null;
+        T E<T>(string k) => w.GetProperty(k).Deserialize<T>(WafraJson.Options)!;
+        try
+        {
+            var clone = WafraJson.Clone(s);
+            clone.Settings.DeviceId = ledger.DeviceId;
+            var core = new WafraService(ledger.Core.Clock, null, () => true);
+            switch (r.Kind)
+            {
+                case "tx":
+                {
+                    clone.Tx.RemoveAll(x => x.Id == r.Id);
+                    var type = E<TxType>("type");
+                    return type == TxType.Transfer
+                        ? core.AddTransfer(clone, new TransferInput { Id = r.Id, FromWalletId = S("walletId") ?? "", ToWalletId = S("toWalletId") ?? "", Amount = D("amount"), Date = Dt("date"), Note = S("note"), MemberId = S("memberId") })
+                        : core.AddTx(clone, new TxInput { Id = r.Id, Type = type, Amount = D("amount"), CatId = S("categoryId"), WalletId = S("walletId"), MemberId = S("memberId"), Date = Dt("date"), Note = S("note") });
+                }
+                case "goalTx":
+                {
+                    clone.GoalTx.RemoveAll(x => x.Id == r.Id);
+                    var g = core.Contribute(clone, S("goalId") ?? "", D("amount"), Dt("date"), S("walletId"), S("note"));
+                    g.Id = r.Id;
+                    return g;
+                }
+                case "debt":
+                {
+                    clone.Debts.RemoveAll(x => x.Id == r.Id);
+                    var d = core.AddDebt(clone, new DebtInput { Person = S("person") ?? "", Direction = E<DebtDirection>("direction"), Amount = D("amount"), Date = Dt("date"), DueDate = Dt("dueDate"), WalletId = S("walletId"), Note = S("note") });
+                    d.Id = r.Id;
+                    return d;
+                }
+                case "debtPayment":
+                {
+                    clone.DebtPayments.RemoveAll(x => x.Id == r.Id);
+                    var debt = WafraService.FindAny(clone.Debts, S("debtId"));
+                    if (debt is not null) debt.Closed = false; // as it was before this payment
+                    var p = core.PayDebt(clone, S("debtId") ?? "", D("amount"), Dt("date"), S("walletId"));
+                    p.Id = r.Id;
+                    return p;
+                }
+                case "categoryBudget":
+                {
+                    var c = WafraService.FindAny(clone.Categories, r.Id)!;
+                    c.Type = E<TxType>("type");
+                    c.Name = new LocalizedText(S("nameEn"), S("nameAr"));
+                    c.Icon = S("icon");
+                    c.Kind = E<CategoryKind>("kind");
+                    c.Archived = w.TryGetProperty("archived", out var ar) && ar.ValueKind == JsonValueKind.True;
+                    c.Budget = entry.Set ?? D("monthlyBudget");
+                    return c;
+                }
+                default: return null;
+            }
+        }
+        catch (Exception ex) when (ex is DomainException or ToolError or JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
+    }
 
     private static string Dev(SyncEntity e) => string.IsNullOrEmpty(e.DeviceId) ? "unknown" : e.DeviceId;
 

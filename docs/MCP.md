@@ -206,7 +206,8 @@ budget this month, safe-to-spend, goal progress or debt outstanding.
   merged back), a debt has any repayment, a budget is no longer the amount the MCP set, or a goal would go below 0. The error lists
   the conflicting records and the device that changed them. Undo never touches records created in the app.
   Records written by an earlier Wafra.Mcp version (before device tracking) are undone automatically only if they are provably
-  untouched: same timestamp, this MCP's own device, and every field equal to what the MCP wrote. Otherwise undo answers "this change
+  untouched: same timestamp, this MCP's own device, and **every persisted field** equal to what the MCP wrote. That is
+  rebuilt by replaying the original operation; only the creation stamp is checked against the operation's time window. Otherwise undo answers "this change
   predates device tracking; reverse it by hand".
 - **Validation:** every change goes through `WafraService`, with the same rules and error codes as the app, including free-plan limits.
   For example, a 4th open debt returns `[err_pro_required]`.
