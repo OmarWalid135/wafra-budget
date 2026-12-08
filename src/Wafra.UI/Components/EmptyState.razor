@@ -1,0 +1,15 @@
+<div class="card empty">
+    <div class="empty-emoji" aria-hidden="true">@Emoji</div>
+    <p>@Message</p>
+    @if (ButtonLabel is not null)
+    {
+        <button type="button" class="btn primary" @onclick="OnClick">@ButtonLabel</button>
+    }
+</div>
+
+@code {
+    [Parameter] public string Emoji { get; set; } = "";
+    [Parameter] public string Message { get; set; } = "";
+    [Parameter] public string? ButtonLabel { get; set; }
+    [Parameter] public EventCallback OnClick { get; set; }
+}

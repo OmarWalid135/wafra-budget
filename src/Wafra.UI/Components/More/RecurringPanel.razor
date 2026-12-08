@@ -1,0 +1,68 @@
+@inject AppState App
+@inject Loc L
+@{
+    var list = App.State.Recurring.Where(r => !r.Deleted).OrderBy(r => r.NextDate).ToList();
+}
+
+<div class="section-head">
+    <p class="muted small">@(App.IsPro ? L["recurring_help"] : L.T("free_recurring_note", ("n", list.Count(r => r.Active)), ("max", App.Limits.FreeRecurring)))</p>
+    <button type="button" class="btn small primary" @onclick="() => Open(null)">+ @L["add"]</button>
+</div>
+
+@if (list.Count == 0)
+{
+    <EmptyState Emoji="🔁" Message="@L["no_recurring"]" ButtonLabel="@L["add_recurring"]" OnClick="() => Open(null)" />
+}
+else
+{
+    <div class="card list">
+        @foreach (var r in list)
+        {
+            var isGoal = r.Kind == RecurringKind.Goal;
+            var c = isGoal ? null : App.Cat(r.CatId);
+            var g = isGoal ? App.State.Goals.FirstOrDefault(x => x.Id == r.GoalId && !x.Deleted) : null;
+            var title = isGoal ? L.T("goal_saving_x", ("g", g?.Name ?? L["unknown"])) : (string.IsNullOrEmpty(r.Note) ? App.CatName(c) : r.Note);
+            var subs = new List<string> { r.Freq == RecurrenceFreq.Weekly ? L.T("weekly_on", ("d", L.WeekdayName(r.Day))) : L.T("monthly_on", ("d", r.Day)) };
+            if (r.Active) subs.Add(L.T("next_on", ("d", L.DateShort(r.NextDate))));
+            if (r.RemainingCount is { } n) subs.Add(L.T("n_left", ("n", n)));
+            if (App.ActiveWallets.Count > 1) subs.Add(App.WalletName(r.WalletId));
+            var editable = !isGoal && string.IsNullOrEmpty(r.LoanId);
+            var income = r.Type == TxType.Income;
+            var icon = isGoal ? (g?.Icon ?? "🎯") : !string.IsNullOrEmpty(r.LoanId) ? "🏦" : (c?.Icon ?? "📦");
+            <div class="rec-row @(r.Active ? "" : "inactive")" @key="r.Id">
+                <button type="button" class="tx-row" disabled="@(!editable)" @onclick="() => { if (editable) Open(r); }">
+                    <span class="cat-ico" aria-hidden="true">@icon</span>
+                    <span class="tx-main"><span class="tx-title">@title</span><span class="tx-sub">@string.Join(" · ", subs)</span></span>
+                    <Amt Value="@(income ? r.Amount : -r.Amount)" Signed="true" Class="@("tx-amt " + (income ? "pos" : "neg"))" />
+                </button>
+                <div class="row-actions">
+                    <label class="switch">
+                        <input type="checkbox" role="switch" checked="@r.Active" @onchange="e => ToggleAsync(r, e)" />
+                        <span class="switch-ui" aria-hidden="true"></span>
+                        <span class="switch-label">@L["active"]</span>
+                    </label>
+                    <ConfirmButton Label="@L["delete"]" Class="ghost danger-txt" OnConfirm='() => App.ActAsync(s => App.Core.DeleteRecurring(s, r.Id), L["deleted"])' />
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@if (_open)
+{
+    <RecurringSheet Rule="_rule" OnClose="() => _open = false" />
+}
+
+@code {
+    private bool _open;
+    private Recurring? _rule;
+
+    private void Open(Recurring? r) { _rule = r; _open = true; }
+
+    private Task ToggleAsync(Recurring r, ChangeEventArgs e)
+    {
+        var on = e.Value is bool b && b;
+        return App.ActAsync(s => App.Core.UpdateRecurring(s, r.Id, new RecurringPatch { Active = on }, App.Today),
+            on ? L["recurring_on"] : L["recurring_off"]);
+    }
+}

@@ -1,0 +1,185 @@
+@inherits LayoutComponentBase
+@implements IAsyncDisposable
+@inject AppState App
+@inject Loc L
+@inject UiState Ui
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<div class="wafra-root @(Ui.AnySheetOpen ? "sheet-open" : "") @(ObOn ? "ob-on" : "")" dir="@L.Dir" lang="@L.Lang">
+    <a class="skip-link" href="#main">@L["skip_to_content"]</a>
+
+    @if (!App.Ready)
+    {
+        <main id="main" class="main" aria-busy="true"></main>
+    }
+    else if (App.RecoveryError is not null)
+    {
+        <Recovery />
+    }
+    else if (!App.State.Settings.Onboarded)
+    {
+        <Onboarding />
+    }
+    else
+    {
+        <main id="main" class="main" tabindex="-1">
+            <section class="view" aria-label="@L["tab_" + CurrentTab]">
+                <ErrorBoundary @ref="_boundary">
+                    <ChildContent>@Body</ChildContent>
+                    <ErrorContent><div class="card empty"><p>@L["err_render"]</p></div></ErrorContent>
+                </ErrorBoundary>
+            </section>
+        </main>
+
+        <button type="button" class="fab" aria-label="@L["add_transaction"]" @onclick="() => Ui.OpenKeypad()">
+            <Icon Name="plus" />
+        </button>
+
+        <nav class="tabbar" aria-label="@L["main_nav"]">
+            @foreach (var (tab, icon, href) in Tabs)
+            {
+                <button type="button" class="tab" aria-current="@(CurrentTab == tab ? "page" : null)" @onclick="() => GoTab(href)">
+                    <Icon Name="@icon" />
+                    <span>@L["tab_" + tab]</span>
+                </button>
+            }
+        </nav>
+
+        <QuickAdd />
+    }
+
+    <Toasts />
+</div>
+
+@code {
+    private static readonly (string Tab, string Icon, string Href)[] Tabs =
+    [
+        ("home", "home", ""), ("tx", "list", "tx"), ("wallets", "wallet", "wallets"), ("goals", "target", "goals"), ("more", "more", "more")
+    ];
+
+    private ErrorBoundary? _boundary;
+    private IJSObjectReference? _js;
+    private DotNetObjectReference<MainLayout>? _ref;
+    private bool _launchHandled;
+    private string _lastDocLang = "";
+    private bool? _lastKeyState;
+
+    private bool ObOn => App.Ready && (App.RecoveryError is not null || !App.State.Settings.Onboarded);
+
+    private string CurrentTab
+    {
+        get
+        {
+            var rel = Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].Trim('/');
+            var first = rel.Split('/')[0];
+            return first is "tx" or "wallets" or "goals" or "more" ? first : "home";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        App.Changed += OnAppChanged;
+        Ui.Changed += OnUiChanged;
+        App.GoProRequested += OnGoPro;
+        Nav.LocationChanged += OnLocationChanged;
+        await App.InitializeAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                _js = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Wafra.UI/js/wafra.js");
+                _ref = DotNetObjectReference.Create(this);
+                await _js.InvokeVoidAsync("registerKeys", _ref);
+                await _js.InvokeVoidAsync("registerResume", _ref);
+            }
+            catch (Exception)
+            {
+                _js = null; // JS helpers are optional (keyboard + resume hook only)
+            }
+        }
+        await SyncJsAsync();
+
+        // Launch to add: "?add=1" or the "Open app on keypad" setting (default ON), once per launch.
+        // (Not after finishing onboarding: only when the app launches already onboarded.)
+        if (!_launchHandled && App.Ready)
+        {
+            _launchHandled = true;
+            if (App.RecoveryError is not null || !App.State.Settings.Onboarded) return;
+            var wantsAdd = Nav.Uri.Contains("add=1", StringComparison.Ordinal);
+            if (wantsAdd) Nav.NavigateTo(Nav.GetUriWithQueryParameter("add", (string?)null), replace: true);
+            if (wantsAdd || App.State.Settings.OpenOnKeypad) Ui.OpenKeypad();
+        }
+    }
+
+    private async Task SyncJsAsync()
+    {
+        if (_js is null) return;
+        try
+        {
+            if (_lastDocLang != L.Lang)
+            {
+                _lastDocLang = L.Lang;
+                await _js.InvokeVoidAsync("setDocument", L.Lang, L.Dir, L["app_title"]);
+            }
+            var open = Ui.AnySheetOpen;
+            if (_lastKeyState != open || Ui.KeypadOpen)
+            {
+                _lastKeyState = open;
+                await _js.InvokeVoidAsync("setKeyState", Ui.KeypadOpen, open);
+                await _js.InvokeVoidAsync("setBodyClass", "sheet-open", open);
+            }
+        }
+        catch (Exception) { /* page unloading */ }
+    }
+
+    [JSInvokable]
+    public async Task OnKey(string key)
+    {
+        if (key == "escape")
+        {
+            if (!await Ui.CloseTopSheetAsync() && Ui.KeypadOpen) await Ui.RaiseHardwareKeyAsync("escape");
+            return;
+        }
+        if (Ui.KeypadOpen) await Ui.RaiseHardwareKeyAsync(key);
+    }
+
+    [JSInvokable]
+    public Task OnResume() => App.ResumeAsync();
+
+    private void GoTab(string href)
+    {
+        _ = Ui.CloseTopSheetAsync();
+        Nav.NavigateTo(href);
+        _ = ScrollTopAsync();
+    }
+
+    private async Task ScrollTopAsync()
+    {
+        if (_js is null) return;
+        try { await _js.InvokeVoidAsync("scrollTop"); } catch { /* ignore */ }
+    }
+
+    private void OnGoPro() => _ = InvokeAsync(() => Nav.NavigateTo("more/pro"));
+
+    private void OnAppChanged() => _ = InvokeAsync(() => { _boundary?.Recover(); StateHasChanged(); });
+    private void OnUiChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(() => { _boundary?.Recover(); StateHasChanged(); });
+
+    public async ValueTask DisposeAsync()
+    {
+        App.Changed -= OnAppChanged;
+        Ui.Changed -= OnUiChanged;
+        App.GoProRequested -= OnGoPro;
+        Nav.LocationChanged -= OnLocationChanged;
+        if (_js is not null)
+        {
+            try { await _js.InvokeVoidAsync("unregisterKeys"); await _js.DisposeAsync(); } catch { /* circuit gone */ }
+        }
+        _ref?.Dispose();
+    }
+}

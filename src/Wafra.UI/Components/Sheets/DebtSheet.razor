@@ -1,0 +1,63 @@
+@inject AppState App
+@inject Loc L
+
+<FormSheet Title="@L["add_debt"]" OnSubmit="SubmitAsync" OnClose="OnClose">
+    <div class="seg" role="radiogroup">
+        <label class="seg-opt"><input type="radio" name="dir" checked="@(_dir == DebtDirection.Lent)" @onchange="() => _dir = DebtDirection.Lent" /><span>@L["dir_lent"]</span></label>
+        <label class="seg-opt"><input type="radio" name="dir" checked="@(_dir == DebtDirection.Borrowed)" @onchange="() => _dir = DebtDirection.Borrowed" /><span>@L["dir_borrowed"]</span></label>
+    </div>
+    <label class="field">
+        <span class="field-label">@L["person"]</span>
+        <input type="text" maxlength="40" autocomplete="name" @bind="_person" @bind:event="oninput" />
+    </label>
+    <label class="field">
+        <span class="field-label">@L["phone_optional"]</span>
+        <input type="tel" dir="ltr" inputmode="tel" autocomplete="tel" placeholder="07XXXXXXXX" maxlength="20" @bind="_phone" @bind:event="oninput" />
+        <span class="field-hint">@L["phone_hint"]</span>
+    </label>
+    <label class="field">
+        <span class="field-label">@L["amount"]</span>
+        <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_amount" @bind:event="oninput" />
+    </label>
+    <div class="row2">
+        <label class="field"><span class="field-label">@L["date"]</span><input type="date" @bind="_date" /></label>
+        <label class="field"><span class="field-label">@L["due_date_optional"]</span><input type="date" @bind="_due" /></label>
+    </div>
+    <label class="field">
+        <span class="field-label">@L["wallet"]</span>
+        <select @bind="_wallet">
+            <option value="">@L["no_wallet"]</option>
+            @foreach (var w in App.ActiveWallets)
+            {
+                <option value="@w.Id">@App.WalletLabel(w)</option>
+            }
+        </select>
+        <span class="field-hint">@L["debt_wallet_hint"]</span>
+    </label>
+    <label class="field">
+        <span class="field-label">@L["note_optional"]</span>
+        <input type="text" maxlength="80" autocomplete="off" @bind="_note" @bind:event="oninput" />
+    </label>
+</FormSheet>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private DebtDirection _dir = DebtDirection.Lent;
+    private string _person = "", _phone = "", _amount = "", _wallet = "", _note = "";
+    private DateOnly _date;
+    private DateOnly? _due;
+
+    protected override void OnInitialized() => _date = App.Today;
+
+    private Task<bool> SubmitAsync()
+    {
+        var person = _person.Trim();
+        if (person.Length == 0) { App.ShowError("err_name"); return Task.FromResult(false); }
+        return App.ActAsync(s => App.Core.AddDebt(s, new DebtInput
+        {
+            Person = person, Phone = _phone.Trim(), Direction = _dir, Amount = App.ReadAmount(_amount),
+            Date = _date, DueDate = _due, WalletId = string.IsNullOrEmpty(_wallet) ? null : _wallet, Note = _note.Trim(),
+        }), L["debt_added"]);
+    }
+}

@@ -1,0 +1,144 @@
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@inject NavigationManager Nav
+
+<SectionHead Title="@L["language"]" />
+<div class="card">
+    <div class="seg" role="group" aria-label="@L["language"]">
+        <button type="button" class="seg-btn" aria-pressed="@(L.Lang == "ar" ? "true" : "false")" lang="ar" @onclick='() => App.SetLangAsync("ar")'>العربية</button>
+        <button type="button" class="seg-btn" aria-pressed="@(L.Lang == "en" ? "true" : "false")" lang="en" @onclick='() => App.SetLangAsync("en")'>English</button>
+    </div>
+</div>
+
+<SectionHead Title="@L["currency"]" />
+<div class="card stack">
+    <select aria-label="@L["currency"]" value="@App.Currency" @onchange="SetCurrencyAsync">
+        @foreach (var c in AppState.Currencies)
+        {
+            <option value="@c">@($"{c} · {L["cur_" + c]}")</option>
+        }
+    </select>
+    <p class="muted small">@L["currency_note"]</p>
+</div>
+
+<SectionHead Title="@L["behaviour"]" />
+<div class="card">
+    <label class="switch row-switch">
+        <span class="tx-main"><span class="tx-title">@L["open_on_keypad"]</span><span class="tx-sub">@L["open_on_keypad_desc"]</span></span>
+        <input type="checkbox" role="switch" checked="@App.State.Settings.OpenOnKeypad" @onchange="SetKeypadAsync" />
+        <span class="switch-ui" aria-hidden="true"></span>
+    </label>
+</div>
+
+<SectionHead Title="@L["backup"]" />
+<div class="card stack">
+    <p class="muted small">@L["backup_help"]</p>
+    <button type="button" class="btn primary block" disabled="@_busy" @onclick="ExportAsync">@L["export_json"]</button>
+    <button type="button" class="btn ghost block file-btn" disabled="@_busy" @onclick="ImportAsync">@L["import_json"]</button>
+    <div class="btn-row">
+        <button type="button" class="btn ghost" disabled="@_busy" @onclick="() => CsvAsync(true)">@L["csv_month"]@if (!App.IsPro){<span class="badge pro">PRO</span>}</button>
+        <button type="button" class="btn ghost" disabled="@_busy" @onclick="() => CsvAsync(false)">@L["csv_all"]@if (!App.IsPro){<span class="badge pro">PRO</span>}</button>
+    </div>
+</div>
+<button type="button" class="btn ghost block" @onclick='() => Nav.NavigateTo("more/pro")'>⭐ @L["pro_title"]@if (App.IsPro){<span class="badge pro">PRO</span>}</button>
+
+<SectionHead Title="@L["data"]" />
+<div class="card stack">
+    <p class="small">@L["demo_desc"]</p>
+    <ConfirmButton Label="@L["load_demo"]" Class="ghost block" OnConfirm="LoadDemoAsync" />
+    <hr />
+    <form class="stack reset-form" novalidate @onsubmit="ResetAsync">
+        <p class="small">@L.T("reset_desc", ("w", L["reset_word"]))</p>
+        <input type="text" autocomplete="off" placeholder="@L["reset_word"]" aria-label="@L.T("reset_type_label", ("w", L["reset_word"]))"
+               @bind="_confirm" @bind:event="oninput" />
+        <button type="submit" class="btn danger block" disabled="@(!ResetArmed || _busy)">@L["reset_all"]</button>
+    </form>
+</div>
+<p class="muted small center pad">@L.T("version_x", ("v", "3.0"))</p>
+
+@code {
+    private string _confirm = "";
+    private bool _busy;
+
+    private bool ResetArmed => string.Equals(_confirm.Trim(), L["reset_word"], StringComparison.OrdinalIgnoreCase);
+
+    private Task SetCurrencyAsync(ChangeEventArgs e)
+    {
+        var c = e.Value?.ToString() ?? "JOD";
+        return App.ActAsync(s => s.Settings.Currency = c, L.T("currency_changed", ("c", c)));
+    }
+
+    private Task SetKeypadAsync(ChangeEventArgs e)
+    {
+        var on = e.Value is bool b && b;
+        return App.ActAsync(s => s.Settings.OpenOnKeypad = on, L["saved"]);
+    }
+
+    private async Task ExportAsync()
+    {
+        _busy = true;
+        try
+        {
+            if (await App.ShareExportAsync("wafra-backup-" + Loc.Iso(App.Today) + ".json", household: false))
+                App.ToastIfSaved(L["backup_saved"]);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ImportAsync()
+    {
+        _busy = true;
+        try
+        {
+            var text = await App.PickTextAsync();
+            if (text is null) return;
+            var r = await App.OnCopyAsync(s => App.Core.ImportJson(s, text));
+            if (r is not null) App.ToastIfSaved(L.T("backup_restored", ("added", r.Added), ("updated", r.Updated)));
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task CsvAsync(bool thisMonth)
+    {
+        if (!App.IsPro) { App.ShowError("err_pro_required"); return; }
+        _busy = true;
+        try { await App.ExportCsvAsync(thisMonth ? Ui.Month : null); }
+        finally { _busy = false; }
+    }
+
+    private async Task LoadDemoAsync()
+    {
+        var lang = L.Lang;
+        var cur = App.Currency;
+        var r = await App.OnCopyAsync(s =>
+        {
+            App.Core.LoadDemo(s, App.Today);
+            s.Settings.Lang = lang;
+            if (string.IsNullOrEmpty(s.Settings.Currency)) s.Settings.Currency = cur;
+            s.Settings.Onboarded = true;
+            return true;
+        });
+        if (r)
+        {
+            Ui.Month = AppState.MonthStart(App.Today);
+            Nav.NavigateTo("");
+            App.ToastIfSaved(L["demo_loaded"]);
+        }
+    }
+
+    private async Task ResetAsync()
+    {
+        if (!ResetArmed || _busy) return;
+        _busy = true;
+        try
+        {
+            if (await App.ResetAllAsync())
+            {
+                _confirm = "";
+                Nav.NavigateTo("");
+            }
+        }
+        finally { _busy = false; }
+    }
+}

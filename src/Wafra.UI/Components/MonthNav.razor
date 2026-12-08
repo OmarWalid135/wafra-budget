@@ -1,0 +1,31 @@
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@{
+    var isCur = Ui.Month == AppState.MonthStart(App.Today);
+}
+<div class="month-nav">
+    <button type="button" class="icon-btn" aria-label="@L["prev_month"]" @onclick="() => Move(-1)"><Icon Name="chevPrev" Class="flip-rtl" /></button>
+    <button type="button" class="month-title" aria-live="polite" title="@(isCur ? null : L["back_to_this_month"])" @onclick="BackToNow">
+        @L.MonthTitle(Ui.Month)
+        @if (!isCur)
+        {
+            <span class="month-today">@L["this_month"]</span>
+        }
+    </button>
+    <button type="button" class="icon-btn" aria-label="@L["next_month"]" @onclick="() => Move(1)"><Icon Name="chevNext" Class="flip-rtl" /></button>
+</div>
+
+@code {
+    private void Move(int n)
+    {
+        Ui.Month = Ui.Month.AddMonths(n);
+        Ui.NotifyChanged();
+    }
+
+    private void BackToNow()
+    {
+        Ui.Month = AppState.MonthStart(App.Today);
+        Ui.NotifyChanged();
+    }
+}

@@ -1,0 +1,132 @@
+@inject AppState App
+@inject Loc L
+
+<FormSheet Title="@(Rule is null ? L["add_recurring"] : L["edit_recurring"])" OnSubmit="SubmitAsync" OnClose="OnClose">
+    <div class="seg" role="radiogroup">
+        <label class="seg-opt"><input type="radio" name="rtype" checked="@(_type == TxType.Expense)" @onchange="() => SetType(TxType.Expense)" /><span>@L["expense"]</span></label>
+        <label class="seg-opt"><input type="radio" name="rtype" checked="@(_type == TxType.Income)" @onchange="() => SetType(TxType.Income)" /><span>@L["income"]</span></label>
+    </div>
+    <label class="field">
+        <span class="field-label">@L["amount"]</span>
+        <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_amount" @bind:event="oninput" />
+    </label>
+    <label class="field">
+        <span class="field-label">@L["category"]</span>
+        <select @bind="_catId">
+            @foreach (var c in App.ActiveCats(_type))
+            {
+                <option value="@c.Id">@($"{c.Icon} {App.CatName(c)}")</option>
+            }
+        </select>
+    </label>
+    <div class="row2">
+        <label class="field">
+            <span class="field-label">@L["frequency"]</span>
+            <select value="@_freq" @onchange="OnFreq">
+                <option value="@RecurrenceFreq.Monthly">@L["monthly"]</option>
+                <option value="@RecurrenceFreq.Weekly">@L["weekly"]</option>
+            </select>
+        </label>
+        <label class="field">
+            <span class="field-label">@L["day"]</span>
+            <select @bind="_day">
+                @if (_freq == RecurrenceFreq.Weekly)
+                {
+                    @for (var i = 0; i < 7; i++)
+                    {
+                        <option value="@i">@L.WeekdayName(i)</option>
+                    }
+                }
+                else
+                {
+                    @for (var i = 1; i <= 31; i++)
+                    {
+                        <option value="@i">@i</option>
+                    }
+                }
+            </select>
+        </label>
+    </div>
+    @if (App.ActiveWallets.Count > 0)
+    {
+        <label class="field">
+            <span class="field-label">@L["wallet"]</span>
+            <select @bind="_wallet">
+                @foreach (var w in App.ActiveWallets)
+                {
+                    <option value="@w.Id">@App.WalletLabel(w)</option>
+                }
+            </select>
+        </label>
+    }
+    <label class="field">
+        <span class="field-label">@L["note_optional"]</span>
+        <input type="text" maxlength="80" autocomplete="off" placeholder="@L["recurring_note_ph"]" @bind="_note" @bind:event="oninput" />
+    </label>
+</FormSheet>
+
+@code {
+    [Parameter] public Recurring? Rule { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private TxType _type = TxType.Expense;
+    private RecurrenceFreq _freq = RecurrenceFreq.Monthly;
+    private int _day;
+    private string _amount = "", _catId = "", _wallet = "", _note = "";
+
+    protected override void OnInitialized()
+    {
+        if (Rule is not null)
+        {
+            _type = Rule.Type ?? TxType.Expense;
+            _freq = Rule.Freq;
+            _day = Rule.Day;
+            _amount = L.PlainNum(Rule.Amount);
+            _catId = Rule.CatId ?? "";
+            _wallet = Rule.WalletId;
+            _note = Rule.Note ?? "";
+        }
+        else
+        {
+            _day = App.Today.Day;
+            _wallet = App.DefaultWalletId ?? "";
+        }
+        if (string.IsNullOrEmpty(_catId)) _catId = App.ActiveCats(_type).FirstOrDefault()?.Id ?? "";
+    }
+
+    private void SetType(TxType t)
+    {
+        _type = t;
+        _catId = App.ActiveCats(t).FirstOrDefault()?.Id ?? "";
+    }
+
+    private void OnFreq(ChangeEventArgs e)
+    {
+        _freq = Enum.TryParse<RecurrenceFreq>(e.Value?.ToString(), out var f) ? f : RecurrenceFreq.Monthly;
+        _day = _freq == RecurrenceFreq.Weekly ? (int)App.Today.DayOfWeek : (Rule?.Day ?? App.Today.Day);
+    }
+
+    private async Task<bool> SubmitAsync()
+    {
+        var posted = 0;
+        var applied = await App.ActAsync(s =>
+        {
+            var amount = App.ReadAmount(_amount);
+            var wallet = string.IsNullOrEmpty(_wallet) ? null : _wallet;
+            if (Rule is null)
+                App.Core.AddRecurring(s, new RecurringInput
+                {
+                    Kind = RecurringKind.Tx, Type = _type, Amount = amount, CatId = _catId, Freq = _freq, Day = _day,
+                    Note = _note.Trim(), WalletId = wallet,
+                }, App.Today);
+            else
+                App.Core.UpdateRecurring(s, Rule.Id, new RecurringPatch
+                {
+                    Type = _type, Amount = amount, CatId = _catId, Freq = _freq, Day = _day, Note = _note.Trim(), WalletId = wallet,
+                }, App.Today);
+            posted = App.Core.PostDueRecurring(s, App.Today).Count;
+        }, okMsg: null);
+        if (applied) App.ToastIfSaved(posted > 0 ? L.T("recurring_saved_posted", ("n", posted)) : L["recurring_saved"]);
+        return applied;
+    }
+}

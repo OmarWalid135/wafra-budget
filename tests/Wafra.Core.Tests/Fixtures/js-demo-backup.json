@@ -1,0 +1,2374 @@
+{
+  "app": "wafra",
+  "version": 2,
+  "exported": "2026-12-08T19:42:58.384Z",
+  "state": {
+    "version": 2,
+    "settings": {
+      "lang": "en",
+      "currency": "JOD",
+      "proCode": "",
+      "onboarded": false,
+      "members": [
+        {
+          "id": "demo_m_omar",
+          "name": "Omar"
+        },
+        {
+          "id": "demo_m_sara",
+          "name": "Sara"
+        }
+      ],
+      "currentMemberId": "demo_m_omar",
+      "goldPrices": {
+        "18": 70.1,
+        "21": 81.8,
+        "24": 93.5
+      },
+      "goldPricesUpdated": "2026-12-08",
+      "openOnKeypad": true
+    },
+    "categories": [
+      {
+        "id": "cat_food",
+        "type": "expense",
+        "name": {
+          "en": "Food",
+          "ar": "طعام"
+        },
+        "icon": "🍔",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false
+      },
+      {
+        "id": "cat_fastfood",
+        "type": "expense",
+        "name": {
+          "en": "Fast food",
+          "ar": "وجبات سريعة"
+        },
+        "icon": "🍟",
+        "budget": 35,
+        "kind": "daily",
+        "archived": false
+      },
+      {
+        "id": "cat_coffee",
+        "type": "expense",
+        "name": {
+          "en": "Coffee",
+          "ar": "قهوة"
+        },
+        "icon": "☕",
+        "budget": 25,
+        "kind": "daily",
+        "archived": false
+      },
+      {
+        "id": "cat_groceries",
+        "type": "expense",
+        "name": {
+          "en": "Groceries",
+          "ar": "البقالة"
+        },
+        "icon": "🛒",
+        "budget": 170,
+        "kind": "daily",
+        "archived": false
+      },
+      {
+        "id": "cat_transport",
+        "type": "expense",
+        "name": {
+          "en": "Transport",
+          "ar": "مواصلات"
+        },
+        "icon": "🚗",
+        "budget": 40,
+        "kind": "daily",
+        "archived": false
+      },
+      {
+        "id": "cat_bills",
+        "type": "expense",
+        "name": {
+          "en": "Bills",
+          "ar": "فواتير"
+        },
+        "icon": "💡",
+        "budget": 60,
+        "kind": "monthly",
+        "archived": false
+      },
+      {
+        "id": "cat_rent",
+        "type": "expense",
+        "name": {
+          "en": "Rent",
+          "ar": "إيجار"
+        },
+        "icon": "🏠",
+        "budget": 250,
+        "kind": "monthly",
+        "archived": false
+      },
+      {
+        "id": "cat_loan",
+        "type": "expense",
+        "name": {
+          "en": "Loan installment",
+          "ar": "قسط القرض"
+        },
+        "icon": "🏦",
+        "budget": 180,
+        "kind": "monthly",
+        "archived": false
+      },
+      {
+        "id": "cat_subs",
+        "type": "expense",
+        "name": {
+          "en": "Subscriptions",
+          "ar": "اشتراكات"
+        },
+        "icon": "📺",
+        "budget": 10,
+        "kind": "monthly",
+        "archived": false
+      },
+      {
+        "id": "cat_shopping",
+        "type": "expense",
+        "name": {
+          "en": "Shopping",
+          "ar": "تسوّق"
+        },
+        "icon": "🛍️",
+        "budget": 35,
+        "kind": "daily",
+        "archived": false
+      },
+      {
+        "id": "cat_health",
+        "type": "expense",
+        "name": {
+          "en": "Health",
+          "ar": "صحة"
+        },
+        "icon": "💊",
+        "budget": 15,
+        "kind": "daily",
+        "archived": false
+      },
+      {
+        "id": "cat_family",
+        "type": "expense",
+        "name": {
+          "en": "Family",
+          "ar": "العائلة"
+        },
+        "icon": "👨‍👩‍👧",
+        "budget": 30,
+        "kind": "daily",
+        "archived": false
+      },
+      {
+        "id": "cat_entertainment",
+        "type": "expense",
+        "name": {
+          "en": "Entertainment",
+          "ar": "ترفيه"
+        },
+        "icon": "🎉",
+        "budget": 25,
+        "kind": "daily",
+        "archived": false
+      },
+      {
+        "id": "cat_other",
+        "type": "expense",
+        "name": {
+          "en": "Other",
+          "ar": "أخرى"
+        },
+        "icon": "📦",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false
+      },
+      {
+        "id": "cat_salary",
+        "type": "income",
+        "name": {
+          "en": "Salary",
+          "ar": "الراتب"
+        },
+        "icon": "💼",
+        "budget": 0,
+        "kind": "monthly",
+        "archived": false
+      },
+      {
+        "id": "cat_side",
+        "type": "income",
+        "name": {
+          "en": "Side income",
+          "ar": "دخل إضافي"
+        },
+        "icon": "💵",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false
+      },
+      {
+        "id": "cat_gift",
+        "type": "income",
+        "name": {
+          "en": "Gift",
+          "ar": "هدية"
+        },
+        "icon": "🎁",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false
+      }
+    ],
+    "wallets": [
+      {
+        "id": "w_cash",
+        "name": "Cash",
+        "kind": "cash",
+        "openingBalance": 45,
+        "icon": "💵",
+        "archived": false
+      },
+      {
+        "id": "w_bank",
+        "name": "Arab Bank",
+        "kind": "bank",
+        "openingBalance": 1350,
+        "icon": "🏦",
+        "archived": false
+      },
+      {
+        "id": "demo_w_cliq",
+        "name": "CliQ wallet",
+        "kind": "ewallet",
+        "openingBalance": 15,
+        "icon": "📱",
+        "archived": false
+      }
+    ],
+    "tx": [
+      {
+        "id": "rec_demo_rec_salary_omar_2026-10-01",
+        "type": "income",
+        "amount": 650,
+        "catId": "cat_salary",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Omar salary",
+        "date": "2026-10-01",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_salary_omar"
+      },
+      {
+        "id": "rec_demo_rec_salary_omar_2026-11-01",
+        "type": "income",
+        "amount": 650,
+        "catId": "cat_salary",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Omar salary",
+        "date": "2026-11-01",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_salary_omar"
+      },
+      {
+        "id": "rec_demo_rec_salary_omar_2026-12-01",
+        "type": "income",
+        "amount": 650,
+        "catId": "cat_salary",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Omar salary",
+        "date": "2026-12-01",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_salary_omar"
+      },
+      {
+        "id": "rec_demo_rec_salary_sara_2026-10-01",
+        "type": "income",
+        "amount": 480,
+        "catId": "cat_salary",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Sara salary",
+        "date": "2026-10-01",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_salary_sara"
+      },
+      {
+        "id": "rec_demo_rec_salary_sara_2026-11-01",
+        "type": "income",
+        "amount": 480,
+        "catId": "cat_salary",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Sara salary",
+        "date": "2026-11-01",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_salary_sara"
+      },
+      {
+        "id": "rec_demo_rec_salary_sara_2026-12-01",
+        "type": "income",
+        "amount": 480,
+        "catId": "cat_salary",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Sara salary",
+        "date": "2026-12-01",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_salary_sara"
+      },
+      {
+        "id": "rec_demo_rec_rent_2026-10-02",
+        "type": "expense",
+        "amount": 250,
+        "catId": "cat_rent",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Apartment rent",
+        "date": "2026-10-02",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_rent"
+      },
+      {
+        "id": "rec_demo_rec_rent_2026-11-02",
+        "type": "expense",
+        "amount": 250,
+        "catId": "cat_rent",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Apartment rent",
+        "date": "2026-11-02",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_rent"
+      },
+      {
+        "id": "rec_demo_rec_rent_2026-12-02",
+        "type": "expense",
+        "amount": 250,
+        "catId": "cat_rent",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Apartment rent",
+        "date": "2026-12-02",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_rent"
+      },
+      {
+        "id": "rec_demo_rec_internet_2026-10-10",
+        "type": "expense",
+        "amount": 25,
+        "catId": "cat_bills",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Home fiber internet",
+        "date": "2026-10-10",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_internet"
+      },
+      {
+        "id": "rec_demo_rec_internet_2026-11-10",
+        "type": "expense",
+        "amount": 25,
+        "catId": "cat_bills",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Home fiber internet",
+        "date": "2026-11-10",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_internet"
+      },
+      {
+        "id": "rec_demo_rec_car_2026-10-05",
+        "type": "expense",
+        "amount": 180,
+        "catId": "cat_loan",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Car loan installment",
+        "date": "2026-10-05",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_car"
+      },
+      {
+        "id": "rec_demo_rec_car_2026-11-05",
+        "type": "expense",
+        "amount": 180,
+        "catId": "cat_loan",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Car loan installment",
+        "date": "2026-11-05",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_car"
+      },
+      {
+        "id": "rec_demo_rec_car_2026-12-05",
+        "type": "expense",
+        "amount": 180,
+        "catId": "cat_loan",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Car loan installment",
+        "date": "2026-12-05",
+        "created": "2026-12-08T19:42:58.382Z",
+        "recurringId": "demo_rec_car"
+      },
+      {
+        "id": "demo_tx_2026-10-01_0",
+        "type": "expense",
+        "amount": 0.8,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Coffee",
+        "date": "2026-10-01",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "demo_tx_2026-10-01_1",
+        "type": "expense",
+        "amount": 2.35,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Ride to work",
+        "date": "2026-10-01",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "demo_tx_2026-10-01_2",
+        "type": "expense",
+        "amount": 6.25,
+        "catId": "cat_entertainment",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Coffee with friends",
+        "date": "2026-10-01",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "demo_tx_2026-10-02_0",
+        "type": "expense",
+        "amount": 18.1,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Supermarket",
+        "date": "2026-10-02",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "demo_tx_2026-10-02_1",
+        "type": "expense",
+        "amount": 1.45,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Coffee",
+        "date": "2026-10-02",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "demo_tx_2026-10-02_2",
+        "type": "expense",
+        "amount": 5.05,
+        "catId": "cat_family",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Knafeh for family visit",
+        "date": "2026-10-02",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "demo_tr_2026-10-03_0",
+        "type": "transfer",
+        "amount": 100,
+        "catId": null,
+        "walletId": "w_bank",
+        "toWalletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "ATM withdrawal",
+        "date": "2026-10-03",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "demo_tr_2026-10-04_0",
+        "type": "transfer",
+        "amount": 30,
+        "catId": null,
+        "walletId": "w_bank",
+        "toWalletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Top-up CliQ",
+        "date": "2026-10-04",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "demo_tx_2026-10-04_1",
+        "type": "expense",
+        "amount": 2.4,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Zinger meal",
+        "date": "2026-10-04",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "demo_tx_2026-10-04_2",
+        "type": "expense",
+        "amount": 1.3,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Nescafe on the way",
+        "date": "2026-10-04",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "demo_tx_2026-10-05_0",
+        "type": "expense",
+        "amount": 1.6,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Nescafe on the way",
+        "date": "2026-10-05",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "demo_tx_2026-10-05_1",
+        "type": "expense",
+        "amount": 2.85,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Taxi",
+        "date": "2026-10-05",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-06_0",
+        "type": "expense",
+        "amount": 25,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Weekly groceries",
+        "date": "2026-10-06",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-06_1",
+        "type": "expense",
+        "amount": 3.05,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Shawarma",
+        "date": "2026-10-06",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-06_2",
+        "type": "expense",
+        "amount": 1.3,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Karak tea",
+        "date": "2026-10-06",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-06_3",
+        "type": "expense",
+        "amount": 1.75,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Ride to work",
+        "date": "2026-10-06",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-06_4",
+        "type": "expense",
+        "amount": 8,
+        "catId": "cat_bills",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Mobile top-up",
+        "date": "2026-10-06",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-06_5",
+        "type": "expense",
+        "amount": 22.9,
+        "catId": "cat_shopping",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Household items",
+        "date": "2026-10-06",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-07_0",
+        "type": "expense",
+        "amount": 2.95,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Taxi",
+        "date": "2026-10-07",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-08_0",
+        "type": "expense",
+        "amount": 1.05,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Karak tea",
+        "date": "2026-10-08",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-08_1",
+        "type": "expense",
+        "amount": 1.45,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Ride to work",
+        "date": "2026-10-08",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-08_2",
+        "type": "expense",
+        "amount": 8.65,
+        "catId": "cat_entertainment",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Coffee with friends",
+        "date": "2026-10-08",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-09_0",
+        "type": "expense",
+        "amount": 20.75,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Supermarket",
+        "date": "2026-10-09",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-09_1",
+        "type": "expense",
+        "amount": 3.6,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Mansaf sandwich",
+        "date": "2026-10-09",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-09_2",
+        "type": "expense",
+        "amount": 7.45,
+        "catId": "cat_family",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Knafeh for family visit",
+        "date": "2026-10-09",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-10_0",
+        "type": "expense",
+        "amount": 1.1,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Karak tea",
+        "date": "2026-10-10",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-11_0",
+        "type": "expense",
+        "amount": 2,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Coffee",
+        "date": "2026-10-11",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-12_0",
+        "type": "expense",
+        "amount": 2.2,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Taxi",
+        "date": "2026-10-12",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-12_1",
+        "type": "expense",
+        "amount": 6,
+        "catId": "cat_subs",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Streaming subscription",
+        "date": "2026-10-12",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-13_0",
+        "type": "expense",
+        "amount": 24.9,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Supermarket",
+        "date": "2026-10-13",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-13_1",
+        "type": "expense",
+        "amount": 2,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Coffee",
+        "date": "2026-10-13",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-14_0",
+        "type": "expense",
+        "amount": 0.8,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Coffee",
+        "date": "2026-10-14",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-14_1",
+        "type": "expense",
+        "amount": 2.2,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Bus",
+        "date": "2026-10-14",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-15_0",
+        "type": "expense",
+        "amount": 0.95,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Karak tea",
+        "date": "2026-10-15",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-15_1",
+        "type": "expense",
+        "amount": 1.15,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Taxi",
+        "date": "2026-10-15",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-15_2",
+        "type": "expense",
+        "amount": 24.35,
+        "catId": "cat_bills",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Electricity bill",
+        "date": "2026-10-15",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-15_3",
+        "type": "expense",
+        "amount": 7.35,
+        "catId": "cat_entertainment",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Cinema",
+        "date": "2026-10-15",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-16_0",
+        "type": "expense",
+        "amount": 16.3,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Supermarket",
+        "date": "2026-10-16",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-16_1",
+        "type": "expense",
+        "amount": 1.35,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Nescafe on the way",
+        "date": "2026-10-16",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tr_2026-10-17_0",
+        "type": "transfer",
+        "amount": 100,
+        "catId": null,
+        "walletId": "w_bank",
+        "toWalletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "ATM withdrawal",
+        "date": "2026-10-17",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-18_0",
+        "type": "expense",
+        "amount": 0.9,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Coffee",
+        "date": "2026-10-18",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-18_1",
+        "type": "expense",
+        "amount": 1.3,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Ride to work",
+        "date": "2026-10-18",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-19_0",
+        "type": "expense",
+        "amount": 3,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Shawarma",
+        "date": "2026-10-19",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-19_1",
+        "type": "expense",
+        "amount": 0.9,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Karak tea",
+        "date": "2026-10-19",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-19_2",
+        "type": "expense",
+        "amount": 2.25,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Taxi",
+        "date": "2026-10-19",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-20_0",
+        "type": "expense",
+        "amount": 22.9,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Vegetables & fruit",
+        "date": "2026-10-20",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-20_1",
+        "type": "expense",
+        "amount": 3.5,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Falafel & hummus",
+        "date": "2026-10-20",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-20_2",
+        "type": "expense",
+        "amount": 1,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Nescafe on the way",
+        "date": "2026-10-20",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-21_0",
+        "type": "expense",
+        "amount": 4.6,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Mansaf sandwich",
+        "date": "2026-10-21",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-21_1",
+        "type": "expense",
+        "amount": 21.55,
+        "catId": "cat_shopping",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Household items",
+        "date": "2026-10-21",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-22_0",
+        "type": "expense",
+        "amount": 1.55,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Nescafe on the way",
+        "date": "2026-10-22",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-22_1",
+        "type": "expense",
+        "amount": 2.05,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Bus",
+        "date": "2026-10-22",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-22_2",
+        "type": "expense",
+        "amount": 6.2,
+        "catId": "cat_entertainment",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Cinema",
+        "date": "2026-10-22",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-23_0",
+        "type": "expense",
+        "amount": 16.55,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Vegetables & fruit",
+        "date": "2026-10-23",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-23_1",
+        "type": "expense",
+        "amount": 5,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Mansaf sandwich",
+        "date": "2026-10-23",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-24_0",
+        "type": "expense",
+        "amount": 1.8,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Karak tea",
+        "date": "2026-10-24",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-25_0",
+        "type": "expense",
+        "amount": 1.25,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Bus",
+        "date": "2026-10-25",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-26_0",
+        "type": "expense",
+        "amount": 3.05,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Falafel & hummus",
+        "date": "2026-10-26",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-26_1",
+        "type": "expense",
+        "amount": 1.4,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Taxi",
+        "date": "2026-10-26",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-27_0",
+        "type": "expense",
+        "amount": 12.4,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Supermarket",
+        "date": "2026-10-27",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-27_1",
+        "type": "expense",
+        "amount": 1.65,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Nescafe on the way",
+        "date": "2026-10-27",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-27_2",
+        "type": "expense",
+        "amount": 1.65,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Ride to work",
+        "date": "2026-10-27",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-28_0",
+        "type": "expense",
+        "amount": 3.4,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Zinger meal",
+        "date": "2026-10-28",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-28_1",
+        "type": "expense",
+        "amount": 2.6,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Bus",
+        "date": "2026-10-28",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-29_0",
+        "type": "expense",
+        "amount": 5.45,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Falafel & hummus",
+        "date": "2026-10-29",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-29_1",
+        "type": "expense",
+        "amount": 1.65,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Ride to work",
+        "date": "2026-10-29",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-29_2",
+        "type": "expense",
+        "amount": 19.5,
+        "catId": "cat_shopping",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Clothes",
+        "date": "2026-10-29",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-30_0",
+        "type": "expense",
+        "amount": 17.15,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Supermarket",
+        "date": "2026-10-30",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-10-30_1",
+        "type": "expense",
+        "amount": 0.9,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Nescafe on the way",
+        "date": "2026-10-30",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-01_0",
+        "type": "expense",
+        "amount": 1.4,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Nescafe on the way",
+        "date": "2026-11-01",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-02_0",
+        "type": "expense",
+        "amount": 1,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Karak tea",
+        "date": "2026-11-02",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-02_1",
+        "type": "expense",
+        "amount": 2.4,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Bus",
+        "date": "2026-11-02",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tr_2026-11-03_0",
+        "type": "transfer",
+        "amount": 100,
+        "catId": null,
+        "walletId": "w_bank",
+        "toWalletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "ATM withdrawal",
+        "date": "2026-11-03",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-03_1",
+        "type": "expense",
+        "amount": 25.25,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Weekly groceries",
+        "date": "2026-11-03",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-03_2",
+        "type": "expense",
+        "amount": 3.1,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Falafel & hummus",
+        "date": "2026-11-03",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-03_3",
+        "type": "expense",
+        "amount": 1.5,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Karak tea",
+        "date": "2026-11-03",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-03_4",
+        "type": "expense",
+        "amount": 2.5,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Ride to work",
+        "date": "2026-11-03",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tr_2026-11-04_0",
+        "type": "transfer",
+        "amount": 30,
+        "catId": null,
+        "walletId": "w_bank",
+        "toWalletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Top-up CliQ",
+        "date": "2026-11-04",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-04_1",
+        "type": "expense",
+        "amount": 2.9,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Bus",
+        "date": "2026-11-04",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-05_0",
+        "type": "expense",
+        "amount": 5.95,
+        "catId": "cat_entertainment",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Coffee with friends",
+        "date": "2026-11-05",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-05_1",
+        "type": "expense",
+        "amount": 13.8,
+        "catId": "cat_shopping",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Household items",
+        "date": "2026-11-05",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-06_0",
+        "type": "expense",
+        "amount": 25.3,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Vegetables & fruit",
+        "date": "2026-11-06",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-06_1",
+        "type": "expense",
+        "amount": 8,
+        "catId": "cat_bills",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Mobile top-up",
+        "date": "2026-11-06",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-06_2",
+        "type": "expense",
+        "amount": 8,
+        "catId": "cat_family",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Sweets for parents",
+        "date": "2026-11-06",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-06_3",
+        "type": "expense",
+        "amount": 17.3,
+        "catId": "cat_shopping",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Clothes",
+        "date": "2026-11-06",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-08_0",
+        "type": "expense",
+        "amount": 3.15,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Mansaf sandwich",
+        "date": "2026-11-08",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-09_0",
+        "type": "expense",
+        "amount": 2.25,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Taxi",
+        "date": "2026-11-09",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-10_0",
+        "type": "expense",
+        "amount": 18.05,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Vegetables & fruit",
+        "date": "2026-11-10",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-10_1",
+        "type": "expense",
+        "amount": 4.1,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Falafel & hummus",
+        "date": "2026-11-10",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-10_2",
+        "type": "expense",
+        "amount": 1.35,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Taxi",
+        "date": "2026-11-10",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-11_0",
+        "type": "expense",
+        "amount": 2.3,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Bus",
+        "date": "2026-11-11",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-12_0",
+        "type": "expense",
+        "amount": 6,
+        "catId": "cat_subs",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Streaming subscription",
+        "date": "2026-11-12",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-13_0",
+        "type": "expense",
+        "amount": 19.65,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Supermarket",
+        "date": "2026-11-13",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-13_1",
+        "type": "expense",
+        "amount": 1.2,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Karak tea",
+        "date": "2026-11-13",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-15_0",
+        "type": "expense",
+        "amount": 1.2,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Coffee",
+        "date": "2026-11-15",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-15_1",
+        "type": "expense",
+        "amount": 1.4,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Taxi",
+        "date": "2026-11-15",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-15_2",
+        "type": "expense",
+        "amount": 19.9,
+        "catId": "cat_bills",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Electricity bill",
+        "date": "2026-11-15",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-16_0",
+        "type": "expense",
+        "amount": 1.3,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Karak tea",
+        "date": "2026-11-16",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tr_2026-11-17_0",
+        "type": "transfer",
+        "amount": 100,
+        "catId": null,
+        "walletId": "w_bank",
+        "toWalletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "ATM withdrawal",
+        "date": "2026-11-17",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-17_1",
+        "type": "expense",
+        "amount": 12.6,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Weekly groceries",
+        "date": "2026-11-17",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-17_2",
+        "type": "expense",
+        "amount": 4.3,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Shawarma",
+        "date": "2026-11-17",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-17_3",
+        "type": "expense",
+        "amount": 0.8,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Karak tea",
+        "date": "2026-11-17",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-17_4",
+        "type": "expense",
+        "amount": 1.65,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Taxi",
+        "date": "2026-11-17",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-17_5",
+        "type": "expense",
+        "amount": 15.9,
+        "catId": "cat_shopping",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Household items",
+        "date": "2026-11-17",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-18_0",
+        "type": "expense",
+        "amount": 3.1,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Mansaf sandwich",
+        "date": "2026-11-18",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-18_1",
+        "type": "expense",
+        "amount": 1.5,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Karak tea",
+        "date": "2026-11-18",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-18_2",
+        "type": "expense",
+        "amount": 2.95,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Taxi",
+        "date": "2026-11-18",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-18_3",
+        "type": "expense",
+        "amount": 22,
+        "catId": "cat_shopping",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Clothes",
+        "date": "2026-11-18",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-19_0",
+        "type": "expense",
+        "amount": 4.35,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Mansaf sandwich",
+        "date": "2026-11-19",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-19_1",
+        "type": "expense",
+        "amount": 1.9,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Nescafe on the way",
+        "date": "2026-11-19",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-19_2",
+        "type": "expense",
+        "amount": 5.75,
+        "catId": "cat_entertainment",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Coffee with friends",
+        "date": "2026-11-19",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-20_0",
+        "type": "expense",
+        "amount": 17.65,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Weekly groceries",
+        "date": "2026-11-20",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-20_1",
+        "type": "expense",
+        "amount": 1.5,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Coffee",
+        "date": "2026-11-20",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-20_2",
+        "type": "expense",
+        "amount": 9.6,
+        "catId": "cat_family",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Sweets for parents",
+        "date": "2026-11-20",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-21_0",
+        "type": "expense",
+        "amount": 4.25,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Mansaf sandwich",
+        "date": "2026-11-21",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-21_1",
+        "type": "expense",
+        "amount": 1.9,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Coffee",
+        "date": "2026-11-21",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-21_2",
+        "type": "expense",
+        "amount": 8.95,
+        "catId": "cat_health",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Pharmacy",
+        "date": "2026-11-21",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-22_0",
+        "type": "expense",
+        "amount": 4.15,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Falafel & hummus",
+        "date": "2026-11-22",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-23_0",
+        "type": "expense",
+        "amount": 1.5,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Nescafe on the way",
+        "date": "2026-11-23",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-23_1",
+        "type": "expense",
+        "amount": 1.2,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Taxi",
+        "date": "2026-11-23",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-24_0",
+        "type": "expense",
+        "amount": 24.7,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Weekly groceries",
+        "date": "2026-11-24",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-24_1",
+        "type": "expense",
+        "amount": 1,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Nescafe on the way",
+        "date": "2026-11-24",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-24_2",
+        "type": "expense",
+        "amount": 1.05,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Taxi",
+        "date": "2026-11-24",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-25_0",
+        "type": "expense",
+        "amount": 5.05,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Shawarma",
+        "date": "2026-11-25",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-25_1",
+        "type": "expense",
+        "amount": 1.15,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Coffee",
+        "date": "2026-11-25",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-25_2",
+        "type": "expense",
+        "amount": 1.9,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Taxi",
+        "date": "2026-11-25",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-26_0",
+        "type": "expense",
+        "amount": 1.9,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Nescafe on the way",
+        "date": "2026-11-26",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-27_0",
+        "type": "expense",
+        "amount": 24.8,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Vegetables & fruit",
+        "date": "2026-11-27",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-27_1",
+        "type": "expense",
+        "amount": 0.8,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Coffee",
+        "date": "2026-11-27",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-29_0",
+        "type": "expense",
+        "amount": 0.9,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Karak tea",
+        "date": "2026-11-29",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-29_1",
+        "type": "expense",
+        "amount": 2.15,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Ride to work",
+        "date": "2026-11-29",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-30_0",
+        "type": "expense",
+        "amount": 4.9,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Shawarma",
+        "date": "2026-11-30",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-30_1",
+        "type": "expense",
+        "amount": 1.3,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Karak tea",
+        "date": "2026-11-30",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-11-30_2",
+        "type": "expense",
+        "amount": 1.35,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Taxi",
+        "date": "2026-11-30",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-12-01_0",
+        "type": "expense",
+        "amount": 19.75,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Weekly groceries",
+        "date": "2026-12-01",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-12-01_1",
+        "type": "expense",
+        "amount": 1.15,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Karak tea",
+        "date": "2026-12-01",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-12-01_2",
+        "type": "expense",
+        "amount": 1.95,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Ride to work",
+        "date": "2026-12-01",
+        "created": "2026-12-08T19:42:58.383Z"
+      },
+      {
+        "id": "demo_tx_2026-12-02_0",
+        "type": "expense",
+        "amount": 2.55,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Ride to work",
+        "date": "2026-12-02",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tr_2026-12-03_0",
+        "type": "transfer",
+        "amount": 100,
+        "catId": null,
+        "walletId": "w_bank",
+        "toWalletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "ATM withdrawal",
+        "date": "2026-12-03",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-03_1",
+        "type": "expense",
+        "amount": 2.95,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Zinger meal",
+        "date": "2026-12-03",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-03_2",
+        "type": "expense",
+        "amount": 1.8,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Coffee",
+        "date": "2026-12-03",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tr_2026-12-04_0",
+        "type": "transfer",
+        "amount": 30,
+        "catId": null,
+        "walletId": "w_bank",
+        "toWalletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Top-up CliQ",
+        "date": "2026-12-04",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-04_1",
+        "type": "expense",
+        "amount": 16.75,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_sara",
+        "note": "Supermarket",
+        "date": "2026-12-04",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-04_2",
+        "type": "expense",
+        "amount": 1.45,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_sara",
+        "note": "Karak tea",
+        "date": "2026-12-04",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-05_0",
+        "type": "expense",
+        "amount": 4.15,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Mansaf sandwich",
+        "date": "2026-12-05",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-06_0",
+        "type": "expense",
+        "amount": 3.3,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Mansaf sandwich",
+        "date": "2026-12-06",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-06_1",
+        "type": "expense",
+        "amount": 1.05,
+        "catId": "cat_coffee",
+        "walletId": "demo_w_cliq",
+        "memberId": "demo_m_omar",
+        "note": "Coffee",
+        "date": "2026-12-06",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-06_2",
+        "type": "expense",
+        "amount": 2.15,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Ride to work",
+        "date": "2026-12-06",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-06_3",
+        "type": "expense",
+        "amount": 8,
+        "catId": "cat_bills",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Mobile top-up",
+        "date": "2026-12-06",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-07_0",
+        "type": "expense",
+        "amount": 4.1,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Zinger meal",
+        "date": "2026-12-07",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-07_1",
+        "type": "expense",
+        "amount": 2.7,
+        "catId": "cat_transport",
+        "walletId": "w_cash",
+        "memberId": "demo_m_sara",
+        "note": "Bus",
+        "date": "2026-12-07",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-08_0",
+        "type": "expense",
+        "amount": 21.6,
+        "catId": "cat_groceries",
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "note": "Supermarket",
+        "date": "2026-12-08",
+        "created": "2026-12-08T19:42:58.384Z"
+      },
+      {
+        "id": "demo_tx_2026-12-08_1",
+        "type": "expense",
+        "amount": 5.2,
+        "catId": "cat_fastfood",
+        "walletId": "w_cash",
+        "memberId": "demo_m_omar",
+        "note": "Mansaf sandwich",
+        "date": "2026-12-08",
+        "created": "2026-12-08T19:42:58.384Z"
+      }
+    ],
+    "recurring": [
+      {
+        "id": "demo_rec_salary_omar",
+        "kind": "tx",
+        "type": "income",
+        "catId": "cat_salary",
+        "amount": 650,
+        "note": "Omar salary",
+        "freq": "monthly",
+        "day": 1,
+        "walletId": "w_bank",
+        "nextDate": "2027-01-01",
+        "remainingCount": null,
+        "active": true,
+        "memberId": "demo_m_omar"
+      },
+      {
+        "id": "demo_rec_salary_sara",
+        "kind": "tx",
+        "type": "income",
+        "catId": "cat_salary",
+        "amount": 480,
+        "note": "Sara salary",
+        "freq": "monthly",
+        "day": 1,
+        "walletId": "w_bank",
+        "nextDate": "2027-01-01",
+        "remainingCount": null,
+        "active": true,
+        "memberId": "demo_m_sara"
+      },
+      {
+        "id": "demo_rec_rent",
+        "kind": "tx",
+        "type": "expense",
+        "catId": "cat_rent",
+        "amount": 250,
+        "note": "Apartment rent",
+        "freq": "monthly",
+        "day": 2,
+        "walletId": "w_bank",
+        "nextDate": "2027-01-02",
+        "remainingCount": null,
+        "active": true,
+        "memberId": "demo_m_omar"
+      },
+      {
+        "id": "demo_rec_internet",
+        "kind": "tx",
+        "type": "expense",
+        "catId": "cat_bills",
+        "amount": 25,
+        "note": "Home fiber internet",
+        "freq": "monthly",
+        "day": 10,
+        "walletId": "w_bank",
+        "nextDate": "2026-12-10",
+        "remainingCount": null,
+        "active": true,
+        "memberId": "demo_m_sara"
+      },
+      {
+        "id": "demo_rec_emergency",
+        "kind": "goal",
+        "type": null,
+        "catId": null,
+        "amount": 50,
+        "note": "Emergency fund",
+        "freq": "monthly",
+        "day": 2,
+        "walletId": "w_bank",
+        "nextDate": "2027-01-02",
+        "remainingCount": null,
+        "active": true,
+        "goalId": "demo_goal_emergency"
+      },
+      {
+        "id": "demo_rec_car",
+        "kind": "tx",
+        "type": "expense",
+        "catId": "cat_loan",
+        "amount": 180,
+        "note": "Car loan installment",
+        "freq": "monthly",
+        "day": 5,
+        "walletId": "w_bank",
+        "memberId": "demo_m_omar",
+        "nextDate": "2027-01-05",
+        "remainingCount": 35,
+        "active": true,
+        "loanId": "demo_loan_car"
+      }
+    ],
+    "goals": [
+      {
+        "id": "demo_goal_laptop",
+        "name": "Laptop",
+        "icon": "💻",
+        "target": 600,
+        "created": "2026-10-01T09:00:00.000Z",
+        "archived": false,
+        "walletId": "w_bank",
+        "deadline": "2027-02-08"
+      },
+      {
+        "id": "demo_goal_hajj",
+        "name": "Hajj / Umrah fund",
+        "icon": "🕋",
+        "target": 3500,
+        "created": "2026-10-01T09:00:00.000Z",
+        "archived": false,
+        "walletId": "w_bank",
+        "deadline": "2028-12-08"
+      },
+      {
+        "id": "demo_goal_emergency",
+        "name": "Emergency fund",
+        "icon": "🛟",
+        "target": 2000,
+        "created": "2026-10-01T09:00:00.000Z",
+        "archived": false,
+        "walletId": "w_bank",
+        "autoMonthly": 50
+      }
+    ],
+    "goalTx": [
+      {
+        "id": "demo_gtx_laptop_1",
+        "goalId": "demo_goal_laptop",
+        "amount": 70,
+        "date": "2026-10-04",
+        "note": "Saved from salary",
+        "walletId": "w_bank"
+      },
+      {
+        "id": "demo_gtx_laptop_2",
+        "goalId": "demo_goal_laptop",
+        "amount": 50,
+        "date": "2026-11-03",
+        "note": "Saved from salary",
+        "walletId": "w_bank"
+      },
+      {
+        "id": "demo_gtx_hajj_1",
+        "goalId": "demo_goal_hajj",
+        "amount": 300,
+        "date": "2026-10-02",
+        "note": "Saved from salary",
+        "walletId": "w_bank"
+      },
+      {
+        "id": "demo_gtx_hajj_2",
+        "goalId": "demo_goal_hajj",
+        "amount": 100,
+        "date": "2026-11-01",
+        "note": "Saved from salary",
+        "walletId": "w_bank"
+      },
+      {
+        "id": "rec_demo_rec_emergency_2026-10-02",
+        "goalId": "demo_goal_emergency",
+        "amount": 50,
+        "date": "2026-10-02",
+        "note": "Emergency fund",
+        "walletId": "w_bank",
+        "recurringId": "demo_rec_emergency",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "rec_demo_rec_emergency_2026-11-02",
+        "goalId": "demo_goal_emergency",
+        "amount": 50,
+        "date": "2026-11-02",
+        "note": "Emergency fund",
+        "walletId": "w_bank",
+        "recurringId": "demo_rec_emergency",
+        "created": "2026-12-08T19:42:58.382Z"
+      },
+      {
+        "id": "rec_demo_rec_emergency_2026-12-02",
+        "goalId": "demo_goal_emergency",
+        "amount": 50,
+        "date": "2026-12-02",
+        "note": "Emergency fund",
+        "walletId": "w_bank",
+        "recurringId": "demo_rec_emergency",
+        "created": "2026-12-08T19:42:58.382Z"
+      }
+    ],
+    "debts": [
+      {
+        "id": "demo_debt_ahmad",
+        "person": "Ahmad",
+        "phone": "0790000000",
+        "direction": "lent",
+        "amount": 50,
+        "date": "2026-10-29",
+        "dueDate": "2026-11-28",
+        "note": "Lent for car repair",
+        "walletId": "w_cash",
+        "closed": false
+      },
+      {
+        "id": "demo_debt_khaled",
+        "person": "Khaled",
+        "phone": "",
+        "direction": "borrowed",
+        "amount": 20,
+        "date": "2026-11-26",
+        "dueDate": "2026-12-18",
+        "note": "Paid for my lunch",
+        "walletId": "w_cash",
+        "closed": false
+      }
+    ],
+    "debtPayments": [],
+    "loans": [
+      {
+        "id": "demo_loan_car",
+        "name": "Car loan",
+        "lender": "Arab Bank",
+        "monthlyPayment": 180,
+        "totalMonths": 48,
+        "startDate": "2025-12-05",
+        "walletId": "w_bank",
+        "catId": "cat_loan",
+        "recurringId": "demo_rec_car"
+      }
+    ],
+    "assets": [
+      {
+        "id": "demo_asset_gold",
+        "kind": "gold",
+        "name": "Wedding gold",
+        "grams": 30,
+        "karat": 21,
+        "date": "2024-06-08",
+        "note": ""
+      },
+      {
+        "id": "demo_asset_flat",
+        "kind": "property",
+        "name": "Apartment",
+        "value": 60000,
+        "purchaseValue": 52000,
+        "date": "2021-12-08",
+        "note": "Family apartment (estimate)"
+      }
+    ]
+  }
+}

@@ -1,0 +1,86 @@
+@page "/tx"
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@{
+    var list = App.MonthTx(Ui.Month).Where(x =>
+    {
+        if (Ui.FilterCat != "all" && x.CatId != Ui.FilterCat) return false;
+        if (Ui.FilterWallet != "all" && x.WalletId != Ui.FilterWallet && x.ToWalletId != Ui.FilterWallet) return false;
+        if (Ui.FilterMember != "all" && x.MemberId != Ui.FilterMember) return false;
+        return true;
+    }).ToList();
+    list.Sort(AppState.TxSort);
+    var cats = App.ActiveCats(TxType.Expense).Concat(App.ActiveCats(TxType.Income)).ToList();
+    var wallets = App.ActiveWallets;
+}
+
+<header class="page-head"><h1 class="page-title">@L["transactions"]</h1></header>
+<MonthNav />
+
+<div class="filters">
+    <label class="filter">
+        <span class="sr-only">@L["filter_category"]</span>
+        <select value="@Ui.FilterCat" @onchange="e => Ui.FilterCat = Val(e)">
+            <option value="all">@L["all_categories"]</option>
+            @foreach (var c in cats)
+            {
+                <option value="@c.Id">@($"{c.Icon} {App.CatName(c)}")</option>
+            }
+        </select>
+    </label>
+    @if (wallets.Count > 1)
+    {
+        <label class="filter">
+            <span class="sr-only">@L["filter_wallet"]</span>
+            <select value="@Ui.FilterWallet" @onchange="e => Ui.FilterWallet = Val(e)">
+                <option value="all">@L["all_wallets"]</option>
+                @foreach (var w in wallets)
+                {
+                    <option value="@w.Id">@App.WalletLabel(w)</option>
+                }
+            </select>
+        </label>
+    }
+    @if (App.Members.Count > 1)
+    {
+        <label class="filter">
+            <span class="sr-only">@L["filter_member"]</span>
+            <select value="@Ui.FilterMember" @onchange="e => Ui.FilterMember = Val(e)">
+                <option value="all">@L["all_members"]</option>
+                @foreach (var m in App.Members)
+                {
+                    <option value="@m.Id">@m.Name</option>
+                }
+            </select>
+        </label>
+    }
+</div>
+
+@if (list.Count == 0)
+{
+    <EmptyState Emoji="🔍" Message="@L["no_tx_filter"]" ButtonLabel="@L["add_transaction"]" OnClick="() => Ui.OpenKeypad()" />
+}
+else
+{
+    var inc = list.Where(x => x.Type == TxType.Income).Sum(x => x.Amount);
+    var exp = list.Where(x => x.Type == TxType.Expense).Sum(x => x.Amount);
+    <p class="list-summary">@L.T("n_transactions", ("n", list.Count)) · <Amt Value="inc" Class="pos" /> · <Amt Value="-exp" Signed="true" Class="neg" /></p>
+    @foreach (var g in list.GroupBy(x => x.Date))
+    {
+        var net = g.Sum(x => x.Type == TxType.Income ? x.Amount : x.Type == TxType.Expense ? -x.Amount : 0m);
+        <div class="day-group" @key="g.Key">
+            <div class="day-head"><span>@L.DayLabel(g.Key, App.Today)</span><Amt Value="net" Signed="true" Class="muted" /></div>
+            <div class="card list">
+                @foreach (var x in g)
+                {
+                    <TxRow @key="x.Id" Tx="x" />
+                }
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private static string Val(ChangeEventArgs e) => e.Value?.ToString() ?? "all";
+}

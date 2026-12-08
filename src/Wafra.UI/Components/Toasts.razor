@@ -1,0 +1,26 @@
+@inject ToastService Toaster
+@implements IDisposable
+<div class="toasts" aria-live="polite" aria-atomic="false">
+    @foreach (var t in Toaster.Items)
+    {
+        <div @key="t.Id" class="toast @KindClass(t.Kind) @(t.Leaving ? "out" : "")" role="@(t.Kind == ToastKind.Error ? "alert" : null)">
+            <span class="toast-msg">@t.Message</span>
+            @if (t.Action is not null)
+            {
+                <button type="button" class="toast-btn" @onclick="() => Toaster.RunAction(t)">@t.Action.Label</button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    protected override void OnInitialized() => Toaster.Changed += Refresh;
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+    private static string KindClass(ToastKind k) => k switch
+    {
+        ToastKind.Error => "toast-error",
+        ToastKind.Celebrate => "toast-celebrate",
+        _ => ""
+    };
+    public void Dispose() => Toaster.Changed -= Refresh;
+}

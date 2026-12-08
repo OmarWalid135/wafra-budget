@@ -1,0 +1,39 @@
+@* One transaction row; tap opens the keypad in edit mode (edit / delete). *@
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@{
+    var x = Tx;
+    var isTransfer = x.Type == TxType.Transfer;
+    var c = isTransfer ? null : App.Cat(x.CatId);
+    var title = isTransfer ? L.T("transfer_from_to", ("from", App.WalletName(x.WalletId)), ("to", App.WalletName(x.ToWalletId))) : App.CatName(c);
+    var subs = new List<string>();
+    if (!string.IsNullOrEmpty(x.Note)) subs.Add(x.Note);
+    if (ShowDate) subs.Add(L.DateShort(x.Date));
+    if (!isTransfer && App.State.Wallets.Count > 1 && !string.IsNullOrEmpty(x.WalletId)) subs.Add(App.WalletName(x.WalletId));
+    if (App.Members.Count > 1 && !string.IsNullOrEmpty(x.MemberId)) subs.Add(App.MemberName(x.MemberId));
+    if (!string.IsNullOrEmpty(x.RecurringId)) subs.Add(L["auto_tag"]);
+}
+<button type="button" class="tx-row @(isTransfer ? "is-transfer" : "")" @onclick="() => Ui.OpenKeypad(x.Id)">
+    <span class="cat-ico" aria-hidden="true">@(isTransfer ? "🔁" : c?.Icon ?? "📦")</span>
+    <span class="tx-main">
+        <span class="tx-title">@title</span>
+        @if (subs.Count > 0)
+        {
+            <span class="tx-sub">@string.Join(" · ", subs)</span>
+        }
+    </span>
+    @if (isTransfer)
+    {
+        <Amt Value="x.Amount" Class="tx-amt" />
+    }
+    else
+    {
+        <Amt Value="@(x.Type == TxType.Income ? x.Amount : -x.Amount)" Signed="true" Class="@("tx-amt " + (x.Type == TxType.Income ? "pos" : "neg"))" />
+    }
+</button>
+
+@code {
+    [Parameter, EditorRequired] public Tx Tx { get; set; } = default!;
+    [Parameter] public bool ShowDate { get; set; }
+}

@@ -1,0 +1,60 @@
+@* Goal deposit (Direction = 1) or withdraw (Direction = -1); milestone toast at 25/50/75/100%. *@
+@inject AppState App
+@inject Loc L
+@inject IPlatformServices Platform
+@{
+    var saved = App.Safe(() => App.Core.GoalProgress(App.State, Goal.Id, App.Today).Saved, 0m);
+}
+
+<FormSheet Title="@(Direction > 0 ? L.T("deposit_to", ("g", Goal.Name)) : L.T("withdraw_from", ("g", Goal.Name)))" OnSubmit="SubmitAsync" OnClose="OnClose">
+    <p class="sheet-lead">@((Goal.Icon ?? "🎯") + " ")@Goal.Name · @L["saved_x_label"] <Amt Value="saved" /></p>
+    <label class="field">
+        <span class="field-label">@L["amount"]</span>
+        <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_amount" @bind:event="oninput" />
+    </label>
+    <label class="field">
+        <span class="field-label">@(Direction > 0 ? L["from_wallet"] : L["to_wallet"])</span>
+        <select @bind="_wallet">
+            <option value="">@L["no_wallet"]</option>
+            @foreach (var w in App.ActiveWallets)
+            {
+                <option value="@w.Id">@App.WalletLabel(w)</option>
+            }
+        </select>
+    </label>
+    <label class="field"><span class="field-label">@L["date"]</span><input type="date" @bind="_date" /></label>
+</FormSheet>
+
+@code {
+    [Parameter, EditorRequired] public Goal Goal { get; set; } = default!;
+    [Parameter] public int Direction { get; set; } = 1;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string _amount = "", _wallet = "";
+    private DateOnly _date;
+
+    protected override void OnInitialized()
+    {
+        _wallet = Goal.WalletId ?? App.DefaultWalletId ?? "";
+        _date = App.Today;
+    }
+
+    private async Task<bool> SubmitAsync()
+    {
+        var before = App.Safe(() => App.Core.GoalProgress(App.State, Goal.Id, App.Today).Milestone, 0);
+        var applied = await App.ActAsync(s =>
+        {
+            var amt = App.ReadAmount(_amount);
+            App.Core.Contribute(s, Goal.Id, Direction * amt, _date, string.IsNullOrEmpty(_wallet) ? null : _wallet, "");
+        }, okMsg: null);
+        if (!applied) return false;
+        var after = App.Safe(() => App.Core.GoalProgress(App.State, Goal.Id, App.Today).Milestone, 0);
+        if (Direction > 0 && after > before)
+        {
+            App.ToastIfSaved(after >= 100 ? L.T("milestone_done", ("g", Goal.Name)) : L.T("milestone_x", ("p", after), ("g", Goal.Name)), ToastKind.Celebrate);
+            Platform.Haptic();
+        }
+        else App.ToastIfSaved(Direction > 0 ? L["deposit_saved"] : L["withdraw_saved"]);
+        return true;
+    }
+}

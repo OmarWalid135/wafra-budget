@@ -1,0 +1,137 @@
+using Wafra.Core;
+
+namespace Wafra.UI.Services;
+
+/// <summary>Cross-screen actions: language, undo, backup/share/import, CSV, reset, recovery.</summary>
+public sealed partial class AppState
+{
+    // ------------------------------------------------------------------ language
+    public async Task SetLangAsync(string lang)
+    {
+        var l = lang == "en" ? "en" : "ar";
+        if (State.Settings.Lang == l) return;
+        State.Settings.Lang = l;
+        NotifyChanged();
+        // Failure is reported by SaveAsync (error toast); the UI still switches for this session.
+        if (Ready && RecoveryError is null) await SaveAsync();
+    }
+
+    public Task ToggleLangAsync() => SetLangAsync(Lang == "ar" ? "en" : "ar");
+
+    // ------------------------------------------------------------------ undo
+    /// <summary>Undo a just-added transaction (soft delete).</summary>
+    public Task UndoAddAsync(string txId) => ActAsync(s => Core.DeleteTx(s, txId), _loc["undone"]);
+
+    /// <summary>Undo a delete: brings the same record back (same id, created, recurringId, wallets).</summary>
+    public Task RestoreTxAsync(string txId) => ActAsync(s =>
+    {
+        var t = WafraService.FindAny(s.Tx, txId);
+        if (t is null || !t.Deleted) return;
+        t.Deleted = false;
+        var now = Core.Clock.Now.ToUniversalTime();
+        t.UpdatedAt = now > t.UpdatedAt ? now : t.UpdatedAt.AddTicks(1);
+        t.DeviceId = s.Settings.DeviceId;
+    }, _loc["undone"]);
+
+    // ------------------------------------------------------------------ files
+    /// <summary>Backup / household file through the host's share sheet (or download on the web). Returns success.</summary>
+    public async Task<bool> ShareExportAsync(string fileName, bool household)
+    {
+        string text;
+        try { text = Core.ExportJson(State); }
+        catch (DomainException e) { ShowError(e); return false; }
+        try
+        {
+            await _platform.ShareFileAsync(fileName, text, "application/json");
+            if (household) _toast.Show(_loc["file_saved_send"]);
+            return true;
+        }
+        catch (Exception)
+        {
+            ShowError("err_generic");
+            return false;
+        }
+    }
+
+    /// <summary>Picks a text file through the host. null = cancelled or unreadable (error toast shown).</summary>
+    public async Task<string?> PickTextAsync()
+    {
+        try
+        {
+            var text = await _platform.PickTextFileAsync();
+            if (text is not null && text.Length > 20 * 1024 * 1024) { ShowError(ErrorCodes.Backup); return null; }
+            return text;
+        }
+        catch (Exception)
+        {
+            ShowError(ErrorCodes.Backup);
+            return null;
+        }
+    }
+
+    /// <summary>CSV (Pro). month = null → all transactions. Adds a BOM so Excel shows Arabic correctly.</summary>
+    public async Task ExportCsvAsync(DateOnly? month)
+    {
+        if (!IsPro) { ShowError(ErrorCodes.ProRequired); return; }
+        try
+        {
+            string csv;
+            if (month is { } m)
+            {
+                var (from, to) = IsoDate.MonthRange(m);
+                csv = WafraService.ToCsv(State, from, to);
+            }
+            else csv = WafraService.ToCsv(State);
+            if (!csv.StartsWith('﻿')) csv = "﻿" + csv;
+            var name = "wafra-" + (month is { } mm ? mm.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture) : "all") + ".csv";
+            await _platform.ShareFileAsync(name, csv, "text/csv");
+            _toast.Show(_loc["csv_saved"]);
+        }
+        catch (DomainException e) { ShowError(e); }
+        catch (Exception) { ShowError("err_generic"); }
+    }
+
+    // ------------------------------------------------------------------ reset & recovery
+    /// <summary>Deletes everything (typed confirmation done by the caller). Keeps the language.</summary>
+    public async Task<bool> ResetAllAsync()
+    {
+        var lang = Lang;
+        var before = State;
+        var fresh = WafraService.Migrate(WafraService.DefaultState(lang));
+        fresh.Settings.Lang = lang;
+        State = fresh;
+        if (!await SaveAsync()) { State = before; NotifyChanged(); return false; }
+        LastWalletId = null;
+        _ui.Month = MonthStart(Today);
+        NotifyChanged();
+        _toast.Show(_loc["reset_done"]);
+        return true;
+    }
+
+    /// <summary>Recovery screen: restore a backup into a fresh state (validated first; nothing written on a bad file).</summary>
+    public async Task RestoreFromRecoveryAsync(string json)
+    {
+        var fresh = WafraService.Migrate(WafraService.DefaultState(Lang));
+        ImportResult res;
+        try { res = Core.ImportJson(fresh, json); }
+        catch (DomainException e) { ShowError(e); return; }
+        fresh.Settings.Onboarded = true;
+        var before = State;
+        State = fresh;
+        if (!await SaveAsync()) { State = before; return; }
+        RecoveryError = null;
+        NotifyChanged();
+        _toast.Show(_loc.T("backup_restored", ("added", res.Added), ("updated", res.Updated)));
+    }
+
+    /// <summary>Recovery screen: start fresh (two-tap confirmed by the caller). Overwrites the unreadable data.</summary>
+    public async Task StartFreshAsync()
+    {
+        var fresh = WafraService.Migrate(WafraService.DefaultState(Lang));
+        var before = State;
+        State = fresh;
+        if (!await SaveAsync()) { State = before; return; }
+        RecoveryError = null;
+        NotifyChanged();
+    }
+}

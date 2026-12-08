@@ -1,0 +1,9 @@
+@* Money as an isolated LTR span (never flips inside Arabic text). Text is Razor-encoded. *@
+@inject Loc L
+<bdi class="num @Class" dir="ltr">@L.Money(Value, Signed)</bdi>
+
+@code {
+    [Parameter] public decimal Value { get; set; }
+    [Parameter] public bool Signed { get; set; }
+    [Parameter] public string? Class { get; set; }
+}

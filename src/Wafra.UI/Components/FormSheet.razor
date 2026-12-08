@@ -1,0 +1,69 @@
+@* Generic bottom-sheet form. OnSubmit returns true when the change was applied and saved (the sheet then closes).
+   Double-submit safe: the Save button is disabled while the handler runs. *@
+@inject Loc L
+@inject UiState Ui
+@implements IDisposable
+
+<div class="backdrop open" @onclick="CloseAsync"></div>
+<div class="sheet open" role="dialog" aria-modal="true" aria-labelledby="@_titleId">
+    <form class="sheet-form" novalidate @onsubmit="SubmitAsync">
+        <div class="sheet-head">
+            <span class="sheet-handle" aria-hidden="true"></span>
+            <h2 id="@_titleId" class="sheet-title">@Title</h2>
+            <button type="button" class="icon-btn" aria-label="@L["close"]" @onclick="CloseAsync"><Icon Name="close" /></button>
+        </div>
+        <div class="sheet-body">@ChildContent</div>
+        <div class="sheet-actions">
+            @Extra
+            @if (!HideSubmit)
+            {
+                <button type="submit" class="btn primary block" disabled="@_busy">@(SubmitLabel ?? L["save"])</button>
+            }
+        </div>
+    </form>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Extra { get; set; }
+    [Parameter] public string? SubmitLabel { get; set; }
+    [Parameter] public bool HideSubmit { get; set; }
+    /// <summary>Validate + mutate + save. Return true to close the sheet.</summary>
+    [Parameter] public Func<Task<bool>>? OnSubmit { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private readonly string _titleId = "sheet-title-" + Guid.NewGuid().ToString("N")[..8];
+    private bool _busy;
+    private bool _closed;
+    private Func<Task>? _closer;
+
+    protected override void OnInitialized()
+    {
+        _closer = CloseAsync;
+        Ui.PushSheet(_closer);
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_busy || OnSubmit is null) return;
+        _busy = true;
+        var ok = false;
+        try { ok = await OnSubmit(); }
+        finally { if (!ok) _busy = false; }
+        if (ok) await CloseAsync();
+    }
+
+    public async Task CloseAsync()
+    {
+        if (_closed) return;
+        _closed = true;
+        if (_closer is not null) Ui.PopSheet(_closer);
+        await OnClose.InvokeAsync();
+    }
+
+    public void Dispose()
+    {
+        if (_closer is not null) Ui.PopSheet(_closer);
+    }
+}

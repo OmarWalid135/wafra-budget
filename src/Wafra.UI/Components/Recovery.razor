@@ -1,0 +1,30 @@
+@* Shown when stored data exists but could not be read. Never silently resets. *@
+@inject AppState App
+@inject Loc L
+
+<section class="onboarding">
+    <div class="ob-inner">
+        <div class="ob-logo" aria-hidden="true">🛟</div>
+        <h1 class="ob-title">@L["recovery_title"]</h1>
+        <p class="ob-sub">@L["recovery_body"]</p>
+        <button type="button" class="btn primary block file-btn" disabled="@_busy" @onclick="RestoreAsync">@L["restore_backup"]</button>
+        <ConfirmButton Label="@L["start_fresh"]" Class="danger block" OnConfirm="FreshAsync" />
+    </div>
+</section>
+
+@code {
+    private bool _busy;
+
+    private async Task RestoreAsync()
+    {
+        _busy = true;
+        try
+        {
+            var text = await App.PickTextAsync();
+            if (text is not null) await App.RestoreFromRecoveryAsync(text);
+        }
+        finally { _busy = false; }
+    }
+
+    private Task FreshAsync() => App.StartFreshAsync();
+}

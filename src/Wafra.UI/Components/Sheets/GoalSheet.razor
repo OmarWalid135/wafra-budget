@@ -1,0 +1,64 @@
+@inject AppState App
+@inject Loc L
+
+<FormSheet Title="@L["new_goal"]" OnSubmit="SubmitAsync" OnClose="OnClose">
+    <label class="field">
+        <span class="field-label">@L["goal_name"]</span>
+        <input type="text" maxlength="40" autocomplete="off" placeholder="@L["goal_name_ph"]" @bind="_name" @bind:event="oninput" />
+    </label>
+    <fieldset class="icon-pick">
+        <legend class="field-label">@L["icon"]</legend>
+        @foreach (var ic in AppState.GoalIcons)
+        {
+            <label class="icon-opt">
+                <input type="radio" name="goal-icon" checked="@(_icon == ic)" @onchange="() => _icon = ic" />
+                <span>@ic</span>
+            </label>
+        }
+    </fieldset>
+    <label class="field">
+        <span class="field-label">@L["target_amount"]</span>
+        <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_target" @bind:event="oninput" />
+    </label>
+    <label class="field">
+        <span class="field-label">@L["deadline_optional"]</span>
+        <input type="date" min="@Loc.Iso(App.Today)" @bind="_deadline" />
+    </label>
+    <label class="field">
+        <span class="field-label">@L["auto_monthly_optional"]</span>
+        <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_auto" @bind:event="oninput" />
+        <span class="field-hint">@L["auto_monthly_hint"]</span>
+    </label>
+    <label class="field">
+        <span class="field-label">@L["from_wallet"]</span>
+        <select @bind="_wallet">
+            <option value="">@L["no_wallet"]</option>
+            @foreach (var w in App.ActiveWallets)
+            {
+                <option value="@w.Id">@App.WalletLabel(w)</option>
+            }
+        </select>
+    </label>
+</FormSheet>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string _name = "", _target = "", _auto = "", _wallet = "", _icon = "🎯";
+    private DateOnly? _deadline;
+
+    protected override void OnInitialized() => _wallet = App.DefaultWalletId ?? "";
+
+    private Task<bool> SubmitAsync()
+    {
+        var name = _name.Trim();
+        if (name.Length == 0) { App.ShowError("err_name"); return Task.FromResult(false); }
+        if (string.IsNullOrWhiteSpace(_target)) { App.ShowError("err_target"); return Task.FromResult(false); }
+        if (_deadline is { } d && d < App.Today) { App.ShowError("err_date"); return Task.FromResult(false); }
+        return App.ActAsync(s => App.Core.AddGoal(s, new GoalInput
+        {
+            Name = name, Icon = _icon, Target = App.ReadAmount(_target), Deadline = _deadline,
+            AutoMonthly = App.ReadOptionalAmount(_auto), WalletId = string.IsNullOrEmpty(_wallet) ? null : _wallet,
+        }, App.Today), L["goal_created"]);
+    }
+}

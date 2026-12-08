@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Wafra.App/Wafra.App.csproj" />
+    <Project Path="src/Wafra.Core/Wafra.Core.csproj" />
+    <Project Path="src/Wafra.UI/Wafra.UI.csproj" />
+    <Project Path="src/Wafra.Web/Wafra.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Wafra.Core.Tests/Wafra.Core.Tests.csproj" />
+  </Folder>
+</Solution>

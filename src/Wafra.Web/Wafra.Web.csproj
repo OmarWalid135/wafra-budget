@@ -1,0 +1,91 @@
+<Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Wafra.Web</RootNamespace>
+    <OverrideHtmlAssetPlaceholders>true</OverrideHtmlAssetPlaceholders>
+    <ServiceWorkerAssetsManifest>service-worker-assets.js</ServiceWorkerAssetsManifest>
+
+    <!-- Size: Wafra.Core and Wafra.UI format everything with CultureInfo.InvariantCulture and their own
+         AR/EN month names (Loc), so the ICU data files (.dat, ~0.5-1.5 MB) are not needed in the browser.
+         If a future screen needs culture-aware formatting/sorting, remove this line. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+
+    <!-- Hosting under a subpath: dotnet publish src/Wafra.Web -c Release -o publish/web -p:WafraBaseHref=/wafra/
+         Default "/" = site root. Must start and end with "/". -->
+    <WafraBaseHref Condition="'$(WafraBaseHref)' == ''">/</WafraBaseHref>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="10.0.12" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.12" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ServiceWorker Include="wwwroot\service-worker.js" PublishedContent="wwwroot\service-worker.published.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Wafra.UI\Wafra.UI.csproj" />
+    <ProjectReference Include="..\Wafra.Core\Wafra.Core.csproj" />
+  </ItemGroup>
+
+  <!--
+    Post-publish: apply WafraBaseHref to the published index.html. The service worker validates every cached
+    file with an SRI hash (service-worker-assets.js), so the index.html hash is recomputed too, and the stale
+    precompressed index.html.br/.gz are removed (nginx compresses the 3 KB file on the fly).
+    service-worker.js itself needs no change: it derives the base from its registration scope.
+  -->
+  <UsingTask TaskName="WafraApplyBaseHref" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <WwwRoot ParameterType="System.String" Required="true" />
+      <BaseHref ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Using Namespace="System.Security.Cryptography" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        if (!BaseHref.StartsWith("/") || !BaseHref.EndsWith("/"))
+        {
+            Log.LogError("WafraBaseHref must start and end with '/', e.g. /wafra/ (got '" + BaseHref + "').");
+            return false;
+        }
+        var index = Path.Combine(WwwRoot, "index.html");
+        if (!File.Exists(index)) { Log.LogError("Published index.html not found: " + index); return false; }
+        var html = File.ReadAllText(index, Encoding.UTF8);
+        var updated = Regex.Replace(html, "<base href=\"[^\"]*\"\\s*/?>", "<base href=\"" + BaseHref + "\" />");
+        if (updated != html)
+        {
+            var bytes = new UTF8Encoding(false).GetBytes(updated);
+            File.WriteAllBytes(index, bytes);
+            foreach (var ext in new[] { ".br", ".gz" })
+                if (File.Exists(index + ext)) File.Delete(index + ext);
+            string hash;
+            using (var sha = SHA256.Create()) hash = "sha256-" + Convert.ToBase64String(sha.ComputeHash(bytes));
+            var swAssets = Path.Combine(WwwRoot, "service-worker-assets.js");
+            if (File.Exists(swAssets))
+            {
+                var js = File.ReadAllText(swAssets, Encoding.UTF8);
+                js = Regex.Replace(js,
+                    "(\"hash\":\\s*\")[^\"]*(\",\\s*\"url\":\\s*\"index\\.html\")",
+                    m => m.Groups[1].Value + hash + m.Groups[2].Value);
+                File.WriteAllText(swAssets, js, new UTF8Encoding(false));
+                foreach (var ext in new[] { ".br", ".gz" })
+                    if (File.Exists(swAssets + ext)) File.Delete(swAssets + ext);
+            }
+        }
+        Log.LogMessage(MessageImportance.High, "Wafra.Web: <base href> = " + BaseHref);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="WafraApplyBaseHrefAfterPublish" AfterTargets="Publish" Condition="'$(WafraBaseHref)' != '/'">
+    <WafraApplyBaseHref WwwRoot="$(PublishDir)wwwroot" BaseHref="$(WafraBaseHref)" />
+  </Target>
+
+</Project>

@@ -1,0 +1,199 @@
+@page "/"
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@inject NavigationManager Nav
+@{
+    var today = App.Today;
+    var month = Ui.Month;
+    var isCur = month == AppState.MonthStart(today);
+    var sum = WafraService.MonthSummary(App.State, month);
+    var daysLeft = AppState.DaysInMonth(month) - today.Day + 1;
+}
+
+<header class="page-head">
+    <h1 class="page-title">@L["app_name"]</h1>
+    <button type="button" class="chip lang-chip" aria-label="@L["switch_language"]" @onclick="App.ToggleLangAsync">
+        <Icon Name="globe" />@(L.IsRtl ? "EN" : "ع")
+    </button>
+</header>
+
+@* 1. Today briefing (current month only) *@
+@if (isCur)
+{
+    var items = App.Safe(() => App.Core.TodayBriefing(App.State, today, L.Lang), []).Take(5).ToList();
+    if (items.Count > 0)
+    {
+        <section class="card briefing" aria-labelledby="brief-h">
+            <h2 id="brief-h" class="section-title">@L["today_briefing"]</h2>
+            <ul class="brief-list">
+                @foreach (var it in items)
+                {
+                    <li class="brief-item sev-@SevClass(it.Severity)">
+                        <button type="button" class="brief-btn" @onclick="() => GoBrief(it)">
+                            <span class="brief-ico" aria-hidden="true">@BriefEmoji(it.Kind)</span>
+                            <span class="brief-text">@App.BriefText(it)</span>
+                        </button>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+}
+
+@* 2. Net worth chip *@
+@{
+    var nw = App.Safe<NetWorth?>(() => WafraService.NetWorth(App.State, today), null);
+}
+@if (nw is not null)
+{
+    <button type="button" class="nw-chip" @onclick='() => Nav.NavigateTo("wallets")'>
+        <span>@L["net_worth"]</span>
+        <Amt Value="nw.Total" Class="@(nw.Total < 0 ? "neg" : "")" />
+        <Icon Name="chevNext" Class="flip-rtl" />
+    </button>
+}
+
+<MonthNav />
+
+@* 3. Safe to spend *@
+@if (isCur)
+{
+    var safeAmt = App.Safe(() => WafraService.SafeToSpendToday(App.State, today), 0m);
+    <section class="hero">
+        <p class="hero-label">@L["safe_today"]</p>
+        <p class="hero-amount"><Amt Value="safeAmt" /></p>
+        <p class="hero-sub">@(sum.TotalBudget > 0 ? L.T("safe_sub_budget", ("left", L.Money(sum.BudgetLeft)), ("days", daysLeft)) : L.T("safe_sub_income", ("days", daysLeft)))</p>
+    </section>
+}
+else
+{
+    <section class="hero muted-hero">
+        <p class="hero-label">@L["month_net"]</p>
+        <p class="hero-amount"><Amt Value="sum.Net" Signed="true" /></p>
+        @if (sum.TotalBudget > 0)
+        {
+            <p class="hero-sub">@L.T("budget_left_x", ("x", L.Money(sum.BudgetLeft)))</p>
+        }
+    </section>
+}
+
+@* 4. Month cards *@
+<div class="stats">
+    <Stat Label="@L["income"]" Value="sum.Income" Class="pos" />
+    <Stat Label="@L["expenses"]" Value="sum.Expense" Class="neg" />
+    <Stat Label="@L["net"]" Value="sum.Net" Signed="true" Class="@(sum.Net < 0 ? "neg" : "pos")" />
+</div>
+
+@* 5. Daily vs monthly *@
+@{
+    var d = sum.Daily.Spent;
+    var mo = sum.Monthly.Spent;
+    var tot = d + mo;
+}
+@if (tot > 0)
+{
+    var dp = d / tot * 100m;
+    var dpi = (int)Math.Round(dp);
+    var avgDays = isCur ? today.Day : AppState.DaysInMonth(month);
+    <SectionHead Title="@L["daily_vs_monthly"]" />
+    <div class="card split">
+        <div class="split-bar" role="img" aria-label="@L.T("daily_vs_monthly_aria", ("d", dpi), ("m", 100 - dpi))">
+            <span class="split-daily" style="width: @Pct(dp)%"></span>
+            <span class="split-monthly" style="width: @Pct(100m - dp)%"></span>
+        </div>
+        <div class="split-legend">
+            <span><i class="dot dot-daily"></i>@L["daily_spend"] <Amt Value="d" /></span>
+            <span><i class="dot dot-monthly"></i>@L["monthly_spend"] <Amt Value="mo" /></span>
+        </div>
+        <p class="muted small">@L.T("daily_hint", ("x", L.Money(d / Math.Max(1, avgDays))))</p>
+    </div>
+}
+
+@* 6. Budget bars *@
+@{
+    var rows = sum.ByCategory.Where(r => r.Budget > 0)
+        .Select(r => (r.CatId, r.Spent, r.Budget, P: r.Spent / r.Budget * 100m))
+        .OrderByDescending(r => r.P).Take(5).ToList();
+}
+<SectionHead Title="@L["budgets"]">
+    <button type="button" class="link-btn" @onclick='() => Nav.NavigateTo("more/budgets")'>@(rows.Count > 0 ? L["edit"] : L["set_budgets"])</button>
+</SectionHead>
+@if (rows.Count > 0)
+{
+    <div class="card list">
+        @foreach (var r in rows)
+        {
+            var c = App.Cat(r.CatId);
+            var cls = r.P > 100 ? "over" : r.P >= 80 ? "warn" : "ok";
+            <div class="budget-row">
+                <div class="budget-top">
+                    <span class="cat-ico" aria-hidden="true">@(c?.Icon ?? "📦")</span>
+                    <span class="budget-name">@App.CatName(c)</span>
+                    <span class="budget-amt"><Amt Value="r.Spent" /><span class="muted"> / </span><Amt Value="r.Budget" Class="muted" /></span>
+                </div>
+                <Bar Pct="r.P" Class="@cls" Label="@($"{App.CatName(c)} {Math.Round(r.P)}%")" />
+                @if (r.P > 100)
+                {
+                    <p class="over-note">@L.T("over_by", ("x", L.Money(r.Spent - r.Budget)))</p>
+                }
+            </div>
+        }
+    </div>
+}
+else
+{
+    <EmptyState Emoji="📊" Message="@L["no_budgets_hint"]" ButtonLabel="@L["set_budgets"]" OnClick='() => Nav.NavigateTo("more/budgets")' />
+}
+
+@* 7. Recent *@
+@{
+    var txs = App.MonthTx(month).ToList();
+    txs.Sort(AppState.TxSort);
+    var recent = txs.Take(5).ToList();
+}
+<SectionHead Title="@L["recent"]">
+    @if (recent.Count > 0)
+    {
+        <button type="button" class="link-btn" @onclick='() => Nav.NavigateTo("tx")'>@L["see_all"]</button>
+    }
+</SectionHead>
+@if (recent.Count > 0)
+{
+    <div class="card list">
+        @foreach (var x in recent)
+        {
+            <TxRow @key="x.Id" Tx="x" ShowDate="true" />
+        }
+    </div>
+}
+else
+{
+    <EmptyState Emoji="🧾" Message="@L["no_tx_month"]" ButtonLabel="@L["add_first"]" OnClick="() => Ui.OpenKeypad()" />
+}
+
+@code {
+    private static string Pct(decimal v) => Math.Max(0m, Math.Min(100m, v)).ToString("0.0", CultureInfo.InvariantCulture);
+
+    private static string SevClass(Severity s) => s switch { Severity.High => "high", Severity.Med => "med", _ => "low" };
+
+    private static string BriefEmoji(BriefingKind k) => k switch
+    {
+        BriefingKind.Safe => "💚", BriefingKind.Bill => "🧾", BriefingKind.Debt => "🤝",
+        BriefingKind.Budget => "⚠️", BriefingKind.Goal => "🎯", BriefingKind.Posted => "🔁", _ => "•"
+    };
+
+    private void GoBrief(BriefingItem it)
+    {
+        var target = it.Kind switch
+        {
+            BriefingKind.Bill => "more/recurring",
+            BriefingKind.Debt => "wallets",
+            BriefingKind.Goal => "goals",
+            BriefingKind.Posted => "tx",
+            BriefingKind.Budget => "more/budgets",
+            _ => null
+        };
+        if (target is not null) Nav.NavigateTo(target);
+    }
+}

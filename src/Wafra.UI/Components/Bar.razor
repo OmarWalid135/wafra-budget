@@ -1,0 +1,12 @@
+@{
+    var p = Math.Max(0m, Math.Min(100m, Pct));
+}
+<div class="bar @Class" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@((int)Math.Round(p))" aria-label="@Label">
+    <span style="width: @(p.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture))%"></span>
+</div>
+
+@code {
+    [Parameter] public decimal Pct { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public string? Label { get; set; }
+}

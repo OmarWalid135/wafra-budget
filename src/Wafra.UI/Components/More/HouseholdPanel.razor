@@ -1,0 +1,86 @@
+@inject AppState App
+@inject Loc L
+@inject ToastService Toaster
+@{
+    var cm = App.CurrentMemberId;
+}
+
+<p class="muted small">@L["household_help"]</p>
+
+<SectionHead Title="@L["members"]" />
+<div class="card list" role="radiogroup" aria-label="@L["current_member"]">
+    @foreach (var m in App.Members)
+    {
+        <label class="member-row" @key="m.Id">
+            <input type="radio" name="cur-member" checked="@(m.Id == cm)"
+                   @onchange='() => App.ActAsync(s => App.Core.SetCurrentMember(s, m.Id), L.T("member_switched", ("n", m.Name)))' />
+            <span class="avatar" aria-hidden="true">@Initial(m.Name)</span>
+            <span class="tx-main">
+                <span class="tx-title">@m.Name</span>
+                @if (m.Id == cm)
+                {
+                    <span class="tx-sub">@L["this_is_me"]</span>
+                }
+            </span>
+        </label>
+    }
+</div>
+<form class="inline-form" novalidate @onsubmit="AddMemberAsync">
+    <label class="sr-only" for="new-member">@L["member_name"]</label>
+    <input id="new-member" type="text" maxlength="30" autocomplete="off" placeholder="@L["member_name"]" @bind="_newName" @bind:event="oninput" />
+    <button type="submit" class="btn primary" disabled="@_busy">@L["add"]</button>
+</form>
+
+<SectionHead Title="@L["share_partner"]" />
+<div class="card stack">
+    <p class="small">@L["share_partner_help"]</p>
+    <button type="button" class="btn primary block" disabled="@_busy" @onclick="ShareAsync">@L["share_partner_btn"]</button>
+    <button type="button" class="btn ghost block file-btn" disabled="@_busy" @onclick="ImportAsync">@L["import_partner_btn"]</button>
+    <p class="muted small">@L["share_partner_note"]</p>
+</div>
+
+@code {
+    private string _newName = "";
+    private bool _busy;
+
+    private static string Initial(string? name)
+    {
+        var n = (name ?? "?").Trim();
+        if (n.Length == 0) return "?";
+        var e = System.Globalization.StringInfo.GetNextTextElementLength(n);
+        return n[..e].ToUpperInvariant();
+    }
+
+    private async Task AddMemberAsync()
+    {
+        var name = _newName.Trim();
+        if (name.Length == 0) { App.ShowError("err_name"); return; }
+        if (name.Length > 30) name = name[..30];
+        _busy = true;
+        try
+        {
+            if (await App.ActAsync(s => App.Core.AddMember(s, name), L.T("member_added", ("n", name)))) _newName = "";
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ShareAsync()
+    {
+        _busy = true;
+        try { await App.ShareExportAsync("wafra-household-" + Loc.Iso(App.Today) + ".json", household: true); }
+        finally { _busy = false; }
+    }
+
+    private async Task ImportAsync()
+    {
+        _busy = true;
+        try
+        {
+            var text = await App.PickTextAsync();
+            if (text is null) return;
+            var r = await App.OnCopyAsync(s => App.Core.MergeHousehold(s, text));
+            if (r is not null) App.ToastIfSaved(L.T("partner_merged", ("added", r.Added), ("updated", r.Updated)));
+        }
+        finally { _busy = false; }
+    }
+}

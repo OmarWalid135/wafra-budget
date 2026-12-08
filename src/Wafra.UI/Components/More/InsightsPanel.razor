@@ -1,0 +1,79 @@
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@{
+    var month = Ui.Month;
+    var prev = month.AddMonths(-1);
+    var a = WafraService.MonthSummary(App.State, month);
+    var b = WafraService.MonthSummary(App.State, prev);
+    var map = new Dictionary<string, (decimal Cur, decimal Last)>();
+    foreach (var r in a.ByCategory) map[r.CatId] = (r.Spent, 0m);
+    foreach (var r in b.ByCategory) map[r.CatId] = (map.TryGetValue(r.CatId, out var x) ? x.Cur : 0m, r.Spent);
+    var rows = map.Where(kv => kv.Value.Cur > 0 || kv.Value.Last > 0).OrderByDescending(kv => kv.Value.Cur).ToList();
+    var max = rows.Count == 0 ? 1m : Math.Max(1m, rows.Max(kv => Math.Max(kv.Value.Cur, kv.Value.Last)));
+}
+
+<MonthNav />
+<p class="muted small center">@L.T("vs_month", ("a", L.MonthTitle(month)), ("b", L.MonthTitle(prev)))</p>
+
+<div class="stats">
+    @Cmp(L["expenses"], a.Expense, b.Expense, false)
+    @Cmp(L["income"], a.Income, b.Income, true)
+    @Cmp(L["net"], a.Net, b.Net, true)
+</div>
+
+@if (a.Expense != b.Expense && b.Expense > 0)
+{
+    <p class="insight-line">@(a.Expense < b.Expense ? L.T("insight_less", ("x", L.Money(b.Expense - a.Expense))) : L.T("insight_more", ("x", L.Money(a.Expense - b.Expense))))</p>
+}
+@if (rows.Count > 0 && a.Expense > 0)
+{
+    <p class="insight-line">@L.T("insight_top", ("c", App.CatName(rows[0].Key)), ("p", (int)Math.Round(rows[0].Value.Cur / a.Expense * 100m)))</p>
+}
+
+<SectionHead Title="@L["by_category"]" />
+@if (rows.Count == 0)
+{
+    <EmptyState Emoji="📈" Message="@L["no_data_month"]" />
+}
+else
+{
+    <div class="card list">
+        @foreach (var (catId, v) in rows)
+        {
+            var c = App.Cat(catId);
+            var diff = v.Cur - v.Last;
+            var deltaCls = diff > 0 ? "bad" : diff < 0 ? "good" : "";
+            var deltaTxt = v.Last > 0 ? (diff == 0 ? "=" : (diff > 0 ? "▲" : "▼") + Math.Abs(Math.Round(diff / v.Last * 100m)) + "%") : L["new_label"];
+            <div class="budget-row" @key="catId">
+                <div class="budget-top">
+                    <span class="cat-ico" aria-hidden="true">@(c?.Icon ?? "📦")</span>
+                    <span class="budget-name">@App.CatName(c)</span>
+                    <span class="budget-amt"><Amt Value="v.Cur" /><span class="delta @deltaCls"> @deltaTxt</span></span>
+                </div>
+                <div class="cmp-bars">
+                    <Bar Pct="v.Cur / max * 100m" Class="ok" Label="@L["this_month"]" />
+                    <Bar Pct="v.Last / max * 100m" Class="last" Label="@L["last_month"]" />
+                </div>
+                <p class="muted small">@L["last_month"]: <Amt Value="v.Last" /></p>
+            </div>
+        }
+    </div>
+    <p class="legend small"><i class="dot dot-daily"></i>@L["this_month"]  <i class="dot dot-last"></i>@L["last_month"]</p>
+}
+
+@code {
+    private RenderFragment Cmp(string label, decimal x, decimal y, bool goodWhenUp)
+    {
+        var diff = x - y;
+        int? pct = y > 0 ? (int)Math.Round(diff / y * 100m) : null;
+        bool? good = diff == 0 ? null : (diff > 0) == goodWhenUp;
+        var cls = good is null ? "" : good.Value ? "good" : "bad";
+        var text = diff == 0 ? L["no_change"] : (diff > 0 ? "▲ " : "▼ ") + (pct is null ? L["new_label"] : Math.Abs(pct.Value) + "%");
+        return @<div class="stat">
+            <span class="stat-label">@label</span>
+            <span class="stat-value"><Amt Value="x" /></span>
+            <span class="delta @cls">@text</span>
+        </div>;
+    }
+}

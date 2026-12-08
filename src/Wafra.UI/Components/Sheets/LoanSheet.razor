@@ -1,0 +1,71 @@
+@inject AppState App
+@inject Loc L
+
+<FormSheet Title="@L["add_loan"]" OnSubmit="SubmitAsync" OnClose="OnClose">
+    <label class="field">
+        <span class="field-label">@L["loan_name"]</span>
+        <input type="text" maxlength="40" autocomplete="off" placeholder="@L["loan_name_ph"]" @bind="_name" @bind:event="oninput" />
+    </label>
+    <label class="field">
+        <span class="field-label">@L["lender"]</span>
+        <input type="text" maxlength="40" autocomplete="off" @bind="_lender" @bind:event="oninput" />
+    </label>
+    <div class="row2">
+        <label class="field">
+            <span class="field-label">@L["monthly_payment"]</span>
+            <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_monthly" @bind:event="oninput" />
+        </label>
+        <label class="field">
+            <span class="field-label">@L["total_months"]</span>
+            <input type="text" inputmode="numeric" dir="ltr" autocomplete="off" placeholder="48" maxlength="3" @bind="_months" @bind:event="oninput" />
+        </label>
+    </div>
+    <div class="row2">
+        <label class="field"><span class="field-label">@L["start_date"]</span><input type="date" @bind="_start" /></label>
+        <label class="field">
+            <span class="field-label">@L["wallet"]</span>
+            <select @bind="_wallet">
+                @foreach (var w in App.ActiveWallets)
+                {
+                    <option value="@w.Id">@App.WalletLabel(w)</option>
+                }
+            </select>
+        </label>
+    </div>
+</FormSheet>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string _name = "", _lender = "", _monthly = "", _months = "", _wallet = "";
+    private DateOnly _start;
+
+    protected override void OnInitialized()
+    {
+        _start = App.Today;
+        _wallet = App.DefaultWalletId ?? "";
+    }
+
+    private async Task<bool> SubmitAsync()
+    {
+        var name = _name.Trim();
+        if (name.Length == 0) { App.ShowError("err_name"); return false; }
+        if (!int.TryParse(Loc.NormalizeDigits(_months).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var months) || months < 1 || months > 600)
+        {
+            App.ShowError("err_loan");
+            return false;
+        }
+        var posted = 0;
+        var applied = await App.ActAsync(s =>
+        {
+            App.Core.AddInstallmentLoan(s, new LoanInput
+            {
+                Name = name, Lender = _lender.Trim(), MonthlyPayment = App.ReadAmount(_monthly), TotalMonths = months,
+                StartDate = _start, WalletId = string.IsNullOrEmpty(_wallet) ? null : _wallet,
+            }, App.Today);
+            posted = App.Safe(() => App.Core.PostDueRecurring(s, App.Today).Count, 0);
+        }, okMsg: null);
+        if (applied) App.ToastIfSaved(posted > 0 ? L.T("loan_added_posted", ("n", posted)) : L["loan_added"]);
+        return applied;
+    }
+}

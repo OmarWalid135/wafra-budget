@@ -1,0 +1,49 @@
+@inject AppState App
+@inject Loc L
+
+@if (App.IsPro)
+{
+    <div class="card stack pro-card">
+        <p class="pro-ok">✅ @L["pro_active"]</p>
+        <p class="small">@L["pro_your_code"]</p>
+        <p class="code" dir="ltr">@App.State.Settings.ProCode</p>
+        <p class="muted small">@L["pro_keep_code"]</p>
+    </div>
+}
+else
+{
+    <form class="card stack pro-card" novalidate @onsubmit="UnlockAsync">
+        <p class="small">@L["pro_pitch"]</p>
+        <ul class="pro-list">
+            <li>@L["pro_f1"]</li>
+            <li>@L["pro_f2"]</li>
+            <li>@L["pro_f3"]</li>
+            <li>@L["pro_f4"]</li>
+        </ul>
+        <p class="small">@L["pro_how"]</p>
+        <label class="field">
+            <span class="field-label">@L["pro_code"]</span>
+            <input type="text" dir="ltr" placeholder="WAFRA-XXXX-YYYY" autocapitalize="characters" spellcheck="false" maxlength="20" autocomplete="off"
+                   @bind="_code" @bind:event="oninput" />
+        </label>
+        <p class="muted small">@L["pro_device_note"]</p>
+        <button type="submit" class="btn primary block" disabled="@_busy">@L["unlock"]</button>
+    </form>
+}
+
+@code {
+    private string _code = "";
+    private bool _busy;
+
+    private async Task UnlockAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var code = _code.Trim().ToUpperInvariant();
+            await App.ActAsync(s => WafraService.ActivatePro(s, code), L["pro_unlocked"]);
+        }
+        finally { _busy = false; }
+    }
+}

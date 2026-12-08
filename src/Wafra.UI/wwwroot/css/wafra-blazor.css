@@ -1,0 +1,27 @@
+/* Wafra.UI: Blazor-specific additions on top of styles.css (the prototype stylesheet, copied 1:1 from app/styles.css).
+   Load order in the host index.html: styles.css, then this file. */
+
+/* The layout root carries dir/lang (RTL switch) and mirrors the body classes, so the UI works even if JS helpers fail. */
+.wafra-root { min-block-size: 100dvh; }
+.wafra-root.sheet-open .toasts { inset-block-start: calc(10px + var(--sat)); inset-block-end: auto; }
+.wafra-root.ob-on .tabbar, .wafra-root.ob-on .fab { display: none; }
+
+/* Sheets/backdrops are rendered inside the page (.view) but are position: fixed; cancel the
+   ".view > * + *" stacking margin so the backdrop covers the whole screen. */
+.view > .backdrop, .view > .sheet { margin: 0 !important; }
+.backdrop.open { display: block; }
+
+/* WhatsApp button rendered as <button> (OpenUrlAsync) */
+button.btn.wa { border: 0; }
+
+/* Amount display in Arabic: keep "sign number symbol" order stable */
+bdi.num { direction: ltr; }
+
+/* Reset confirmation input on its own line */
+.reset-form input { text-transform: none; }
+
+/* Onboarding inside the Blazor root */
+.onboarding:not([hidden]) { display: block; }
+
+/* Blazor error UI (hosts may include <div id="blazor-error-ui">) */
+#blazor-error-ui { display: none; }

@@ -1,0 +1,69 @@
+@inject AppState App
+@inject Loc L
+
+<FormSheet @ref="_sheet" Title="@(Wallet is null ? L["add_wallet"] : L["edit_wallet"])" OnSubmit="SubmitAsync" OnClose="OnClose">
+    <ChildContent>
+        <label class="field">
+            <span class="field-label">@L["wallet_name"]</span>
+            <input type="text" @bind="_name" @bind:event="oninput" maxlength="30" autocomplete="off" required />
+        </label>
+        <label class="field">
+            <span class="field-label">@L["wallet_kind"]</span>
+            <select @bind="_kind">
+                @foreach (var k in Enum.GetValues<WalletKind>())
+                {
+                    <option value="@k">@($"{AppState.WalletIcon(k)} {L["wkind_" + AppState.Key(k)]}")</option>
+                }
+            </select>
+        </label>
+        <label class="field">
+            <span class="field-label">@L["opening_balance"]</span>
+            <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_opening" @bind:event="oninput" />
+            <span class="field-hint">@L["opening_balance_hint"]</span>
+        </label>
+    </ChildContent>
+    <Extra>
+        @if (Wallet is not null)
+        {
+            <ConfirmButton Label="@L["archive"]" Class="ghost danger-txt" OnConfirm="ArchiveAsync" />
+        }
+    </Extra>
+</FormSheet>
+
+@code {
+    [Parameter] public Wallet? Wallet { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private FormSheet? _sheet;
+    private string _name = "";
+    private WalletKind _kind = WalletKind.Cash;
+    private string _opening = "";
+
+    protected override void OnInitialized()
+    {
+        if (Wallet is null) return;
+        _name = Wallet.Name;
+        _kind = Wallet.Kind;
+        _opening = Wallet.OpeningBalance == 0 ? "" : L.PlainNum(Wallet.OpeningBalance);
+    }
+
+    private Task<bool> SubmitAsync()
+    {
+        var name = _name.Trim();
+        if (name.Length == 0) { App.ShowError("err_name"); return Task.FromResult(false); }
+        return App.ActAsync(s =>
+        {
+            var opening = App.ReadSigned(_opening);
+            if (Wallet is null)
+                App.Core.AddWallet(s, new WalletInput { Name = name, Kind = _kind, Icon = AppState.WalletIcon(_kind), OpeningBalance = opening });
+            else
+                App.Core.UpdateWallet(s, Wallet.Id, new WalletPatch { Name = name, Kind = _kind, Icon = AppState.WalletIcon(_kind), OpeningBalance = opening });
+        }, L["saved"]);
+    }
+
+    private async Task ArchiveAsync()
+    {
+        if (await App.ActAsync(s => App.Core.ArchiveWallet(s, Wallet!.Id, true), L["wallet_archived"]) && _sheet is not null)
+            await _sheet.CloseAsync();
+    }
+}

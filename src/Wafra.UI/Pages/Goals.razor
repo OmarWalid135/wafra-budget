@@ -1,0 +1,93 @@
+@page "/goals"
+@inject AppState App
+@inject Loc L
+@{
+    var goals = App.State.Goals.Where(g => !g.Deleted && !g.Archived).ToList();
+}
+
+<header class="page-head">
+    <h1 class="page-title">@L["tab_goals"]</h1>
+    <button type="button" class="btn small primary" @onclick="() => _newOpen = true">+ @L["new_goal"]</button>
+</header>
+
+@if (goals.Count == 0)
+{
+    <EmptyState Emoji="🎯" Message="@L["no_goals"]" ButtonLabel="@L["new_goal"]" OnClick="() => _newOpen = true" />
+}
+
+@foreach (var g in goals)
+{
+    var p = App.Safe<GoalProgress?>(() => App.Core.GoalProgress(App.State, g.Id, App.Today), null);
+    if (p is null) continue;
+    var pct = p.Target > 0 ? Math.Min(100m, p.Saved / p.Target * 100m) : 0m;
+    var status = p.StatusKey;
+    <article class="card goal" @key="g.Id">
+        <div class="goal-top">
+            <div class="ring" style="--p: @pct.ToString("0.0", CultureInfo.InvariantCulture)" role="img" aria-label="@L.T("pct_saved", ("p", (int)Math.Round(pct)))">
+                <span>@((int)Math.Round(pct))%</span>
+            </div>
+            <div class="goal-info">
+                <h3 class="goal-name"><span aria-hidden="true">@((g.Icon ?? "🎯") + " ")</span>@g.Name</h3>
+                <p><Amt Value="p.Saved" /><span class="muted"> @L["of"] </span><Amt Value="p.Target" Class="muted" /></p>
+                <span class="badge st-@status">@L["status_" + status]</span>
+                @if (p.Milestone > 0 && p.Milestone < 100)
+                {
+                    <span class="badge">🏁 @(p.Milestone)%</span>
+                }
+            </div>
+        </div>
+        <dl class="goal-meta">
+            <div class="meta-row"><dt>@L["remaining"]</dt><dd><Amt Value="p.Remaining" /></dd></div>
+            @if (p.ExpectedByNow is { } exp && status != "done" && g.Deadline is not null)
+            {
+                <div class="meta-row"><dt>@L["expected_by_now"]</dt><dd><Amt Value="exp" /></dd></div>
+            }
+            @if (g.Deadline is { } dl)
+            {
+                <div class="meta-row"><dt>@L["deadline"]</dt><dd>@L.DateLong(dl)</dd></div>
+                @if (p.Remaining > 0)
+                {
+                    <div class="meta-row">
+                        <dt>@L["monthly_needed"]</dt>
+                        <dd>
+                            @if (p.MonthsLeft == 0) { <span class="neg">@L["deadline_passed"]</span> }
+                            else { <Amt Value="p.MonthlyNeeded ?? 0m" /> }
+                        </dd>
+                    </div>
+                }
+            }
+            @if (g.AutoMonthly is { } auto && auto > 0)
+            {
+                <div class="meta-row"><dt>@L["auto_monthly"]</dt><dd><Amt Value="auto" /> @L["per_month"]</dd></div>
+            }
+        </dl>
+        <div class="goal-actions">
+            <button type="button" class="btn primary" @onclick="() => OpenContribute(g, 1)">@L["deposit"]</button>
+            <button type="button" class="btn ghost" disabled="@(p.Saved <= 0)" @onclick="() => OpenContribute(g, -1)">@L["withdraw"]</button>
+            <ConfirmButton Label="@L["archive"]" Class="ghost small-txt"
+                           OnConfirm='() => App.ActAsync(s => App.Core.UpdateGoal(s, g.Id, new GoalPatch { Archived = true }, App.Today), L["goal_archived"])' />
+        </div>
+    </article>
+}
+
+@if (!App.IsPro)
+{
+    <p class="muted small pad">@L.T("free_goals_note", ("n", App.Limits.FreeGoals))</p>
+}
+
+@if (_newOpen)
+{
+    <GoalSheet OnClose="() => _newOpen = false" />
+}
+@if (_contributeGoal is not null)
+{
+    <ContributeSheet Goal="_contributeGoal" Direction="_dir" OnClose="() => _contributeGoal = null" />
+}
+
+@code {
+    private bool _newOpen;
+    private Goal? _contributeGoal;
+    private int _dir = 1;
+
+    private void OpenContribute(Goal g, int dir) { _dir = dir; _contributeGoal = g; }
+}

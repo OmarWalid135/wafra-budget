@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Splash mark: the sprout + coin from app/icon.svg on a transparent background;
+       MauiSplashScreen paints it over the teal #0f766e splash color. -->
+  <path d="M256 196 V148" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round"/>
+  <path d="M252 160 C212 162 182 138 172 100 C214 96 248 120 252 160 Z" fill="#ffffff"/>
+  <path d="M260 146 C288 118 326 108 352 120 C338 156 298 170 260 146 Z" fill="#99f6e4"/>
+  <circle cx="256" cy="312" r="118" fill="#ffffff"/>
+  <circle cx="256" cy="312" r="90" fill="none" stroke="#9fc8c5" stroke-width="12"/>
+  <path d="M204 344 L238 310 L266 334 L306 290" fill="none" stroke="#0f766e" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M280 286 L310 286 L310 316" fill="none" stroke="#0f766e" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

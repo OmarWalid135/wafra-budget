@@ -1,0 +1,49 @@
+@inject AppState App
+@inject Loc L
+
+<FormSheet Title="@(Debt.Direction == DebtDirection.Lent ? L["record_payment_in"] : L["pay"])" OnSubmit="SubmitAsync" OnClose="OnClose">
+    <p class="sheet-lead">@Debt.Person · @L["outstanding"] <Amt Value="Outstanding" /></p>
+    <label class="field">
+        <span class="field-label">@L["amount"]</span>
+        <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_amount" @bind:event="oninput" />
+    </label>
+    <label class="field">
+        <span class="field-label">@L["wallet"]</span>
+        <select @bind="_wallet">
+            <option value="">@L["no_wallet"]</option>
+            @foreach (var w in App.ActiveWallets)
+            {
+                <option value="@w.Id">@App.WalletLabel(w)</option>
+            }
+        </select>
+    </label>
+    <label class="field"><span class="field-label">@L["date"]</span><input type="date" @bind="_date" /></label>
+</FormSheet>
+
+@code {
+    [Parameter, EditorRequired] public Debt Debt { get; set; } = default!;
+    [Parameter] public decimal Outstanding { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string _amount = "", _wallet = "";
+    private DateOnly _date;
+
+    protected override void OnInitialized()
+    {
+        _amount = L.PlainNum(Outstanding);
+        _wallet = Debt.WalletId ?? App.DefaultWalletId ?? "";
+        _date = App.Today;
+    }
+
+    private async Task<bool> SubmitAsync()
+    {
+        var closed = false;
+        var applied = await App.ActAsync(s =>
+        {
+            App.Core.PayDebt(s, Debt.Id, App.ReadAmount(_amount), _date, string.IsNullOrEmpty(_wallet) ? null : _wallet);
+            closed = s.Debts.FirstOrDefault(d => d.Id == Debt.Id)?.Closed == true;
+        }, okMsg: null);
+        if (applied) App.ToastIfSaved(closed ? L["debt_closed"] : L["payment_saved"]);
+        return applied;
+    }
+}

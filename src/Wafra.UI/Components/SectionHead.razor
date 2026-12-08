@@ -1,0 +1,9 @@
+<div class="section-head">
+    <h2 class="section-title">@Title</h2>
+    @ChildContent
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

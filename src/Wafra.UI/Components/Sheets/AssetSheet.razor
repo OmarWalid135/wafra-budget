@@ -1,0 +1,101 @@
+@inject AppState App
+@inject Loc L
+
+<FormSheet @ref="_sheet" Title="@(Asset is null ? L["add_asset"] : L["edit_asset"])" OnSubmit="SubmitAsync" OnClose="OnClose">
+    <ChildContent>
+        <div class="seg" role="radiogroup">
+            @foreach (var k in Enum.GetValues<AssetKind>())
+            {
+                <label class="seg-opt">
+                    <input type="radio" name="akind" checked="@(_kind == k)" @onchange="() => _kind = k" />
+                    <span>@($"{AppState.AssetIcon(k)} {L["akind_" + AppState.Key(k)]}")</span>
+                </label>
+            }
+        </div>
+        <label class="field">
+            <span class="field-label">@L["asset_name"]</span>
+            <input type="text" maxlength="40" autocomplete="off" placeholder="@L["asset_name_ph"]" @bind="_name" @bind:event="oninput" />
+        </label>
+        @if (_kind == AssetKind.Gold)
+        {
+            <div class="row2">
+                <label class="field">
+                    <span class="field-label">@L["grams"]</span>
+                    <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="0" @bind="_grams" @bind:event="oninput" />
+                </label>
+                <label class="field">
+                    <span class="field-label">@L["karat"]</span>
+                    <select @bind="_karat">
+                        @foreach (var k in AppState.Karats)
+                        {
+                            <option value="@k">@L.T("karat_x", ("k", k))</option>
+                        }
+                    </select>
+                </label>
+            </div>
+        }
+        else
+        {
+            <label class="field">
+                <span class="field-label">@L["current_value"]</span>
+                <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_value" @bind:event="oninput" />
+                <span class="field-hint">@L["current_value_hint"]</span>
+            </label>
+        }
+        <label class="field">
+            <span class="field-label">@L["note_optional"]</span>
+            <input type="text" maxlength="80" autocomplete="off" @bind="_note" @bind:event="oninput" />
+        </label>
+    </ChildContent>
+    <Extra>
+        @if (Asset is not null)
+        {
+            <ConfirmButton Label="@L["delete"]" Class="ghost danger-txt" OnConfirm="DeleteAsync" />
+        }
+    </Extra>
+</FormSheet>
+
+@code {
+    [Parameter] public Asset? Asset { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private FormSheet? _sheet;
+    private AssetKind _kind = AssetKind.Gold;
+    private string _name = "", _grams = "", _value = "", _note = "";
+    private int _karat = 21;
+
+    protected override void OnInitialized()
+    {
+        if (Asset is null) return;
+        _kind = Asset.Kind;
+        _name = Asset.Name;
+        _grams = Asset.Grams is { } g ? g.ToString(CultureInfo.InvariantCulture) : "";
+        _karat = Asset.Karat ?? 21;
+        _value = Asset.Value is { } v ? L.PlainNum(v) : "";
+        _note = Asset.Note ?? "";
+    }
+
+    private Task<bool> SubmitAsync()
+    {
+        var name = _name.Trim();
+        if (name.Length == 0) name = L["akind_" + AppState.Key(_kind)];
+        return App.ActAsync(s =>
+        {
+            var input = new AssetInput { Kind = _kind, Name = name, Note = _note.Trim(), Date = Asset?.Date ?? App.Today };
+            if (_kind == AssetKind.Gold)
+            {
+                input.Grams = App.ReadGrams(_grams);
+                input.Karat = _karat;
+            }
+            else input.Value = App.ReadAmount(_value, allowZero: true);
+            if (Asset is null) App.Core.AddAsset(s, input);
+            else App.Core.UpdateAsset(s, Asset.Id, input);
+        }, L["saved"]);
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (await App.ActAsync(s => App.Core.DeleteAsset(s, Asset!.Id), L["deleted"]) && _sheet is not null)
+            await _sheet.CloseAsync();
+    }
+}

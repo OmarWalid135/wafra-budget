@@ -1,0 +1,456 @@
+@* Quick Add = OS-calculator keypad (4×5 big keys, live EvalExpr result). 3 taps: digits → category → Save.
+   Also: quick picks (one tap + Undo), Expense/Income/Transfer, wallet/member chips (wallet remembered),
+   note/date, hardware keyboard (via wafra.js), Haptic on every key, edit/delete of an existing tx. *@
+@implements IAsyncDisposable
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@inject IPlatformServices Platform
+@inject IJSRuntime JS
+
+@if (_open)
+{
+    var editing = _editId is not null;
+    var value = Value();
+    var hasOp = HasOp(_expr);
+    <div class="backdrop open" @onclick="CloseAsync"></div>
+    <div class="sheet sheet-add open" role="dialog" aria-modal="true" aria-labelledby="add-title">
+        <div class="kp-head">
+            <button type="button" class="icon-btn" aria-label="@L["close"]" @onclick="CloseAsync"><Icon Name="close" /></button>
+            <h2 id="add-title" class="sr-only">@(editing ? L["edit_transaction"] : L["add_transaction"])</h2>
+            <div class="seg kp-type" role="radiogroup" aria-label="@L["type"]">
+                @foreach (var t in TypeOptions(editing))
+                {
+                    <button type="button" role="radio" class="seg-btn" aria-checked="@(_type == t ? "true" : "false")"
+                            disabled="@(editing && (t == TxType.Transfer) != (_type == TxType.Transfer))" @onclick="() => SetType(t)">@TypeLabel(t)</button>
+                }
+            </div>
+            <button type="button" class="icon-btn lang-mini" aria-label="@L["switch_language"]" @onclick="App.ToggleLangAsync">@(L.IsRtl ? "EN" : "ع")</button>
+            @if (editing)
+            {
+                <button type="button" class="icon-btn danger-txt" aria-label="@L["delete"]" @onclick="DeleteAsync"><Icon Name="trash" /></button>
+            }
+        </div>
+
+        @if (!editing && _type != TxType.Transfer && _picks.Count > 0 && _expr.Length == 0)
+        {
+            <div class="kp-picks chips-row" role="group" aria-label="@L["quick_picks"]">
+                @foreach (var p in _picks)
+                {
+                    var c = App.Cat(p.CatId);
+                    if (c is null) continue;
+                    <button type="button" class="chip pick @(p.Type == TxType.Income ? "pos" : "")"
+                            aria-label="@L.T("quick_add_x", ("c", App.CatName(c)), ("a", L.Money(p.Amount)))" @onclick="() => QuickPickAsync(p)">
+                        @(c.Icon + " ")<bdi dir="ltr">@L.Money(p.Amount)</bdi>
+                    </button>
+                }
+            </div>
+        }
+
+        <div class="kp-display" dir="ltr" tabindex="-1" role="status" aria-live="polite" @ref="_display"
+             aria-label="@($"{L["amount"]}: {(value is { } v0 ? L.Money(v0) : "0")}")">
+            <div class="kp-expr @(_expr.Length == 0 ? "placeholder" : "")">@(_expr.Length == 0 ? L.Placeholder0 : Sym(_expr))</div>
+            <div class="kp-result">@(hasOp ? (value is { } v1 ? "= " + L.Money(v1) : "…") : _expr.Length > 0 ? L.Money(value ?? 0m) : "")</div>
+        </div>
+
+        <div class="kp-panel">
+            @switch (_panel)
+            {
+                case "wallet":
+                    <div class="chips-row" role="group" aria-label="@L["wallet"]">
+                        @foreach (var w in App.ActiveWallets)
+                        {
+                            <button type="button" class="chip @(_walletId == w.Id ? "selected" : "")" aria-pressed="@(_walletId == w.Id ? "true" : "false")" @onclick="() => PickWallet(w.Id)">@App.WalletLabel(w)</button>
+                        }
+                    </div>
+                    break;
+                case "member":
+                    <div class="chips-row" role="group" aria-label="@L["member"]">
+                        @foreach (var m in App.Members)
+                        {
+                            <button type="button" class="chip @(_memberId == m.Id ? "selected" : "")" aria-pressed="@(_memberId == m.Id ? "true" : "false")" @onclick="() => PickMember(m.Id)">👤 @m.Name</button>
+                        }
+                    </div>
+                    break;
+                case "more":
+                    <div class="kp-more">
+                        <label class="field grow">
+                            <span class="sr-only">@L["note"]</span>
+                            <input type="text" maxlength="80" placeholder="@L["note_optional"]" autocomplete="off" enterkeyhint="done"
+                                   @bind="_note" @bind:event="oninput" @onkeydown="NoteKey" />
+                        </label>
+                        <label class="field">
+                            <span class="sr-only">@L["date"]</span>
+                            <input type="date" value="@Loc.Iso(_date)" @onchange="SetDate" />
+                        </label>
+                        <button type="button" class="btn small primary" @onclick='() => _panel = "cats"'>@L["done"]</button>
+                    </div>
+                    break;
+                default:
+                    if (_type == TxType.Transfer)
+                    {
+                        <div class="chips-row" role="radiogroup" aria-label="@L["to_wallet"]">
+                            <span class="chips-label">@L["to"]:</span>
+                            @foreach (var w in App.ActiveWallets.Where(w => w.Id != _walletId))
+                            {
+                                <button type="button" class="chip @(_toWalletId == w.Id ? "selected" : "")" aria-pressed="@(_toWalletId == w.Id ? "true" : "false")" @onclick="() => PickToWallet(w.Id)">@App.WalletLabel(w)</button>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="chips-row cats-row" role="radiogroup" aria-label="@L["category"]">
+                            @foreach (var c in App.OrderedCats(_type))
+                            {
+                                <button type="button" role="radio" class="chip @(_catId == c.Id ? "selected" : "")" aria-checked="@(_catId == c.Id ? "true" : "false")"
+                                        @onclick="() => PickCat(c.Id)">@($"{c.Icon} {App.CatName(c)}")</button>
+                            }
+                        </div>
+                    }
+                    break;
+            }
+        </div>
+
+        <div class="kp-meta chips-row">
+            @if (App.ActiveWallets.Count > 0)
+            {
+                var w = App.WalletById(_walletId);
+                <button type="button" class="chip meta @(_panel == "wallet" ? "selected" : "")" aria-pressed="@(_panel == "wallet" ? "true" : "false")" @onclick='() => TogglePanel("wallet")'>
+                    @((_type == TxType.Transfer ? L["from"] + ": " : "") + (w is null ? L["wallet"] : App.WalletLabel(w)))
+                </button>
+            }
+            @if (App.Members.Count > 1)
+            {
+                <button type="button" class="chip meta @(_panel == "member" ? "selected" : "")" aria-pressed="@(_panel == "member" ? "true" : "false")" @onclick='() => TogglePanel("member")'>
+                    👤 @(string.IsNullOrEmpty(App.MemberName(_memberId)) ? L["member"] : App.MemberName(_memberId))
+                </button>
+            }
+            <button type="button" class="chip meta note-chip @(_panel == "more" ? "selected" : "")" @onclick='() => TogglePanel("more")'>📝 @(string.IsNullOrEmpty(_note) ? L["note"] : _note)</button>
+            <button type="button" class="chip meta @(_panel == "more" ? "selected" : "")" @onclick='() => TogglePanel("more")'>📅 @(_date == App.Today ? L["today"] : L.DateShort(_date))</button>
+        </div>
+
+        <div class="keypad" dir="ltr" role="group" aria-label="@L["keypad"]">
+            @foreach (var (k, label, cls) in Keys)
+            {
+                <button type="button" class="key @(cls is null ? "" : "key-" + cls)" aria-label="@KeyAria(k)" @onclick="() => PressAsync(k)">@label</button>
+            }
+            <button type="button" class="key key-save" disabled="@_busy" @onclick="SaveAsync">@(editing ? L["update"] : L["save"])</button>
+        </div>
+    </div>
+}
+
+@code {
+    private const int MaxExpr = 32;
+
+    private static readonly (string Key, string Label, string? Cls)[] Keys =
+    [
+        ("7", "7", null), ("8", "8", null), ("9", "9", null), ("/", "÷", "op"),
+        ("4", "4", null), ("5", "5", null), ("6", "6", null), ("*", "×", "op"),
+        ("1", "1", null), ("2", "2", null), ("3", "3", null), ("-", "−", "op"),
+        (".", ".", null), ("0", "0", null), ("back", "⌫", "fn"), ("+", "+", "op"),
+        ("clear", "C", "fn"), ("=", "=", "op"),
+    ];
+
+    private bool _open, _busy, _justEvaluated;
+    private string _id = "";
+    private string? _editId;
+    private TxType _type = TxType.Expense;
+    private string _expr = "";
+    private string? _catId, _walletId, _toWalletId, _memberId;
+    private string _note = "";
+    private DateOnly _date;
+    private string _panel = "cats";
+    private List<QuickPick> _picks = [];
+    private ElementReference _display;
+    private IJSObjectReference? _js;
+    private bool _focusPending;
+
+    protected override void OnInitialized()
+    {
+        Ui.KeypadRequested += OnRequested;
+        Ui.HardwareKey += OnHardwareKey;
+    }
+
+    private void OnRequested(KeypadRequest req) => _ = InvokeAsync(() => Open(req));
+
+    private void Open(KeypadRequest req)
+    {
+        if (!App.Ready || App.RecoveryError is not null || !App.State.Settings.Onboarded) return;
+        _ = Ui.CloseTopSheetAsync();
+        _busy = false;
+        _justEvaluated = false;
+        _panel = "cats";
+        _expr = "";
+        _catId = null;
+        _note = "";
+        _date = App.Today;
+        _walletId = App.DefaultWalletId;
+        _toWalletId = null;
+        _memberId = App.CurrentMemberId;
+        _editId = null;
+        var tx = req.EditTxId is null ? null : WafraService.Find(App.State.Tx, req.EditTxId);
+        if (tx is not null)
+        {
+            _editId = tx.Id;
+            _id = tx.Id;
+            _type = tx.Type;
+            _expr = L.PlainNum(tx.Amount);
+            _catId = tx.CatId;
+            _walletId = string.IsNullOrEmpty(tx.WalletId) ? _walletId : tx.WalletId;
+            _toWalletId = tx.ToWalletId;
+            _memberId = tx.MemberId ?? _memberId;
+            _note = tx.Note ?? "";
+            _date = tx.Date;
+        }
+        else
+        {
+            _id = WafraService.Uid(); // one id per open sheet: a double tap can never post twice
+            _type = req.Type == "transfer" ? TxType.Transfer : req.Type == "income" ? TxType.Income : TxType.Expense;
+            if (_type == TxType.Transfer) _toWalletId = App.OtherWallet(_walletId);
+        }
+        _picks = App.Safe(() => App.Core.QuickPicks(App.State, 6, App.Today), new List<QuickPick>());
+        _open = true;
+        _focusPending = true;
+        Ui.SetKeypadOpen(true);
+        StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_open && _focusPending)
+        {
+            _focusPending = false;
+            try { await _display.FocusAsync(preventScroll: true); } catch { /* not focusable yet */ }
+        }
+    }
+
+    public Task CloseAsync()
+    {
+        if (!_open) return Task.CompletedTask;
+        _open = false;
+        Ui.SetKeypadOpen(false);
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    // ------------------------------------------------------------ chips & panels
+    private IEnumerable<TxType> TypeOptions(bool editing) =>
+        new[] { TxType.Expense, TxType.Income, TxType.Transfer }.Where(t => t != TxType.Transfer || App.ActiveWallets.Count > 1 || _type == TxType.Transfer);
+
+    private string TypeLabel(TxType t) => t switch { TxType.Income => L["income"], TxType.Transfer => L["transfer"], _ => L["expense"] };
+
+    private void SetType(TxType t)
+    {
+        if (_type == t) return;
+        _type = t;
+        _catId = null;
+        _panel = "cats";
+        if (t == TxType.Transfer && (_toWalletId is null || _toWalletId == _walletId)) _toWalletId = App.OtherWallet(_walletId);
+        Platform.Haptic();
+    }
+
+    private void TogglePanel(string p) => _panel = _panel == p ? "cats" : p;
+
+    private void PickCat(string id) { _catId = id; Platform.Haptic(); }
+
+    private void PickWallet(string id)
+    {
+        _walletId = id;
+        if (_type == TxType.Transfer && _toWalletId == id) _toWalletId = App.OtherWallet(id);
+        _panel = "cats";
+        Platform.Haptic();
+    }
+
+    private void PickToWallet(string id) { _toWalletId = id; Platform.Haptic(); }
+
+    private void PickMember(string id) { _memberId = id; _panel = "cats"; Platform.Haptic(); }
+
+    private void SetDate(ChangeEventArgs e)
+    {
+        if (Loc.TryParseIso(e.Value?.ToString(), out var d)) _date = d;
+    }
+
+    private void NoteKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") _panel = "cats";
+    }
+
+    // ------------------------------------------------------------ calculator
+    private static bool HasOp(string e) => e.IndexOfAny(['+', '-', '*', '/']) >= 0;
+
+    private static string Sym(string e)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var ch in e)
+        {
+            switch (ch)
+            {
+                case '*': sb.Append(" × "); break;
+                case '/': sb.Append(" ÷ "); break;
+                case '-': sb.Append(" − "); break;
+                case '+': sb.Append(" + "); break;
+                default: sb.Append(ch); break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Live value (trailing operator/dot ignored), rounded to the currency; null when invalid/empty.</summary>
+    private decimal? Value()
+    {
+        var e = _expr.TrimEnd('+', '-', '*', '/', '.');
+        if (e.Length == 0) return null;
+        try { return Wafra.Core.Money.Round(WafraService.EvalExpr(e), App.Currency); }
+        catch (DomainException) { return null; }
+        catch (OverflowException) { return null; }
+    }
+
+    private string KeyAria(string k) => k switch
+    {
+        "back" => L["key_back"], "clear" => L["key_clear"], "/" => L["key_div"], "*" => L["key_mul"],
+        "-" => L["key_minus"], "+" => L["key_plus"], "=" => L["key_equals"], "." => L["key_dot"], _ => k
+    };
+
+    private async Task PressAsync(string k)
+    {
+        Platform.Haptic();
+        var e = _expr;
+        var lastOp = e.LastIndexOfAny(['+', '-', '*', '/']);
+        var seg = lastOp >= 0 ? e[(lastOp + 1)..] : e;
+        if (k.Length == 1 && char.IsAsciiDigit(k[0]))
+        {
+            if (_justEvaluated) { e = ""; seg = ""; }
+            var dot = seg.IndexOf('.');
+            if (dot >= 0 && seg.Length - dot - 1 >= L.Decimals) { await BlinkAsync(); return; } // excess precision
+            if (seg == "0") e = e[..^1];
+            if (e.Length >= MaxExpr) { await BlinkAsync(); return; }
+            e += k;
+        }
+        else if (k == ".")
+        {
+            if (_justEvaluated) { e = ""; seg = ""; }
+            if (seg.Contains('.')) { await BlinkAsync(); return; }
+            e += seg.Length == 0 ? "0." : ".";
+        }
+        else if (k is "+" or "-" or "*" or "/")
+        {
+            if (e.Length == 0) { await BlinkAsync(); return; }
+            if ("+-*/.".Contains(e[^1])) e = e[..^1];
+            e += k;
+        }
+        else if (k == "back") e = _justEvaluated ? "" : e.Length > 0 ? e[..^1] : e;
+        else if (k == "clear") e = "";
+        else if (k == "=")
+        {
+            var v = Value();
+            if (v is null) { if (HasOp(e)) App.ShowError("err_expr"); return; }
+            _expr = L.PlainNum(v.Value);
+            _justEvaluated = true;
+            return;
+        }
+        _justEvaluated = false;
+        _expr = e;
+    }
+
+    private async Task BlinkAsync()
+    {
+        try
+        {
+            _js ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Wafra.UI/js/wafra.js");
+            await _js.InvokeVoidAsync("shake", _display);
+        }
+        catch { /* optional */ }
+    }
+
+    private async Task OnHardwareKey(string key)
+    {
+        if (!_open) return;
+        await InvokeAsync(async () =>
+        {
+            if (key == "escape") await CloseAsync();
+            else if (key == "save") await SaveAsync();
+            else await PressAsync(key);
+            StateHasChanged();
+        });
+    }
+
+    // ------------------------------------------------------------ save / quick pick / delete
+    private async Task SaveAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var amount = Value();
+            if (amount is null) { App.ShowError(HasOp(_expr) ? "err_expr" : "err_amount"); return; }
+            if (amount <= 0) { App.ShowError("err_amount"); return; }
+            var isNew = _editId is null;
+            var id = _id;
+            var applied = await App.ActAsync(s =>
+            {
+                var exists = WafraService.Find(s.Tx, id) is not null;
+                if (_type == TxType.Transfer)
+                {
+                    if (_toWalletId is null || _toWalletId == _walletId) throw new DomainException("err_wallet");
+                    if (isNew && !exists)
+                        App.Core.AddTransfer(s, new TransferInput { Id = id, FromWalletId = _walletId ?? "", ToWalletId = _toWalletId, Amount = amount.Value, Date = _date, Note = _note, MemberId = _memberId });
+                    else
+                        App.Core.UpdateTx(s, id, new TxPatch { Amount = amount.Value, Date = _date, Note = _note, WalletId = _walletId, ToWalletId = _toWalletId, MemberId = _memberId });
+                }
+                else
+                {
+                    if (_catId is null) throw new DomainException("err_category");
+                    // same id per open sheet: if a previous attempt already added it in memory, update instead of duplicating
+                    if (isNew && !exists)
+                        App.Core.AddTx(s, new TxInput { Id = id, Type = _type, Amount = amount.Value, CatId = _catId, Note = _note, Date = _date, WalletId = _walletId, MemberId = _memberId });
+                    else
+                        App.Core.UpdateTx(s, id, new TxPatch { Type = _type, Amount = amount.Value, CatId = _catId, Note = _note, Date = _date, WalletId = _walletId, MemberId = _memberId });
+                }
+                if (_walletId is not null) App.LastWalletId = _walletId;
+            }, okMsg: null);
+            if (!applied) return;
+            Platform.Haptic();
+            await CloseAsync();
+            if (isNew) App.ToastIfSaved(L.T("saved_x", ("x", L.Money(amount.Value))), action: new ToastAction(L["undo"], () => App.UndoAddAsync(id)));
+            else App.ToastIfSaved(L["updated"]);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task QuickPickAsync(QuickPick p)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var id = _id; // reuse the sheet's id: a second tap finds it and does nothing
+            if (WafraService.Find(App.State.Tx, id) is not null) return;
+            var applied = await App.ActAsync(s => App.Core.AddTx(s, new TxInput
+            {
+                Id = id, Type = p.Type, Amount = p.Amount, CatId = p.CatId, Date = App.Today, WalletId = _walletId, MemberId = _memberId,
+            }), okMsg: null);
+            if (!applied) return;
+            Platform.Haptic();
+            await CloseAsync();
+            App.ToastIfSaved(L.T("added_x", ("c", App.CatName(p.CatId)), ("a", L.Money(p.Amount))), action: new ToastAction(L["undo"], () => App.UndoAddAsync(id)));
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task DeleteAsync()
+    {
+        var id = _editId;
+        if (id is null) { await CloseAsync(); return; }
+        if (!await App.ActAsync(s => App.Core.DeleteTx(s, id), okMsg: null)) return;
+        await CloseAsync();
+        App.ToastIfSaved(L["deleted"], action: new ToastAction(L["undo"], () => App.RestoreTxAsync(id)));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Ui.KeypadRequested -= OnRequested;
+        Ui.HardwareKey -= OnHardwareKey;
+        if (_open) Ui.SetKeypadOpen(false);
+        if (_js is not null) { try { await _js.DisposeAsync(); } catch { /* gone */ } }
+    }
+}

@@ -1,0 +1,37 @@
+@* Two-tap confirm button (never confirm()). First tap arms it for 3 s ("Tap again to confirm"). *@
+@inject Loc L
+@implements IDisposable
+<button type="button" class="btn @Class @(_armed ? "armed" : "")" disabled="@Disabled" @onclick="Click">@(_armed ? L["tap_again"] : Label)</button>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string? Class { get; set; } = "ghost";
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback OnConfirm { get; set; }
+
+    private bool _armed;
+    private CancellationTokenSource? _cts;
+
+    private async Task Click()
+    {
+        if (!_armed)
+        {
+            _armed = true;
+            _cts?.Cancel();
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;
+            _ = Task.Delay(3000, token).ContinueWith(t =>
+            {
+                if (t.IsCanceled) return;
+                _armed = false;
+                _ = InvokeAsync(StateHasChanged);
+            }, TaskScheduler.Default);
+            return;
+        }
+        _cts?.Cancel();
+        _armed = false;
+        await OnConfirm.InvokeAsync();
+    }
+
+    public void Dispose() => _cts?.Cancel();
+}

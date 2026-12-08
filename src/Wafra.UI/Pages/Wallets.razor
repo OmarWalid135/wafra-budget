@@ -1,0 +1,236 @@
+@page "/wallets"
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+@inject IPlatformServices Platform
+@{
+    var today = App.Today;
+    var nw = App.Safe<NetWorth?>(() => WafraService.NetWorth(App.State, today), null);
+    var ws = App.ActiveWallets;
+    var ds = App.Safe<DebtsSummary?>(() => App.Core.DebtsSummary(App.State, today), null);
+    var openDebts = App.State.Debts.Where(d => !d.Deleted && !d.Closed)
+        .OrderBy(d => d.DueDate ?? DateOnly.MaxValue).ToList();
+    var loans = App.State.Loans.Where(l => !l.Deleted).ToList();
+    var gp = App.State.Settings.GoldPrices;
+    var assets = App.State.Assets.Where(a => !a.Deleted).ToList();
+}
+
+<header class="page-head"><h1 class="page-title">@L["tab_wallets"]</h1></header>
+
+@* Net worth breakdown *@
+@if (nw is not null)
+{
+    <section class="hero nw-hero">
+        <p class="hero-label">@L["net_worth"]</p>
+        <p class="hero-amount"><Amt Value="nw.Total" /></p>
+        <dl class="nw-grid">
+            <div class="nw-row"><dt>@L["nw_wallets"]</dt><dd><Amt Value="nw.Wallets" /></dd></div>
+            <div class="nw-row"><dt>@L["nw_assets"]</dt><dd><Amt Value="nw.Assets" /></dd></div>
+            <div class="nw-row"><dt>@L["nw_goals"]</dt><dd><Amt Value="nw.Goals" /></dd></div>
+            <div class="nw-row"><dt>@L["nw_receivables"]</dt><dd><Amt Value="nw.Receivables" /></dd></div>
+            <div class="nw-row"><dt>@L["nw_payables"]</dt><dd><Amt Value="-nw.Payables" Signed="true" /></dd></div>
+            <div class="nw-row"><dt>@L["nw_loans"]</dt><dd><Amt Value="-nw.Loans" Signed="true" /></dd></div>
+        </dl>
+    </section>
+}
+
+@* Wallets *@
+<SectionHead Title="@L["wallets"]">
+    <div class="head-actions">
+        @if (ws.Count > 1)
+        {
+            <button type="button" class="link-btn" @onclick='() => Ui.OpenKeypad(null, "transfer")'>@L["transfer"]</button>
+        }
+        <button type="button" class="link-btn" @onclick="() => OpenWallet(null)">+ @L["add_wallet"]</button>
+    </div>
+</SectionHead>
+@if (ws.Count > 0)
+{
+    <div class="card list">
+        @foreach (var w in ws)
+        {
+            var bal = App.Safe(() => WafraService.WalletBalance(App.State, w.Id, today), 0m);
+            <button type="button" class="tx-row" @key="w.Id" @onclick="() => OpenWallet(w)">
+                <span class="cat-ico" aria-hidden="true">@(string.IsNullOrEmpty(w.Icon) ? AppState.WalletIcon(w.Kind) : w.Icon)</span>
+                <span class="tx-main"><span class="tx-title">@w.Name</span><span class="tx-sub">@L["wkind_" + AppState.Key(w.Kind)]</span></span>
+                <Amt Value="bal" Class="@("tx-amt" + (bal < 0 ? " neg" : ""))" />
+            </button>
+        }
+    </div>
+}
+else
+{
+    <EmptyState Emoji="👛" Message="@L["no_wallets"]" ButtonLabel="@L["add_wallet"]" OnClick="() => OpenWallet(null)" />
+}
+
+@* Debts *@
+<SectionHead Title="@L["debts"]">
+    <button type="button" class="link-btn" @onclick="() => _debtOpen = true">+ @L["add_debt"]</button>
+</SectionHead>
+@if (ds is not null)
+{
+    <div class="stats two">
+        <Stat Label="@L["owed_to_me"]" Value="ds.OwedToMe" Class="pos" />
+        <Stat Label="@L["i_owe"]" Value="ds.IOwe" Class="neg" />
+    </div>
+}
+@if (openDebts.Count > 0)
+{
+    <div class="card list">
+        @foreach (var d in openDebts)
+        {
+            var outstanding = App.Safe(() => WafraService.DebtOutstanding(App.State, d.Id), d.Amount);
+            var overdue = d.DueDate is { } due && due < today;
+            var lent = d.Direction == DebtDirection.Lent;
+            var subs = new List<string> { lent ? L["owes_me"] : L["i_owe_them"] };
+            if (d.DueDate is { } dd) subs.Add(overdue ? L.T("overdue_since", ("d", L.DateShort(dd))) : L.T("due_on", ("d", L.DateShort(dd))));
+            if (!string.IsNullOrEmpty(d.Note)) subs.Add(d.Note);
+            <div class="debt-row @(overdue ? "overdue" : "")" @key="d.Id">
+                <div class="debt-top">
+                    <span class="cat-ico" aria-hidden="true">@(lent ? "🤝" : "🧾")</span>
+                    <span class="tx-main"><span class="tx-title">@d.Person</span><span class="tx-sub">@string.Join(" · ", subs)</span></span>
+                    <Amt Value="outstanding" Class="@("tx-amt " + (lent ? "pos" : "neg"))" />
+                </div>
+                @if (overdue)
+                {
+                    <span class="badge danger">@L["overdue"]</span>
+                }
+                <div class="row-actions">
+                    <button type="button" class="btn small primary" @onclick="() => { _payDebt = d; _payOutstanding = outstanding; }">@(lent ? L["record_payment_in"] : L["pay"])</button>
+                    <button type="button" class="btn small wa" @onclick="() => Remind(d)"><Icon Name="wa" />@L["remind_whatsapp"]</button>
+                    <ConfirmButton Label="@L["delete"]" Class="ghost small danger-txt" OnConfirm='() => App.ActAsync(s => App.Core.DeleteDebt(s, d.Id), L["deleted"])' />
+                </div>
+            </div>
+        }
+    </div>
+}
+else
+{
+    <p class="muted pad">@L["no_debts"]</p>
+}
+
+@* Loans *@
+<SectionHead Title="@L["loans"]">
+    <button type="button" class="link-btn" @onclick="() => _loanOpen = true">+ @L["add_loan"]</button>
+</SectionHead>
+@if (loans.Count > 0)
+{
+    <div class="card list">
+        @foreach (var l in loans)
+        {
+            var rec = App.State.Recurring.FirstOrDefault(r => r.Id == l.RecurringId && !r.Deleted);
+            var remaining = App.Safe(() => WafraService.LoanRemaining(App.State, l.Id), 0m);
+            var left = rec?.RemainingCount ?? (l.MonthlyPayment > 0 ? (int)Math.Round(remaining / l.MonthlyPayment) : 0);
+            var paid = Math.Max(0, l.TotalMonths - left);
+            var pct = l.TotalMonths > 0 ? (decimal)paid / l.TotalMonths * 100m : 0m;
+            <div class="budget-row" @key="l.Id">
+                <div class="budget-top">
+                    <span class="cat-ico" aria-hidden="true">🏦</span>
+                    <span class="budget-name">@l.Name@if (!string.IsNullOrEmpty(l.Lender)){<span class="muted small"> · @l.Lender</span>}</span>
+                    <span class="budget-amt"><Amt Value="remaining" /></span>
+                </div>
+                <Bar Pct="pct" Class="ok" Label="@l.Name" />
+                <p class="muted small">
+                    @L.T("installments_left", ("n", left), ("total", l.TotalMonths)) · <Amt Value="l.MonthlyPayment" /> @L["per_month"]
+                    @if (rec is not null && rec.Active)
+                    {
+                        @(" · " + L.T("next_on", ("d", L.DateShort(rec.NextDate))))
+                    }
+                </p>
+                <div class="row-actions">
+                    <ConfirmButton Label="@L["delete"]" Class="ghost small danger-txt" OnConfirm='() => App.ActAsync(s => App.Core.DeleteLoan(s, l.Id), L["deleted"])' />
+                </div>
+            </div>
+        }
+    </div>
+}
+else
+{
+    <p class="muted pad">@L["no_loans"]</p>
+}
+
+@* Assets *@
+<SectionHead Title="@L["assets"]">
+    <button type="button" class="link-btn" @onclick="() => OpenAsset(null)">+ @L["add_asset"]</button>
+</SectionHead>
+<div class="card gold">
+    <div class="gold-head">
+        <span class="gold-title">🪙 @L["gold_prices"]</span>
+        <button type="button" class="btn small ghost" @onclick="() => _goldOpen = true">@L["update_prices"]</button>
+    </div>
+    <div class="gold-grid">
+        @foreach (var k in AppState.Karats)
+        {
+            <div class="gold-cell">
+                <span class="muted small">@L.T("karat_x", ("k", k))</span>
+                @if (gp[k] > 0) { <Amt Value="gp[k]" /> } else { <span class="muted">—</span> }
+            </div>
+        }
+    </div>
+    <p class="muted small">@(App.State.Settings.GoldPricesUpdated is { } gu ? L.T("gold_updated", ("d", L.DateLong(gu))) : L["gold_never"])</p>
+</div>
+@if (assets.Count > 0)
+{
+    <div class="card list">
+        @foreach (var a in assets)
+        {
+            var v = App.Safe(() => WafraService.AssetValue(App.State, a), a.Value ?? 0m);
+            var sub = a.Kind == AssetKind.Gold ? L.T("gold_detail", ("g", a.Grams), ("k", a.Karat)) : L["akind_" + AppState.Key(a.Kind)];
+            <button type="button" class="tx-row" @key="a.Id" @onclick="() => OpenAsset(a)">
+                <span class="cat-ico" aria-hidden="true">@AppState.AssetIcon(a.Kind)</span>
+                <span class="tx-main"><span class="tx-title">@a.Name</span><span class="tx-sub">@sub</span></span>
+                <Amt Value="v" Class="tx-amt" />
+            </button>
+        }
+    </div>
+}
+else
+{
+    <p class="muted pad">@L["no_assets"]</p>
+}
+
+@if (_walletOpen)
+{
+    <WalletSheet Wallet="_wallet" OnClose="() => _walletOpen = false" />
+}
+@if (_debtOpen)
+{
+    <DebtSheet OnClose="() => _debtOpen = false" />
+}
+@if (_payDebt is not null)
+{
+    <PayDebtSheet Debt="_payDebt" Outstanding="_payOutstanding" OnClose="() => _payDebt = null" />
+}
+@if (_loanOpen)
+{
+    <LoanSheet OnClose="() => _loanOpen = false" />
+}
+@if (_assetOpen)
+{
+    <AssetSheet Asset="_asset" OnClose="() => _assetOpen = false" />
+}
+@if (_goldOpen)
+{
+    <GoldSheet OnClose="() => _goldOpen = false" />
+}
+
+@code {
+    private bool _walletOpen, _debtOpen, _loanOpen, _assetOpen, _goldOpen;
+    private Wallet? _wallet;
+    private Asset? _asset;
+    private Debt? _payDebt;
+    private decimal _payOutstanding;
+
+    private void OpenWallet(Wallet? w) { _wallet = w; _walletOpen = true; }
+    private void OpenAsset(Asset? a) { _asset = a; _assetOpen = true; }
+
+    private async Task Remind(Debt d)
+    {
+        string url;
+        try { url = WafraService.WhatsAppReminder(App.State, d.Id, L.Lang); }
+        catch (DomainException e) { App.ShowError(e); return; }
+        if (!url.StartsWith("https://wa.me/", StringComparison.Ordinal)) return;
+        try { await Platform.OpenUrlAsync(url); }
+        catch (Exception) { App.ShowError("err_generic"); }
+    }
+}

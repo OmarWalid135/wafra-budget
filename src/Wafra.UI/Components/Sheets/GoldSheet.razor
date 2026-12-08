@@ -1,0 +1,39 @@
+@inject AppState App
+@inject Loc L
+
+<FormSheet Title="@L["gold_prices"]" OnSubmit="SubmitAsync" OnClose="OnClose">
+    <p class="muted small">@L["gold_help"]</p>
+    <label class="field">
+        <span class="field-label">@L.T("price_per_gram", ("k", 24))</span>
+        <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_k24" @bind:event="oninput" />
+    </label>
+    <label class="field">
+        <span class="field-label">@L.T("price_per_gram", ("k", 21))</span>
+        <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_k21" @bind:event="oninput" />
+    </label>
+    <label class="field">
+        <span class="field-label">@L.T("price_per_gram", ("k", 18))</span>
+        <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0" @bind="_k18" @bind:event="oninput" />
+    </label>
+</FormSheet>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string _k24 = "", _k21 = "", _k18 = "";
+
+    protected override void OnInitialized()
+    {
+        var gp = App.State.Settings.GoldPrices;
+        _k24 = gp.K24 > 0 ? L.PlainNum(gp.K24) : "";
+        _k21 = gp.K21 > 0 ? L.PlainNum(gp.K21) : "";
+        _k18 = gp.K18 > 0 ? L.PlainNum(gp.K18) : "";
+    }
+
+    private Task<bool> SubmitAsync() => App.ActAsync(s =>
+    {
+        var p = new GoldPricesInput { K24 = App.ReadOptionalAmount(_k24), K21 = App.ReadOptionalAmount(_k21), K18 = App.ReadOptionalAmount(_k18) };
+        if (p.K24 is null && p.K21 is null && p.K18 is null) throw new DomainException("err_amount");
+        App.Core.SetGoldPrices(s, p, App.Today);
+    }, L["gold_saved"]);
+}

@@ -1,0 +1,54 @@
+@inject AppState App
+@inject Loc L
+@{
+    var sum = WafraService.MonthSummary(App.State, AppState.MonthStart(App.Today));
+    var spent = sum.ByCategory.ToDictionary(r => r.CatId, r => r.Spent);
+    var cats = App.ActiveCats(TxType.Expense);
+    var total = cats.Sum(c => c.Budget);
+}
+
+<form class="card budgets-form" novalidate @onsubmit="SaveAsync">
+    <p class="muted small">@L["budgets_help"]</p>
+    @foreach (var c in cats)
+    {
+        <label class="budget-input-row" @key="c.Id">
+            <span class="cat-ico" aria-hidden="true">@(c.Icon ?? "📦")</span>
+            <span class="tx-main">
+                <span class="tx-title">@App.CatName(c)</span>
+                <span class="tx-sub">@(c.Kind is { } k ? L["ckind_" + AppState.Key(k)] + " · " : "")@L.T("spent_x", ("x", L.Money(spent.GetValueOrDefault(c.Id))))</span>
+            </span>
+            <input type="text" inputmode="decimal" dir="ltr" class="amount-input" autocomplete="off" placeholder="@L.Placeholder0"
+                   aria-label="@L.T("budget_for", ("c", App.CatName(c)))"
+                   value="@Value(c)" @oninput='e => _values[c.Id] = e.Value?.ToString() ?? ""' />
+        </label>
+    }
+    <p class="total-line">@L["total_budget"] <Amt Value="total" /></p>
+    <button type="submit" class="btn primary block" disabled="@_busy">@L["save_budgets"]</button>
+</form>
+
+@code {
+    private readonly Dictionary<string, string> _values = new();
+    private bool _busy;
+
+    private string Value(Category c) =>
+        _values.TryGetValue(c.Id, out var v) ? v : c.Budget > 0 ? L.PlainNum(c.Budget) : "";
+
+    private async Task SaveAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            await App.ActAsync(s =>
+            {
+                // validate everything first, then apply
+                var vals = App.ActiveCats(TxType.Expense)
+                    .Select(c => (c.Id, V: App.ReadAmount(string.IsNullOrWhiteSpace(Value(c)) ? "0" : Value(c), allowZero: true)))
+                    .ToList();
+                foreach (var (id, v) in vals) App.Core.SetBudget(s, id, v);
+            }, L["budgets_saved"]);
+            _values.Clear();
+        }
+        finally { _busy = false; }
+    }
+}

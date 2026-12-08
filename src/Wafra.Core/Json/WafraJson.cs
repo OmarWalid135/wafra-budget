@@ -1,0 +1,98 @@
+using System.Globalization;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+
+namespace Wafra.Core;
+
+/// <summary>Strict 'yyyy-MM-dd'.</summary>
+public sealed class IsoDateConverter : JsonConverter<DateOnly>
+{
+    public override DateOnly Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.String || !IsoDate.TryParse(reader.GetString(), out var d))
+            throw new JsonException("date");
+        return d;
+    }
+    public override void Write(Utf8JsonWriter writer, DateOnly value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToIso());
+}
+
+/// <summary>Optional 'yyyy-MM-dd'; "" and null read as null (JS optDate).</summary>
+public sealed class OptionalIsoDateConverter : JsonConverter<DateOnly?>
+{
+    public override bool HandleNull => true;
+    public override DateOnly? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null) return null;
+        if (reader.TokenType != JsonTokenType.String) throw new JsonException("date");
+        var s = reader.GetString();
+        if (string.IsNullOrEmpty(s)) return null;
+        return IsoDate.TryParse(s, out var d) ? d : throw new JsonException("date");
+    }
+    public override void Write(Utf8JsonWriter writer, DateOnly? value, JsonSerializerOptions options)
+    {
+        if (value is null) writer.WriteNullValue(); else writer.WriteStringValue(value.Value.ToIso());
+    }
+}
+
+/// <summary>LocalizedText from {"en","ar"} or a plain string.</summary>
+public sealed class LocalizedTextConverter : JsonConverter<LocalizedText>
+{
+    public override LocalizedText? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null) return null;
+        if (reader.TokenType == JsonTokenType.String) { var s = reader.GetString(); return new LocalizedText(s, s); }
+        if (reader.TokenType != JsonTokenType.StartObject) throw new JsonException("name");
+        var t = new LocalizedText();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            var prop = reader.GetString();
+            reader.Read();
+            string? v = reader.TokenType switch
+            {
+                JsonTokenType.String => reader.GetString(),
+                JsonTokenType.Null => null,
+                _ => throw new JsonException("name"),
+            };
+            if (prop == "en") t.En = v; else if (prop == "ar") t.Ar = v;
+        }
+        return t;
+    }
+    public override void Write(Utf8JsonWriter writer, LocalizedText value, JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("en", value.En);
+        writer.WriteString("ar", value.Ar);
+        writer.WriteEndObject();
+    }
+}
+
+/// <summary>Source-generated metadata (trim/AOT friendly, Blazor WASM safe).</summary>
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    WriteIndented = true,
+    Converters = new[] { typeof(IsoDateConverter), typeof(OptionalIsoDateConverter), typeof(LocalizedTextConverter) })]
+[JsonSerializable(typeof(WafraBackup))]
+[JsonSerializable(typeof(WafraState))]
+public partial class WafraJsonContext : JsonSerializerContext { }
+
+/// <summary>JSON entry points. Use <see cref="Options"/> for stores (camelCase, JS-compatible).</summary>
+public static class WafraJson
+{
+    public static readonly JsonSerializerOptions Options = new(WafraJsonContext.Default.Options)
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    private static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
+
+    public static string SerializeState(WafraState s) => JsonSerializer.Serialize(s, Info<WafraState>());
+    public static WafraState? DeserializeState(string json) => JsonSerializer.Deserialize(json, Info<WafraState>());
+    public static string SerializeBackup(WafraBackup b) => JsonSerializer.Serialize(b, Info<WafraBackup>());
+    public static WafraState? DeserializeState(JsonElement e) => e.Deserialize(Info<WafraState>());
+    /// <summary>Deep copy through JSON.</summary>
+    public static WafraState Clone(WafraState s) => DeserializeState(SerializeState(s))!;
+}

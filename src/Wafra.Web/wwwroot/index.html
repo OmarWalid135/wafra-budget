@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="وفرة: مدير أموال البيت، يعمل دون إنترنت. Wafra: an offline household money manager." />
+    <meta name="theme-color" content="#0f766e" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Wafra" />
+    <meta name="format-detection" content="telephone=no" />
+    <title>وفرة | Wafra</title>
+    <!-- Base path. "/" for a site root; for a subpath publish with -p:WafraBaseHref=/wafra/
+         (Wafra.Web.csproj rewrites this tag and the service-worker manifest hash after publish). -->
+    <base href="/" />
+    <link rel="preload" id="webassembly" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+    <link rel="stylesheet" href="_content/Wafra.UI/css/styles.css" />
+    <link rel="stylesheet" href="_content/Wafra.UI/css/wafra-blazor.css" />
+    <link rel="stylesheet" href="css/app.css" />
+    <script type="importmap"></script>
+</head>
+
+<body>
+    <div id="app">
+        <div class="boot" role="status" aria-label="Loading / جارٍ التحميل">
+            <img src="icon-192.png" alt="" width="96" height="96" />
+            <div class="boot-bar"></div>
+        </div>
+    </div>
+
+    <div id="blazor-error-ui" data-nosnippet>
+        حدث خطأ غير متوقع. An unhandled error has occurred.
+        <a href="." class="reload">Reload / إعادة التحميل</a>
+        <span class="dismiss">🗙</span>
+    </div>
+    <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' }).catch(function () { });
+        }
+    </script>
+</body>
+
+</html>

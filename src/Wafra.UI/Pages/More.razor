@@ -1,0 +1,66 @@
+@page "/more"
+@page "/more/{Sub}"
+@inject AppState App
+@inject Loc L
+@inject NavigationManager Nav
+
+@if (string.IsNullOrEmpty(Sub) || !Titles.ContainsKey(Sub))
+{
+    <header class="page-head">
+        <h1 class="page-title">@L["tab_more"]</h1>
+        @if (App.IsPro)
+        {
+            <span class="badge pro">PRO</span>
+        }
+    </header>
+    <div class="card list">
+        @foreach (var (key, emoji, title, desc) in Items)
+        {
+            <button type="button" class="tx-row" @onclick='() => Nav.NavigateTo("more/" + key)'>
+                <span class="cat-ico" aria-hidden="true">@emoji</span>
+                <span class="tx-main">
+                    <span class="tx-title">@L[title]</span>
+                    <span class="tx-sub">@(key == "pro" && App.IsPro ? L["pro_active"] : L[desc])</span>
+                </span>
+                <Icon Name="chevNext" Class="flip-rtl chev" />
+            </button>
+        }
+    </div>
+    <p class="muted small pad center">@L["privacy_note"]</p>
+}
+else
+{
+    <header class="page-head">
+        <button type="button" class="icon-btn" aria-label="@L["back"]" @onclick='() => Nav.NavigateTo("more")'><Icon Name="back" Class="flip-rtl" /></button>
+        <h1 class="page-title">@L[Titles[Sub]]</h1>
+    </header>
+    @switch (Sub)
+    {
+        case "budgets": <BudgetsPanel /> break;
+        case "recurring": <RecurringPanel /> break;
+        case "insights": <InsightsPanel /> break;
+        case "household": <HouseholdPanel /> break;
+        case "settings": <SettingsPanel /> break;
+        case "pro": <ProPanel /> break;
+    }
+}
+
+@code {
+    [Parameter] public string? Sub { get; set; }
+
+    private static readonly Dictionary<string, string> Titles = new()
+    {
+        ["budgets"] = "budgets", ["recurring"] = "recurring", ["insights"] = "insights",
+        ["household"] = "household", ["settings"] = "settings", ["pro"] = "pro_title",
+    };
+
+    private static readonly (string Key, string Emoji, string Title, string Desc)[] Items =
+    [
+        ("budgets", "📊", "budgets", "budgets_desc"),
+        ("recurring", "🔁", "recurring", "recurring_desc"),
+        ("insights", "📈", "insights", "insights_desc"),
+        ("household", "👨‍👩‍👧", "household", "household_desc"),
+        ("settings", "⚙️", "settings", "settings_desc"),
+        ("pro", "⭐", "pro_title", "pro_desc"),
+    ];
+}
