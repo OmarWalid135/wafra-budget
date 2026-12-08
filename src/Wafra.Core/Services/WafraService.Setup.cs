@@ -493,8 +493,7 @@ public sealed partial class WafraService
             {
                 var catName = CategoryName(state, r.CatId, lang);
                 var link = r.LoanId is not null ? "wafra://loans/" + r.LoanId : "wafra://recurring/" + r.Id;
-                var d = r.NextDate;
-                for (var i = 0; (r.RemainingCount is null || i < r.RemainingCount) && d <= lastDay.AddDays(1); i++, d = NextOccurrence(r.Freq, r.Day, d))
+                foreach (var d in PendingOccurrences(r).TakeWhile(x => x <= lastDay.AddDays(1)))
                 {
                     if (d < today) continue;
                     Dictionary<string, object?> P(int dd) => new()

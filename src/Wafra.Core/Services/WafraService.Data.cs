@@ -241,6 +241,45 @@ public sealed partial class WafraService
         }
     }
 
+    /// <summary>
+    /// W22: schedule config (Freq/Day/Anchor/StartsOn/Amount) comes from the LWW winner as a whole; posting progress is rebuilt from
+    /// the posted occurrences (Tx/GoalTx ids rec_&lt;ruleId&gt;_&lt;date&gt;, deleted ones included) instead of mixing cursors:
+    /// NextDate = max(winner's NextDate, first occurrence of the WINNER's schedule after the last posted occurrence), so nothing is
+    /// re-posted and the phase is the winner's. RemainingCount loses the posts the winner had not seen (posted on/after its NextDate);
+    /// 0 → inactive.
+    /// </summary>
+    private static void ReconcileRecurringCursors(WafraState state, IEnumerable<string> ruleIds)
+    {
+        var ids = ruleIds.ToHashSet(StringComparer.Ordinal);
+        if (ids.Count == 0) return;
+        var posted = new Dictionary<string, List<DateOnly>>(StringComparer.Ordinal);
+        void Collect(string id, string? rid)
+        {
+            if (rid is null || !ids.Contains(rid)) return;
+            var prefix = "rec_" + rid + "_";
+            if (!id.StartsWith(prefix, StringComparison.Ordinal) || !IsoDate.TryParse(id[prefix.Length..], out var d)) return;
+            if (!posted.TryGetValue(rid, out var l)) posted[rid] = l = new();
+            l.Add(d);
+        }
+        foreach (var t in state.Tx) Collect(t.Id, t.RecurringId);
+        foreach (var g in state.GoalTx) Collect(g.Id, g.RecurringId);
+        foreach (var r in state.Recurring)
+        {
+            if (!ids.Contains(r.Id) || r.NextDate == default || !posted.TryGetValue(r.Id, out var dates)) continue;
+            var last = dates.Max();
+            var winnerNext = r.NextDate;
+            var after = FirstOccurrence(r.Freq, r.Day, last.AddDays(1), r.Anchor);
+            if (after > r.NextDate) r.NextDate = after;
+            if (r.RemainingCount is int rem)
+            {
+                // posts at/after the winner's cursor were made elsewhere after the winner last saw the rule
+                var unseen = dates.Count(d => d >= winnerNext);
+                r.RemainingCount = Math.Max(0, rem - unseen);
+                if (r.RemainingCount == 0) r.Active = false;
+            }
+        }
+    }
+
     /// <summary>LWW order: UpdatedAt, then DeviceId (ordinal). &gt; 0 when a is newer.</summary>
     public static int CompareVersion(SyncEntity a, SyncEntity b)
     {
@@ -257,14 +296,7 @@ public sealed partial class WafraService
             var mine = local[i];
             var cmp = CompareVersion(item, mine);
             if (household ? cmp <= 0 : cmp < 0) continue;
-            if (item is Recurring ri && mine is Recurring rm && ri.NextDate < rm.NextDate)
-            {
-                // never rewind a schedule: restore keeps the further copy (JS); household keeps the newer edit but the further progress
-                if (!household) continue;
-                ri.NextDate = rm.NextDate; ri.RemainingCount = rm.RemainingCount;
-                if (rm.RemainingCount is <= 0) ri.Active = false;
-            }
-            local[i] = item; updated++;
+            local[i] = item; updated++; // recurring cursors are reconciled after the merge (W22: ReconcileRecurringCursors)
         }
     }
 
@@ -285,6 +317,7 @@ public sealed partial class WafraService
         MergeList(state.SmsSenders, src.SmsSenders, household, ref added, ref updated);
         MergeList(state.PendingCaptures, src.PendingCaptures, household, ref added, ref updated);
         MergeList(state.CaptureRules, src.CaptureRules, household, ref added, ref updated);
+        ReconcileRecurringCursors(state, src.Recurring.Select(r => r.Id));
         var ls = state.Settings;
         foreach (var m in p.Members)
         {

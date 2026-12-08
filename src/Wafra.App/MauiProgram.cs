@@ -28,7 +28,7 @@ public static class MauiProgram
 
 #if ANDROID || IOS
 		// SPEC v4 B layer 1: on-device reminders. Android channels are created here (user-visible in system settings).
-		builder.UseLocalNotification(config => config.AddAndroid(android =>
+		builder.UseLocalNotification(config => config.AddCategory(MauiNotificationService.CreateUndoCategory()).AddAndroid(android =>
 		{
 			android.AddChannel(new AndroidNotificationChannelRequest
 			{

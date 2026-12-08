@@ -99,10 +99,11 @@ Notes:
   declare **Device or other IDs → collected, not shared, optional, purpose App functionality**. See
   [NOTIFICATIONS.md](NOTIFICATIONS.md#google-play-data-safety).
 - `POST_NOTIFICATIONS` (Android 13+) is declared for reminders. No exact-alarm permission is used.
-- The **default** build includes `RECEIVE_SMS` (`WAFRA_SMS`, bank SMS capture). Play then requires the
-  **Permissions Declaration Form** ("SMS-based money management"). Either submit it as described in
-  [SMS-CAPTURE.md](SMS-CAPTURE.md), or build the Play AAB with `-p:WafraSms=false`. SMS content is processed on the
-  device only, so "Messages" stays not collected.
+- The **default** build is the Play build: it has **no SMS permission** (W30), so the commands in this guide produce
+  it unchanged. The direct/sideload APK with automatic bank-SMS capture is built with `-p:WafraSms=true`, which adds
+  `RECEIVE_SMS`. Upload that variant to Play only after the **Permissions Declaration Form** ("SMS-based money
+  management", see [SMS-CAPTURE.md](SMS-CAPTURE.md)) is approved. SMS content is processed on the device only, so
+  "Messages" stays not collected. CI builds both variants and asserts their permissions.
 
 ## 5. Store listing checklist
 

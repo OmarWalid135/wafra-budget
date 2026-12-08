@@ -176,7 +176,7 @@
         _busy = true;
         try
         {
-            var r = await App.IngestSharedSmsAsync(string.IsNullOrWhiteSpace(_pasteSender) ? null : _pasteSender.Trim(), _pasteText);
+            var r = await App.IngestSharedSmsAsync(string.IsNullOrWhiteSpace(_pasteSender) ? null : _pasteSender.Trim(), _pasteText, CaptureOrigin.Pasted);
             if (r is { Status: SmsIngestStatuses.Pending or SmsIngestStatuses.AutoAdded }) _pasteText = ""; // never kept
         }
         finally { _busy = false; }

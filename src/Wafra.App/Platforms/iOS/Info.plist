@@ -5,6 +5,11 @@
     <!-- CFBundleIdentifier / CFBundleShortVersionString / CFBundleVersion / CFBundleDisplayName and
          MinimumOSVersion (15.0) are injected at build time from Wafra.App.csproj
          (ApplicationId, ApplicationDisplayVersion, ApplicationVersion, ApplicationTitle, SupportedOSPlatformVersion). -->
+    <!-- W23: Firebase (only in FCM builds) creates no token and collects no analytics before opt-in. -->
+    <key>FirebaseMessagingAutoInitEnabled</key>
+    <false/>
+    <key>FIREBASE_ANALYTICS_COLLECTION_ENABLED</key>
+    <false/>
     <!-- SPEC v4 C: wafra:// deep links (Shortcuts "Open URL" wafra://sms?sender=..&text=.., notification links). -->
     <key>CFBundleURLTypes</key>
     <array>

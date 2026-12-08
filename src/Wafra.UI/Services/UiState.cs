@@ -57,6 +57,16 @@ public sealed class UiState
 
     public void NotifyChanged() => Changed?.Invoke();
 
+    /// <summary>W24: an external wafra://undo-capture/&lt;txId&gt; link asks for confirmation (UndoCaptureConfirm) instead of
+    /// undoing directly. null = no confirmation shown.</summary>
+    public string? UndoCaptureTxId { get; private set; }
+
+    public void RequestUndoCapture(string? txId)
+    {
+        UndoCaptureTxId = txId;
+        Changed?.Invoke();
+    }
+
     /// <summary>Guided tour (coach marks) currently shown.</summary>
     public bool TourActive { get; private set; }
 

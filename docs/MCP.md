@@ -170,11 +170,23 @@ budget this month, safe-to-spend, goal progress or debt outstanding.
 - **Atomic saves:** every write goes to a temp file in the same folder, which then replaces the ledger. A crash never leaves a half-written file.
 - **One writer at a time:** writes hold an exclusive `<ledger>.lock` file. A second server or tool that tries to write waits, then fails
   with a readable "ledger is locked" message.
-- **Audit log:** one JSON line per write in `<ledger>.audit.log` with the timestamp, tool, device and record ids. It holds no amounts and
-  no notes, except the previous budget value for `set_budget`, which undo needs.
-- **Undo:** `undo_last_write` reverts the newest MCP write that hasn't been undone yet. It soft-deletes the created transaction, transfer,
-  goal deposit, debt or repayment (a repayment undo also reopens the debt), or restores the previous budget. It never touches records
-  created in the app.
+- **Journal (inside the ledger file):** each write gets an operation id. Its undo metadata, the post-write versions of the records
+  it touched, and its original result are stored in an `mcpJournal` key of the backup envelope. The app's importer ignores that key.
+  The journal is committed in the **same atomic replace** as the change itself, so a crash can never leave a write without its undo
+  record. It keeps the last 500 operations, and the stored results of the last 50. If you replace the file with a fresh phone export,
+  the journal starts empty, so there is nothing left to undo.
+- **Audit log:** `<ledger>.audit.log` is informational only. It is derived from the journal (re-derived at the next write or start if
+  a crash interrupted it), with one JSON line per operation: timestamp, op id, tool, device, requestId and record ids. It holds no
+  amounts and no notes.
+- **Safe retries:** every write tool takes an optional `requestId`. Repeating a call with the same `requestId` returns the original
+  result (`replayed: true`) instead of writing twice. Reusing a `requestId` for different arguments is refused. Without a `requestId`,
+  an identical call (same tool and normalized arguments) within 10 seconds is treated as a retry. Pass a new `requestId` to really
+  record a second identical entry.
+- **Undo:** `undo_last_write` reverts the newest MCP write that hasn't been undone yet. It soft-deletes the created transaction,
+  transfer, goal deposit, debt or repayment (a repayment undo also reopens the debt), or restores the previous budget. It **refuses,
+  and changes nothing**, when the data changed after the MCP wrote it: the record was edited or deleted (for example in the app, then
+  merged back), a debt has any repayment, a budget is no longer the amount the MCP set, or a goal would go below 0. The error lists
+  the conflicting records and the device that changed them. Undo never touches records created in the app.
 - **Validation:** every change goes through `WafraService`, with the same rules and error codes as the app, including free-plan limits.
   For example, a 4th open debt returns `[err_pro_required]`.
 - A ledger written by a **newer** Wafra version is refused (`err_newer_version`) and never overwritten.

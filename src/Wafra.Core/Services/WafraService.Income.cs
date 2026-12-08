@@ -34,13 +34,20 @@ public sealed partial class WafraService
         for (var d = FirstOccurrence(r.Freq, r.Day, from, r.Anchor); d <= to; d = d.AddDays(step)) yield return d;
     }
 
-    /// <summary>Upcoming due dates of an active rule from its NextDate (unposted backlog included) up to (excluding) end.</summary>
-    private static IEnumerable<DateOnly> DueBefore(Recurring r, DateOnly end)
+    /// <summary>
+    /// W27: the shared finite-schedule iterator. Every occurrence still to be posted, from NextDate (unposted backlog included),
+    /// respecting RemainingCount (a finished rule yields nothing). Inactive or deleted rules yield nothing.
+    /// </summary>
+    public static IEnumerable<DateOnly> PendingOccurrences(Recurring r, int max = 400)
     {
+        if (r.Deleted || !r.Active || r.NextDate == default) yield break;
         var d = r.NextDate;
-        for (var i = 0; d < end && (r.RemainingCount is null || i < r.RemainingCount) && i < 400; i++, d = NextOccurrence(r.Freq, r.Day, d))
+        for (var i = 0; (r.RemainingCount is null || i < r.RemainingCount) && i < max; i++, d = NextOccurrence(r.Freq, r.Day, d))
             yield return d;
     }
+
+    /// <summary>Pending occurrences strictly before end.</summary>
+    private static IEnumerable<DateOnly> DueBefore(Recurring r, DateOnly end) => PendingOccurrences(r).TakeWhile(d => d < end);
 
     // ================================================================ income sources
     /// <summary>Live income rules (Recurring with Kind Tx, Type Income).</summary>
@@ -95,10 +102,16 @@ public sealed partial class WafraService
         return Money.FromMinor(IncomeBySource(s, month).Where(r => r.RecurringId is not null).Sum(r => Money.ToMinor(r.Expected, c)), c);
     }
 
-    /// <summary>The period a variable occurrence covers: its calendar month (monthly) or (previous, next occurrence) otherwise.</summary>
-    private static (DateOnly From, DateOnly To) VariablePeriod(Recurring r, DateOnly occurrence) =>
+    /// <summary>Days before a weekly/biweekly variable occurrence from which a receipt counts for it.</summary>
+    public const int VariableIncomeLeadDays = 3;
+
+    /// <summary>
+    /// W26: the (inclusive) period a variable occurrence owns. Periods never overlap, so one receipt clears exactly one check-in:
+    /// monthly → its calendar month; weekly/biweekly → [occurrence − 3 days, next occurrence − 3 days).
+    /// </summary>
+    public static (DateOnly From, DateOnly To) VariablePeriod(Recurring r, DateOnly occurrence) =>
         r.Freq == RecurrenceFreq.Monthly ? IsoDate.MonthRange(occurrence)
-            : (PrevOccurrence(r, occurrence).AddDays(1), NextOccurrence(r.Freq, r.Day, occurrence).AddDays(-1));
+            : (occurrence.AddDays(-VariableIncomeLeadDays), NextOccurrence(r.Freq, r.Day, occurrence).AddDays(-VariableIncomeLeadDays - 1));
 
     /// <summary>True when an income transaction linked to the rule falls in the occurrence's period.</summary>
     public static bool VariableIncomeReceived(WafraState s, Recurring r, DateOnly occurrence)
@@ -149,11 +162,15 @@ public sealed partial class WafraService
         var c = Cur(state);
         var month = MonthSafeToSpend(state, date);
         DateOnly? next = null;
-        foreach (var r in IncomeSources(state).Where(r => r.Active && !r.Variable && r.NextDate != default))
+        foreach (var r in IncomeSources(state).Where(r => !r.Variable))
         {
-            if (r.RemainingCount is <= 0) continue;
-            var n = r.NextDate > date ? r.NextDate : FirstOccurrence(r.Freq, r.Day, date.AddDays(1), r.Anchor);
-            if (next is null || n < next) next = n;
+            // the first still-pending occurrence after today; backlog occurrences consume the remaining count (W27)
+            foreach (var n in PendingOccurrences(r))
+            {
+                if (n <= date) continue;
+                if (next is null || n < next) next = n;
+                break;
+            }
         }
         if (next is not DateOnly payday) return new SafeToSpendInfo(month, "month", null, 0, 0, 0, 0);
 

@@ -55,6 +55,9 @@ jobs:
       - name: Test Wafra.UI (bUnit)
         run: dotnet test tests/Wafra.UI.Tests -c Release --logger "trx;LogFileName=ui-tests.trx" --results-directory TestResults
 
+      - name: Test host code (SqliteWafraStore revision CAS, W18)
+        run: dotnet test tests/Wafra.Host.Tests -c Release --logger "trx;LogFileName=host-tests.trx" --results-directory TestResults
+
       - name: Test Wafra.Mcp
         run: dotnet test tests/Wafra.Mcp.Tests -c Release --logger "trx;LogFileName=mcp-tests.trx" --results-directory TestResults
 
@@ -142,17 +145,41 @@ jobs:
 
       # Release + APK format: trimmed, assemblies embedded (runs standalone when sideloaded),
       # signed with the debug key because no keystore is supplied. versionCode = run number.
-      - name: Build APK
+      # W30: two variants. Play (default WafraSms=false: no SMS permission) and the direct/sideload APK with
+      # automatic bank-SMS capture (-p:WafraSms=true). See docs/SMS-CAPTURE.md.
+      - name: Build APK (Play variant, no SMS permission)
         run: >
           dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release
           -p:AndroidPackageFormats=apk
           -p:ApplicationVersion=${{ github.run_number }}
           -p:AndroidSdkDirectory="$ANDROID_HOME"
           -p:JavaSdkDirectory="$JAVA_HOME"
-          -o artifacts/android
+          -o artifacts/android-play
 
-      - name: List outputs
-        run: ls -la artifacts/android
+      - name: Build APK (direct variant, WAFRA_SMS)
+        run: >
+          dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release
+          -p:WafraSms=true
+          -p:AndroidPackageFormats=apk
+          -p:ApplicationVersion=${{ github.run_number }}
+          -p:AndroidSdkDirectory="$ANDROID_HOME"
+          -p:JavaSdkDirectory="$JAVA_HOME"
+          -o artifacts/android-sms
+
+      # Merged-manifest assertion on the final APKs: Play must NOT request any SMS permission; the SMS variant must
+      # request RECEIVE_SMS (and never READ_SMS). Neither may request exact alarms.
+      - name: Assert SMS permissions per variant
+        run: |
+          set -euo pipefail
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2
+          perms() { "$AAPT2" dump permissions "$(ls "$1"/*-Signed.apk | head -1)"; }
+          PLAY=$(perms artifacts/android-play); SMS=$(perms artifacts/android-sms)
+          echo "--- play"; echo "$PLAY"; echo "--- sms"; echo "$SMS"
+          if echo "$PLAY" | grep -Eq "android.permission.(RECEIVE_SMS|READ_SMS|SEND_SMS|RECEIVE_MMS)"; then echo "::error::Play variant requests an SMS permission"; exit 1; fi
+          echo "$SMS" | grep -q "android.permission.RECEIVE_SMS" || { echo "::error::SMS variant lacks RECEIVE_SMS"; exit 1; }
+          if echo "$SMS" | grep -q "android.permission.READ_SMS"; then echo "::error::READ_SMS must never be requested"; exit 1; fi
+          if echo "$PLAY$SMS" | grep -Eq "SCHEDULE_EXACT_ALARM|USE_EXACT_ALARM"; then echo "::error::exact-alarm permission found"; exit 1; fi
+          echo "Manifest permissions OK."
 
       - name: Remove Firebase config from the workspace
         if: always()
@@ -160,8 +187,15 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wafra-android-apk
-          path: artifacts/android/*-Signed.apk
+          name: wafra-android-play
+          path: artifacts/android-play/*-Signed.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wafra-android-apk-sms
+          path: artifacts/android-sms/*-Signed.apk
           if-no-files-found: error
           retention-days: 30
 

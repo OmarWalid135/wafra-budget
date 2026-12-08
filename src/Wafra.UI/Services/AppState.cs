@@ -4,7 +4,7 @@ namespace Wafra.UI.Services;
 
 /// <summary>
 /// Owns the in-memory <see cref="WafraState"/>: loads it through <see cref="IWafraStore"/>, runs Migrate +
-/// PostDueRecurring on start and on resume, and saves after every mutation. A failed save shows an error
+/// CatchUpRecurring on start and on resume (saved whenever StateChanged), and saves after every mutation. A failed save shows an error
 /// toast with Retry and KEEPS the in-memory state (never a success toast in that case).
 /// Raises <see cref="Changed"/> so the layout re-renders.
 /// </summary>
@@ -79,7 +79,7 @@ public sealed partial class AppState : IDisposable
     }
 
     // ------------------------------------------------------------------ lifecycle
-    /// <summary>Loads state once (idempotent): Migrate + PostDueRecurring, toast when items were auto-posted.</summary>
+    /// <summary>Loads state once (idempotent): Migrate + CatchUpRecurring (saved on StateChanged), toast when items were auto-posted.</summary>
     public Task InitializeAsync() => _initTask ??= InitCoreAsync();
 
     private async Task InitCoreAsync()
@@ -119,8 +119,7 @@ public sealed partial class AppState : IDisposable
 
         if (RecoveryError is null && State.Settings.Onboarded)
         {
-            var posted = PostDue();
-            if (posted > 0) { _version++; if (await SaveAsync()) _toast.Show(_loc.T("recurring_posted", ("n", posted))); }
+            await CatchUpAsync();
         }
         Changed?.Invoke();
     }
@@ -142,17 +141,22 @@ public sealed partial class AppState : IDisposable
         {
             var migrated = WafraService.Migrate(State);
             if (!ReferenceEquals(migrated, State)) { State = migrated; _version++; await VerifyProQuietAsync(State); }
-            var posted = PostDue();
-            if (posted > 0) { _version++; if (await SaveAsync()) _toast.Show(_loc.T("recurring_posted", ("n", posted))); }
+            await CatchUpAsync();
         }
         ScheduleNotifications();
         NotifyChanged();
     }
 
-    private int PostDue()
+    /// <summary>W28: posts due recurring items and saves whenever Core reports StateChanged (a posting, an advanced schedule
+    /// cursor or an auto-pause), not only when something was posted. The "posted" toast still needs a posting.</summary>
+    private async Task CatchUpAsync()
     {
-        try { return Core.PostDueRecurring(State, Today).Count; }
-        catch (DomainException e) { ShowError(e); return 0; }
+        CatchUpResult r;
+        try { r = Core.CatchUpRecurring(State, Today); }
+        catch (DomainException e) { ShowError(e); return; }
+        if (!r.StateChanged) return;
+        _version++;
+        if (await SaveAsync() && r.Posted.Count > 0) _toast.Show(_loc.T("recurring_posted", ("n", r.Posted.Count)));
     }
 
     private void SyncLoc()

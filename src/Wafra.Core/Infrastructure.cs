@@ -41,6 +41,8 @@ public interface IClock
     DateOnly Today { get; }
     /// <summary>Current instant (used for UpdatedAt / created stamps).</summary>
     DateTimeOffset Now { get; }
+    /// <summary>The ledger/device time zone used to turn absolute instants (e.g. SMS receivedAt) into local wall time (W25).</summary>
+    TimeZoneInfo LocalZone => TimeZoneInfo.Local;
 }
 
 public sealed class SystemClock : IClock
@@ -62,6 +64,7 @@ public sealed class FixedClock : IClock
     public DateOnly Today { get; set; }
     public TimeSpan Step { get; set; } = TimeSpan.FromMilliseconds(1);
     public DateTimeOffset Now { get { var n = _now; _now += Step; return n; } set => _now = value; }
+    public TimeZoneInfo LocalZone { get; set; } = TimeZoneInfo.Local;
 }
 
 /// <summary>Free-tier limits (same values as core.js `limits`).</summary>

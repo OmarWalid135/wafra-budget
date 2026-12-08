@@ -14,13 +14,15 @@ namespace Wafra.App;
     ConfigurationChanges = ConfigChanges.ScreenSize | ConfigChanges.Orientation | ConfigChanges.UiMode | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Density)]
 public class MainActivity : MauiAppCompatActivity
 {
-	/// <summary>Intent extra carrying a wafra:// link (set by <see cref="ShareToWafraActivity"/>).</summary>
-	public const string LinkExtra = "wafra_link";
+	/// <summary>Intent extra with user-shared SMS text (set by <see cref="ShareToWafraActivity"/>).</summary>
+	public const string SharedTextExtra = "wafra_shared_text";
 
 	protected override void OnCreate(Bundle? savedInstanceState)
 	{
 		base.OnCreate(savedInstanceState);
-		DeliverLink(Intent);
+		// A recreated activity (rotation is blocked, but process death / restore) gets the original intent again:
+		// only a fresh launch delivers shared text, so the same share never becomes two captures.
+		if (savedInstanceState is null) DeliverLink(Intent);
 	}
 
 	protected override void OnNewIntent(Android.Content.Intent? intent)
@@ -31,9 +33,11 @@ public class MainActivity : MauiAppCompatActivity
 
 	private static void DeliverLink(Android.Content.Intent? intent)
 	{
-		var link = intent?.GetStringExtra(LinkExtra);
-		if (string.IsNullOrEmpty(link)) return;
-		intent!.RemoveExtra(LinkExtra); // never re-deliver on recreation
-		IPlatformApplication.Current?.Services.GetService<Wafra.App.Services.NotificationTapRouter>()?.Deliver(link);
+		var text = intent?.GetStringExtra(SharedTextExtra);
+		if (string.IsNullOrEmpty(text)) return;
+		// Reopened from Recents: Android replays the launch intent; the share was already handled.
+		if (intent!.Flags.HasFlag(Android.Content.ActivityFlags.LaunchedFromHistory)) return;
+		intent!.RemoveExtra(SharedTextExtra); // never re-deliver on recreation
+		IPlatformApplication.Current?.Services.GetService<Wafra.App.Services.NotificationTapRouter>()?.DeliverSharedSms(text);
 	}
 }

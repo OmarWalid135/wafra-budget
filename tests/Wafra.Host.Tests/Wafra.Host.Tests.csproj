@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Host code that does not need a device: compiled from the Wafra.App sources on plain net10.0.
+       WAFRA_STORE_TESTS removes the MAUI-only parameterless constructor (FileSystem.AppDataDirectory). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <DefineConstants>$(DefineConstants);WAFRA_STORE_TESTS</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <!-- Same SQLite stack as Wafra.App (desktop: bundled SQLite via SourceGear.sqlite3). -->
+    <PackageReference Include="sqlite-net-pcl" Version="1.11.285" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Wafra.Core\Wafra.Core.csproj" />
+    <Compile Include="..\..\src\Wafra.App\Services\SqliteWafraStore.cs" Link="App\SqliteWafraStore.cs" />
+  </ItemGroup>
+
+</Project>

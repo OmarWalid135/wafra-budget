@@ -33,9 +33,10 @@ public sealed class WafraSession
         var isNew = s is null;
         State = s is null ? WafraService.DefaultState(lang) : WafraService.Migrate(s);
         await Core.VerifyProAsync(State).ConfigureAwait(false);
-        LastPosted = Core.PostDueRecurring(State);
+        var run = Core.CatchUpRecurring(State);
+        LastPosted = run.Posted;
         Loaded = true;
-        if (isNew || LastPosted.Count > 0) await _store.SaveAsync(State).ConfigureAwait(false);
+        if (isNew || run.StateChanged) await _store.SaveAsync(State).ConfigureAwait(false); // W28
         Changed?.Invoke();
         return State;
     }
@@ -68,6 +69,8 @@ public sealed class WafraSession
 public sealed class InMemoryWafraStore : IWafraStore
 {
     private string? _json;
+    /// <summary>Number of SaveAsync calls (tests).</summary>
+    public int Saves { get; private set; }
     public Task<WafraState?> LoadAsync() => Task.FromResult(_json is null ? null : WafraJson.DeserializeState(_json));
-    public Task SaveAsync(WafraState s) { _json = WafraJson.SerializeState(s); return Task.CompletedTask; }
+    public Task SaveAsync(WafraState s) { _json = WafraJson.SerializeState(s); Saves++; return Task.CompletedTask; }
 }

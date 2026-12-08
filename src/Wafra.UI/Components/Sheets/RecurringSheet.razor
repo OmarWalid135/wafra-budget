@@ -169,7 +169,7 @@
                     Variable = _type == TxType.Income && _variable,
                     MemberId = _type == TxType.Income ? (_member.Length > 0 ? _member : null) : null,
                 }, App.Today);
-            posted = App.Core.PostDueRecurring(s, App.Today).Count;
+            posted = App.Core.CatchUpRecurring(s, App.Today).PostedCount; // W28: inside ActAsync → every catch-up change is saved with the edit
         }, okMsg: null);
         if (applied == ActResult.Saved) App.ToastIfSaved(posted > 0 ? L.T("recurring_saved_posted", ("n", posted)) : L["recurring_saved"]);
         return applied;

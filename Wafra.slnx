@@ -8,6 +8,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Wafra.Core.Tests/Wafra.Core.Tests.csproj" />
+    <Project Path="tests/Wafra.Host.Tests/Wafra.Host.Tests.csproj" />
     <Project Path="tests/Wafra.Mcp.Tests/Wafra.Mcp.Tests.csproj" />
     <Project Path="tests/Wafra.UI.Tests/Wafra.UI.Tests.csproj" />
   </Folder>

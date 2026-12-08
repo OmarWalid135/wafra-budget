@@ -1,3 +1,4 @@
+using Wafra.Core;
 namespace Wafra.UI.Services;
 
 /// <summary>
@@ -98,11 +99,14 @@ public sealed partial class AppState
                 OpenCaptureLink(id);
                 return Task.CompletedTask;
             case "undo-capture" when id is not null:
-                return UndoCaptureAsync(id);
+                // W24: a link can come from anywhere (another app, a web page): confirm first. Only the in-app toast's Undo
+                // and a host-verified notification action (UndoCaptureFromNotificationAsync) undo directly.
+                OpenUndoCaptureConfirm(id);
+                return Task.CompletedTask;
             case "sms":
                 var text = QueryValue(query, "text") ?? QueryValue(query, "body");
                 if (string.IsNullOrWhiteSpace(text)) { ShowError("sms_unreadable"); return Task.CompletedTask; }
-                return IngestSharedSmsAsync(QueryValue(query, "sender"), text);
+                return IngestSharedSmsAsync(QueryValue(query, "sender"), text, CaptureOrigin.Link);
         }
         var (route, addType) = ResolveDeepLink(link);
         if (route is null)

@@ -77,7 +77,18 @@ the owner's Firebase project, so they stay out of the public repo and are inject
    `AppState.DeepLinks.cs`) opens that screen when tapped.
 
 Devices subscribe to `announcements-<lang>` **only after the user turned notifications on**, and switch topics when
-the language changes; turning notifications off unsubscribes.
+the language changes. Turning notifications off unsubscribes from both topics, turns FCM auto-init off and deletes
+the token.
+
+**Consent before any token (W23).** `firebase_messaging_auto_init_enabled` and `firebase_analytics_collection_enabled`
+are `false` in the Android manifest, and `FirebaseMessagingAutoInitEnabled` / `FIREBASE_ANALYTICS_COLLECTION_ENABLED`
+are `NO` in the iOS `Info.plist`. So an FCM build creates **no registration token** until the opt-in, when
+`FcmBridge` sets `AutoInitEnabled = true`.
+
+**Topic reconciliation (W29).** The last subscribed topic is stored in `Preferences` (`wafra.fcm.topic`). The first
+sync after each start unsubscribes from every known topic (`announcements-ar`, `announcements-en`) except the wanted
+one. An opt-out or language change made after a restart therefore never leaves a stale subscription. A user who never
+opted in is never touched (no token is created).
 
 ## Privacy statement (add to the privacy policy page)
 

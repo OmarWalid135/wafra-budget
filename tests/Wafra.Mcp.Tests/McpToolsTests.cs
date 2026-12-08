@@ -25,8 +25,11 @@ public sealed class McpToolsTests : IDisposable
 
     public void Dispose() { try { Directory.Delete(_dir, true); } catch (IOException) { } }
 
+    /// <summary>One clock shared by every "server start" in a test (like the real wall clock across restarts).</summary>
+    private readonly FixedClock _clock = new(T);
+
     private LedgerStore Ledger(bool write = false, string? path = null) =>
-        new(new WafraMcpOptions { LedgerPath = path ?? _path, AllowWrite = write, Lang = "en", Clock = new FixedClock(T), DeviceId = "mcp-test" });
+        new(new WafraMcpOptions { LedgerPath = path ?? _path, AllowWrite = write, Lang = "en", Clock = _clock, DeviceId = "mcp-test" });
 
     private static JsonElement Data(CallToolResult r)
     {
@@ -316,7 +319,7 @@ public sealed class McpToolsTests : IDisposable
     {
         for (var i = 0; i < 13; i++)
         {
-            Data(new WriteTools(Ledger(write: true)).AddExpense("1", "coffee"));
+            Data(new WriteTools(Ledger(write: true)).AddExpense("1", "coffee", requestId: "req-" + i));
             Thread.Sleep(3);
         }
         Assert.Equal(10, Ledger().ListBackups().Count);

@@ -1,0 +1,30 @@
+@* W24: confirmation for an EXTERNAL wafra://undo-capture/<txId> link: shows what would be removed; Undo / Keep. *@
+@inject AppState App
+@inject UiState Ui
+@inject Loc L
+
+@if (Ui.UndoCaptureTxId is { } id && App.UndoableCaptureTx(id) is { } tx)
+{
+    var cap = WafraService.Find(App.State.PendingCaptures, tx.CaptureId);
+    <FormSheet Title="@L["undo_capture_title"]" SubmitLabel="@L["undo_capture_yes"]" OnSubmit="() => UndoAsync(id)" OnClose="Close">
+        <p class="small">@L["undo_capture_desc"]</p>
+        <div class="card undo-capture" data-id="@tx.Id">
+            <div class="kv"><span>@L["amount"]</span><Amt Value="tx.Amount" /></div>
+            <div class="kv"><span>@L["wallet"]</span><span>@App.WalletName(tx.WalletId)</span></div>
+            <div class="kv"><span>@L["undo_capture_merchant"]</span><span dir="auto">@(cap?.Merchant ?? tx.Note ?? "—")</span></div>
+            <div class="kv"><span>@L["date"]</span><span>@L.DateShort(tx.Date)</span></div>
+        </div>
+        <button type="button" class="btn ghost block undo-capture-keep" @onclick="Close">@L["undo_capture_keep"]</button>
+    </FormSheet>
+}
+
+@code {
+    private Task Close() { Ui.RequestUndoCapture(null); return Task.CompletedTask; }
+
+    private async Task<ActResult> UndoAsync(string txId)
+    {
+        Ui.RequestUndoCapture(null);
+        await App.UndoCaptureAsync(txId);
+        return ActResult.Saved;
+    }
+}

@@ -17,7 +17,12 @@ public partial class MainPage : ContentPage
 #if ANDROID || IOS
 		// Cold start from a reminder tap: the plugin records it during launch.
 		var launch = Plugin.LocalNotification.LocalNotificationCenter.LaunchNotificationDetails;
-		if (launch?.DidNotificationLaunchApp == true) router?.Deliver(launch.Request?.ReturningData);
+		if (launch?.DidNotificationLaunchApp == true && router is not null)
+		{
+			var (link, undoTxId) = Wafra.App.Services.MauiNotificationService.SplitReturningData(launch.Request?.ReturningData);
+			if (launch.ActionId == Wafra.App.Services.MauiNotificationService.UndoActionId && undoTxId is not null) router.DeliverUndo(undoTxId);
+			else router.Deliver(link);
+		}
 #endif
 	}
 

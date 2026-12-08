@@ -163,10 +163,18 @@ public sealed partial class WafraService
     /// (e.g. wallet/category/goal gone) pauses the rule: Active = false, PausedReason = the err_* code, NextDate stays on
     /// the failed occurrence (the briefing shows brief_recurring_paused). Re-activating it resumes the catch-up.
     /// </summary>
-    public List<PostedRecurring> PostDueRecurring(WafraState state, DateOnly? today = null)
+    public List<PostedRecurring> PostDueRecurring(WafraState state, DateOnly? today = null) => CatchUpRecurring(state, today).Posted;
+
+    /// <summary>
+    /// W28: same as PostDueRecurring, plus StateChanged = true whenever anything was mutated (a record posted, a schedule cursor
+    /// advanced — e.g. variable income or an already-posted occurrence — or a rule auto-paused/finished). Hosts persist on
+    /// StateChanged, not on Posted.Count.
+    /// </summary>
+    public CatchUpResult CatchUpRecurring(WafraState state, DateOnly? today = null)
     {
         var t0 = today ?? Today;
         var posted = new List<PostedRecurring>();
+        var anyChanged = false;
         foreach (var r in Live(state.Recurring).ToList())
         {
             if (!r.Active || r.NextDate == default) continue;
@@ -212,9 +220,9 @@ public sealed partial class WafraService
                 if (r.RemainingCount is int rc) { r.RemainingCount = rc - 1; if (rc - 1 <= 0) r.Active = false; }
                 r.NextDate = NextOccurrence(r.Freq, r.Day, r.NextDate);
             }
-            if (changed) Touch(state, r);
+            if (changed) { Touch(state, r); anyChanged = true; }
         }
-        return posted;
+        return new CatchUpResult(posted, anyChanged || posted.Count > 0);
     }
 
     // ================================================================ goals

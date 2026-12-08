@@ -6,8 +6,9 @@ namespace Wafra.App;
 
 /// <summary>
 /// SPEC v4 C fallback (works without any SMS permission, so it ships in the Play build too): in the SMS app,
-/// long-press a bank message → Share → Wafra. The text travels only in memory as <c>wafra://sms?text=…</c>
-/// to MainActivity → AppState.HandleDeepLinkAsync (Core parses it, userShared = allowlist skipped).
+/// long-press a bank message → Share → Wafra. The text travels only in memory (intent extra → MainActivity →
+/// <see cref="Services.NotificationTapRouter.DeliverSharedSms"/>) to AppState.IngestSharedSmsAsync with
+/// CaptureOrigin.Shared: the allowlist is skipped and the result is always a pending capture the user approves.
 /// </summary>
 [Activity(Label = "Wafra", Exported = true, NoHistory = true, ExcludeFromRecents = true,
     Theme = "@android:style/Theme.Translucent.NoTitleBar")]
@@ -24,7 +25,7 @@ public sealed class ShareToWafraActivity : Activity
         {
             if (text.Length > MaxChars) text = text[..MaxChars];
             var main = new Intent(this, typeof(MainActivity));
-            main.PutExtra(MainActivity.LinkExtra, "wafra://sms?text=" + Uri.EscapeDataString(text));
+            main.PutExtra(MainActivity.SharedTextExtra, text);
             main.AddFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop | ActivityFlags.SingleTop);
             StartActivity(main);
         }

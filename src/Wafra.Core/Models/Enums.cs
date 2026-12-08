@@ -105,5 +105,18 @@ public enum CaptureMatch
     [JsonStringEnumMemberName("contains")] Contains,
 }
 
+/// <summary>Where a bank SMS came from (W16). Only Receiver (the Android SMS receiver for an allowlisted sender) may auto-post;
+/// every other origin becomes a pending capture that the user approves.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<CaptureOrigin>))]
+public enum CaptureOrigin
+{
+    [JsonStringEnumMemberName("receiver")] Receiver,
+    /// <summary>Share sheet / Apple Shortcuts.</summary>
+    [JsonStringEnumMemberName("shared")] Shared,
+    [JsonStringEnumMemberName("pasted")] Pasted,
+    /// <summary>wafra://sms?sender=..&amp;text=.. link (untrusted: anyone can craft one).</summary>
+    [JsonStringEnumMemberName("link")] Link,
+}
+
 /// <summary>IngestSms outcome. StatusKey (see SmsIngestResult) gives the snake_case string.</summary>
 public enum SmsIngestStatus { IgnoredSender, IgnoredUnparsed, Duplicate, Pending, AutoAdded }

@@ -63,7 +63,7 @@
                 Name = name, Lender = _lender.Trim(), MonthlyPayment = App.ReadAmount(_monthly), TotalMonths = months,
                 StartDate = _start, WalletId = string.IsNullOrEmpty(_wallet) ? null : _wallet,
             }, App.Today);
-            posted = App.Safe(() => App.Core.PostDueRecurring(s, App.Today).Count, 0);
+            posted = App.Safe(() => App.Core.CatchUpRecurring(s, App.Today).PostedCount, 0); // W28: runs inside ActAsync, so cursor/pause changes are saved with the edit
         }, okMsg: null);
         if (applied == ActResult.Saved) App.ToastIfSaved(posted > 0 ? L.T("loan_added_posted", ("n", posted)) : L["loan_added"]);
         return applied;

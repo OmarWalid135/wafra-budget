@@ -39,8 +39,45 @@ public sealed class MauiNotificationService : Wafra.UI.Services.INotificationSer
         _fcm = fcm;
         LocalCenter.Current.NotificationActionTapped += e =>
         {
-            if (e.IsTapped) router.Deliver(e.Request?.ReturningData);
+            var (link, undoTxId) = SplitReturningData(e.Request?.ReturningData);
+            if (e.ActionId == UndoActionId)
+            {
+                // Our own action button on our own auto-added capture notification: undo directly (no link confirm).
+                if (undoTxId is not null) router.DeliverUndo(undoTxId);
+                LocalCenter.Current.Clear(e.Request!.NotificationId);
+            }
+            else if (e.IsTapped) router.Deliver(link);
         };
+    }
+
+    /// <summary>Action id of the "Undo" button (category <see cref="UndoCategory"/>, registered in MauiProgram).</summary>
+    public const int UndoActionId = 7101;
+    public const NotificationCategoryType UndoCategory = NotificationCategoryType.Status;
+    private const string UndoLinkPrefix = "wafra://undo-capture/";
+
+    /// <summary>The "Undo" button shown on an auto-added SMS capture notification.</summary>
+    public static NotificationCategory CreateUndoCategory() => new(UndoCategory)
+    {
+        ActionList =
+        [
+            new NotificationAction(UndoActionId)
+            {
+                Title = "تراجع · Undo",
+                Android = { LaunchAppWhenTapped = true },
+                Apple = { Action = Plugin.LocalNotification.Core.Models.AppleOption.AppleActionType.Foreground },
+            },
+        ],
+    };
+
+    // ReturningData = "<deep link>" or "<deep link>\n<undo link>" (both wafra:// links, no personal data).
+    internal static (string? Link, string? UndoTxId) SplitReturningData(string? data)
+    {
+        if (string.IsNullOrEmpty(data)) return (null, null);
+        var nl = data.IndexOf('\n');
+        if (nl < 0) return (data, null);
+        var undo = data[(nl + 1)..];
+        return (data[..nl], undo.StartsWith(UndoLinkPrefix, StringComparison.Ordinal) && undo.Length > UndoLinkPrefix.Length
+            ? Uri.UnescapeDataString(undo[UndoLinkPrefix.Length..]) : null);
     }
 
     public async Task<bool> IsPermittedAsync()
@@ -138,18 +175,20 @@ public sealed class MauiNotificationService : Wafra.UI.Services.INotificationSer
         ShowNowAsync(id, title, body, link ?? "wafra://home", AnnouncementsChannelId);
 
     /// <summary>Shows a notification immediately (bank SMS capture result, FCM foreground message).</summary>
-    internal async Task ShowNowAsync(int id, string title, string body, string link, string channelId)
+    internal async Task ShowNowAsync(int id, string title, string body, string link, string channelId, string? undoLink = null)
     {
         try
         {
-            await LocalCenter.Current.Show(new NotificationRequest
+            var request = new NotificationRequest
             {
                 NotificationId = id,
                 Title = title,
                 Description = body,
-                ReturningData = link,
+                ReturningData = undoLink is null ? link : link + "\n" + undoLink,
                 Android = new AndroidOptions { ChannelId = channelId, AutoCancel = true },
-            });
+            };
+            if (undoLink is not null) request.CategoryType = UndoCategory;
+            await LocalCenter.Current.Show(request);
         }
         catch (Exception ex)
         {

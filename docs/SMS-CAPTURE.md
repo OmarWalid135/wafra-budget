@@ -8,8 +8,8 @@ confirms with one tap (or that is added automatically by a learned rule). The pa
 
 | Platform | Path | Permission | Build |
 |---|---|---|---|
-| Android, direct APK | `SmsReceiver` (`SMS_RECEIVED` broadcast) works even when the app is closed | `RECEIVE_SMS` only: **never `READ_SMS`; the inbox is never read or scanned** | `WAFRA_SMS` on (default) |
-| Android, Play Store | **Share → Wafra** from the SMS app (`ShareToWafraActivity`, `text/plain`) → `wafra://sms?text=…` | none | `-p:WafraSms=false` if the Play declaration is not approved |
+| Android, direct APK | `SmsReceiver` (`SMS_RECEIVED` broadcast) works even when the app is closed | `RECEIVE_SMS` only: **never `READ_SMS`; the inbox is never read or scanned** | `-p:WafraSms=true` (explicit) |
+| Android, Play Store | **Share → Wafra** from the SMS app (`ShareToWafraActivity`, `text/plain`) → `AppState.IngestSharedSmsAsync(..., CaptureOrigin.Shared)` (always a pending capture) | none | **default** (`WafraSms=false`) |
 | iOS | Apple Shortcuts personal automation → **Open URL** `wafra://sms?sender=…&text=…` | none (the user builds the automation) | always |
 | Web | Settings → Bank SMS → **Paste SMS** | none | always |
 
@@ -17,24 +17,43 @@ confirms with one tap (or that is added automatically by a learned rule). The pa
 1. Android delivers the message parts. `SmsReceiver` joins a multipart message, groups the parts by sender, and keeps
    only senders in the **allowlist cache** (`sms-allowlist.json` in app data). The cache holds sender IDs only and is
    rewritten after every save. Messages from any other sender are dropped at once, without being parsed.
-2. `SmsIngestHost` keeps a single writer:
-   - If the app UI is open, the live `AppState.IngestSmsAsync` runs inside the BlazorWebView dispatcher.
-   - If the app is closed, a short-lived DI scope's `AppState` loads the state, ingests, saves through `SqliteWafraStore`,
-     and the store raises `ExternalChange` so any UI that opens meanwhile reloads.
-3. Core returns `ignored_sender | ignored_unparsed | duplicate | pending | auto_added`. For `pending` and `auto_added`,
-   the localized notification is shown immediately on the **"Bank SMS"** channel (`captures`). Tapping it opens
+2. `SmsIngestHost` calls `AppState.IngestSmsAsync(sender, body, receivedAtUtc, CaptureOrigin.Receiver)` with a single
+   writer per attempt:
+   - If the app UI is open, the live `AppState` runs it inside the BlazorWebView dispatcher.
+   - If the app is closed, a short-lived `AppState` runs on its **own** `SqliteWafraStore` instance
+     (`CreateSibling()`), so it tracks its own revision.
+3. **W18 revision CAS.** The state row carries a persisted `rev`. Every save re-reads the revision inside the SQLite
+   transaction and throws `StoreConflictException` if another writer saved since this instance loaded. A UI that loaded
+   before a headless capture therefore cannot overwrite it: its save is refused (`LastSaveFailure = Conflict`) and it
+   reloads on `ExternalChange`. Tests: `tests/Wafra.Host.Tests`.
+4. **W19 commit-then-notify.** The notification is shown, and `ExternalChange` raised, only when the outcome says
+   `Saved`. On failure (conflict or I/O), the host retries **once** within the same receiver `goAsync` window by
+   replaying the ingest on freshly loaded state. This is idempotent: fingerprint de-dup and the deterministic
+   `tx_<captureId>` = `tx_cap_<hash>` (`CaptureTxId`). The text exists only in memory during that window. After the retry, the host gives up and logs
+   only the exception type or status.
+5. Core returns `ignored_sender | ignored_unparsed | duplicate | pending | auto_added`. For `pending` and `auto_added`,
+   the localized notification is shown on the **"Bank SMS"** channel (`captures`). Tapping it opens
    `wafra://capture/<id>`: the keypad prefilled with amount, wallet, merchant and time.
-4. **The raw text is never written to disk or logs.** Only the parsed fields and a SHA-256 fingerprint (for
+   - `auto_added` notifications have an **Undo** button. It is the app's own action on its own notification, so it
+     calls `AppState.UndoCaptureFromNotificationAsync(txId)` directly, while a bare `wafra://undo-capture/…` link asks
+     for confirmation.
+6. **W25:** `receivedAt` is the PDU timestamp as a UTC instant (`DateTimeOffset.FromUnixTimeMilliseconds`). The host
+   never formats it; Core converts it to local time to infer the date.
+7. **The raw text is never written to disk or logs.** Only the parsed fields and a SHA-256 fingerprint (for
    de-duplication) are stored. Errors log only the exception type.
 
-### Build flavours
+### Build flavours (W30)
 ```powershell
-# Direct APK (website / sideload): SMS receiver ON (default)
+# Google Play (DEFAULT): no SMS permission; share target + paste only
 dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release
-# Play build without the SMS permission (share target + paste only)
-dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release -p:WafraSms=false
+# Direct APK (website / sideload), or Play once the declaration is approved: SMS receiver ON
+dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release -p:WafraSms=true
 ```
-With `WafraSms=false`, the receiver class and its `[assembly: UsesPermission("android.permission.RECEIVE_SMS")]` are
+CI (`.github/workflows/dotnet.yml`, job `android`) builds both, as `wafra-android-play` and `wafra-android-apk-sms`. It
+fails if the Play APK requests any SMS permission, if the SMS APK lacks `RECEIVE_SMS` or requests `READ_SMS`, or if
+either requests an exact-alarm permission (checked with `aapt2 dump permissions`).
+
+With `WafraSms=false` (the default), the receiver class and its `[assembly: UsesPermission("android.permission.RECEIVE_SMS")]` are
 not compiled. The merged manifest then contains **no** SMS permission. Check with:
 `aapt2 dump permissions <apk>`, or look in `obj/.../android/AndroidManifest.xml`.
 
@@ -62,7 +81,7 @@ What the policy says (quoted):
 - If the use changes later, the form must be submitted again.
 
 ### Permissions Declaration Form (Play Console)
-1. Upload the AAB built with `WAFRA_SMS` to a testing track (internal testing is enough to start the review).
+1. Upload the AAB built with `-p:WafraSms=true` to a testing track (internal testing is enough to start the review).
 2. **App content → Sensitive app permissions / Permissions Declaration Form → Start**.
 3. *Permissions*: confirm `RECEIVE_SMS` (and only it).
 4. *Core functionality*: tick **SMS-based money management**.
@@ -87,9 +106,9 @@ What the policy says (quoted):
 10. Also update **Data safety** (below) in the same submission.
 
 ### If it is rejected
-- **Play:** publish the build made with `-p:WafraSms=false`. Users then capture with **Share → Wafra** or Paste. No
+- **Play:** publish the default build (no `WafraSms`). Users then capture with **Share → Wafra** or Paste. No
   SMS permission is declared, so no declaration is needed. Remove the declaration and resubmit.
-- **Direct APK** (website download): keep `WAFRA_SMS` on. Explain in the download page that Play users get the share
+- **Direct APK** (website download): build with `-p:WafraSms=true`. Explain in the download page that Play users get the share
   flow instead.
 - Optional fallback, not implemented: a `NotificationListenerService` that reads the SMS app's notifications. It needs
   the "Notification access" special permission, which Play also restricts, so it is not recommended.
@@ -141,12 +160,12 @@ Notes:
   financial info).
 
 ## Test checklist
-- `WAFRA_SMS` APK on Android 13+:
+- `-p:WafraSms=true` APK on Android 13+:
   - Grant the permission from Settings → Bank SMS.
   - Simulate an SMS with `adb emu sms send "Arab Bank" "..."`, or use the emulator's *Extended controls → Phone*.
   - Check three cases: app closed, app in the background, and app open.
   - Exactly one pending capture must appear, plus a notification. Re-sending the same SMS must give `duplicate`.
 - An SMS from a non-approved sender produces no notification.
-- The `-p:WafraSms=false` APK's merged manifest has no `RECEIVE_SMS`.
+- The default (Play) APK has no `RECEIVE_SMS` (CI asserts this).
 - Share → Wafra works on both flavours.
 - `adb logcat | grep -i wafra` must never show message text.

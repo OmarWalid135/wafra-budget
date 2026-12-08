@@ -241,6 +241,7 @@ public sealed class PendingCapture : SyncEntity
     public decimal? Balance { get; set; }
     public DateTimeOffset OccurredAt { get; set; }
     public CaptureStatus Status { get; set; }
+    public CaptureOrigin Origin { get; set; }
     public string? SuggestedCatId { get; set; }
     /// <summary>Rule that produced the suggestion / auto-add.</summary>
     public string? RuleId { get; set; }

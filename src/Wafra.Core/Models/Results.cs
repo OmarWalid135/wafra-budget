@@ -32,6 +32,12 @@ public sealed record SetupIncome(string? Name, string CatKey, decimal Amount, in
 
 public sealed record QuickPick(TxType Type, string CatId, decimal Amount);
 
+/// <summary>W28: CatchUpRecurring outcome. Save the state when StateChanged (cursor advanced, rule paused, or something posted).</summary>
+public sealed record CatchUpResult(List<PostedRecurring> Posted, bool StateChanged)
+{
+    public int PostedCount => Posted.Count;
+}
+
 /// <summary>A record posted by PostDueRecurring: either a Tx or a GoalTx (goal-kind rules).</summary>
 public sealed record PostedRecurring(string Id, DateOnly Date, decimal Amount, Tx? Tx, GoalTx? GoalTx);
 

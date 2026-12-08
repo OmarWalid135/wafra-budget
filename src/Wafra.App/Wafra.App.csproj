@@ -105,12 +105,13 @@
 
     <!-- ============ Bank SMS capture (SPEC v4 C) ============
          WAFRA_SMS = Android SMS_RECEIVED receiver + RECEIVE_SMS permission (never READ_SMS, no inbox scan).
-         Default ON (direct APK). Play build without it (share-target fallback only):
-           dotnet publish -f net10.0-android -c Release -p:WafraSms=false
-         The permission and the receiver exist only in code compiled under WAFRA_SMS (assembly/class attributes),
-         so a WafraSms=false APK's merged manifest has no SMS permission at all. -->
+         W30: default OFF = the Google Play build (share target + paste only, no SMS permission in the manifest).
+         Direct APK / sideload build with automatic capture:
+           dotnet publish -f net10.0-android -c Release -p:WafraSms=true
+         The permission and the receiver exist only in code compiled under WAFRA_SMS (assembly/class attributes);
+         CI asserts the merged manifest of each variant. -->
     <PropertyGroup>
-        <WafraSms Condition="'$(WafraSms)' == ''">true</WafraSms>
+        <WafraSms Condition="'$(WafraSms)' == ''">false</WafraSms>
         <DefineConstants Condition="'$(WafraSms)' == 'true' And '$(WafraPlatform)' == 'android'">$(DefineConstants);WAFRA_SMS</DefineConstants>
     </PropertyGroup>
 

@@ -13,35 +13,71 @@ public sealed partial class AppState
     /// <summary>Last ingest result (in-app paste / wafra://sms), for the UI.</summary>
     public SmsIngestResult? LastSmsResult { get; private set; }
 
+    /// <summary>Status of <see cref="SmsIngestOutcome"/> when ingest could not run (not set up, recovery screen, empty
+    /// body, or Core threw); the other values are Core's SmsIngestStatuses.</summary>
+    public const string SmsUnavailable = "unavailable";
+
     /// <summary>
-    /// Runs Core.IngestSms on the live state, saves through the normal path, renders the notification with Loc (current language)
-    /// and returns it; null when there is nothing to show (ignored / duplicate / notifications off / not set up).
+    /// W16/W19. Runs Core.IngestSms on the live state with an explicit <paramref name="origin"/> (only
+    /// <see cref="CaptureOrigin.Receiver"/>, the Android SMS receiver, may auto-post; shared / pasted / link input always becomes
+    /// a pending capture), persists it, and returns the persistence outcome:
+    /// <list type="bullet">
+    /// <item>Saved = true: the change is committed to the store, or nothing needed saving (ignored / duplicate / unavailable).</item>
+    /// <item>Saved = false: the write failed. The in-memory state is rolled back to the last persisted one, no notification is
+    /// returned and no success events (Saved, Changed) are raised, so nothing shows a capture that is not stored. The host
+    /// may retry with the same SMS (the raw text is never kept by Wafra).</item>
+    /// </list>
+    /// Notification is set only when Saved and Core produced one (rendered with Loc in the current language). Headless-safe:
+    /// loads the state itself, needs no renderer/JS/navigation.
     /// </summary>
-    public async Task<(int Id, string Title, string Body, string DeepLink, string? UndoLink)?> IngestSmsAsync(string? sender, string body, DateTimeOffset receivedAt,
-        bool userShared = false)
+    public async Task<SmsIngestOutcome> IngestSmsAsync(string? sender, string body, DateTimeOffset receivedAt, CaptureOrigin origin)
     {
-        if (string.IsNullOrWhiteSpace(body)) return null;
+        LastSmsResult = null;
+        if (string.IsNullOrWhiteSpace(body)) return new(true, SmsUnavailable, null);
         if (!Ready) await InitializeAsync();
-        if (RecoveryError is not null || !State.Settings.Onboarded) return null;
+        if (RecoveryError is not null || !State.Settings.Onboarded) return new(true, SmsUnavailable, null);
+        WafraState snapshot;
+        try { snapshot = WafraJson.Clone(State); }
+        catch (Exception ex) { _logger?.LogWarning("IngestSms snapshot failed: {Type}", ex.GetType().Name); return new(true, SmsUnavailable, null); }
+        var version = _version;
         SmsIngestResult res;
-        try { res = Core.IngestSms(State, sender, body, receivedAt, userShared); }
+        try { res = Core.IngestSms(State, sender, body, receivedAt, origin); }
         catch (Exception ex)
         {
             // never log the SMS text
             _logger?.LogWarning("IngestSms failed: {Type}", ex.GetType().Name);
-            return null;
+            State = snapshot;
+            return new(true, SmsUnavailable, null);
         }
-        LastSmsResult = res;
         if (res.Changed)
         {
             _version++;
-            await SaveAsync();
+            if (!await WriteAsync(State))
+            {
+                // roll back: the UI must never show a capture that is not persisted
+                if (_version == version + 1) State = snapshot; else await ReloadAsync();
+                _version++;
+                _logger?.LogWarning("IngestSms save failed: {Failure}", LastSaveFailure);
+                return new(false, res.Status, null);
+            }
+            LastSmsResult = res;
+            Saved?.Invoke();
             NotifyChanged();
         }
-        if (res.Notification is not { } n) return null;
+        else LastSmsResult = res;
+        if (res.Notification is not { } n) return new(true, res.Status, null);
         var (title, text) = RenderNotification(n);
         var undo = res.Status == SmsIngestStatuses.AutoAdded && n.Params.TryGetValue("undoLink", out var u) ? u as string : null;
-        return (n.Id, title, text, n.DeepLink, undo);
+        return new(true, res.Status, (n.Id, title, text, n.DeepLink, undo));
+    }
+
+    /// <summary>Back-compat for hosts not yet passing an origin: userShared true → Shared, false → Receiver. Returns the old
+    /// tuple (null when not saved or nothing to show). Prefer the CaptureOrigin overload.</summary>
+    public async Task<(int Id, string Title, string Body, string DeepLink, string? UndoLink)?> IngestSmsAsync(string? sender, string body,
+        DateTimeOffset receivedAt, bool userShared = false)
+    {
+        var o = await IngestSmsAsync(sender, body, receivedAt, userShared ? CaptureOrigin.Shared : CaptureOrigin.Receiver);
+        return o.Saved ? o.Notification : null;
     }
 
     /// <summary>Number of captures waiting for review (Home card).</summary>
@@ -65,9 +101,15 @@ public sealed partial class AppState
         WalletById(c.WalletId) is { Archived: false } ? c.WalletId
             : ActiveWallets.FirstOrDefault(w => w.Kind == WalletKind.Bank)?.Id ?? DefaultWalletId;
 
-    public async Task<SmsIngestResult?> IngestSharedSmsAsync(string? sender, string text)
+    /// <summary>
+    /// In-app / user-provided SMS: "Paste SMS" (Pasted), wafra://sms (Link), the host's share target (Shared). W16: never
+    /// auto-added; the capture opens as a PREVIEW in QuickAdd's approve mode and is only booked when the user presses Save.
+    /// </summary>
+    public async Task<SmsIngestResult?> IngestSharedSmsAsync(string? sender, string text, CaptureOrigin origin = CaptureOrigin.Shared)
     {
-        await IngestSmsAsync(sender, text, Core.Clock.Now, userShared: true);
+        if (origin == CaptureOrigin.Receiver) origin = CaptureOrigin.Shared; // user input can never auto-post
+        var outcome = await IngestSmsAsync(sender, text, Core.Clock.Now, origin);
+        if (!outcome.Saved) { _platform.Haptic(); _toast.Error(_loc["sms_save_failed"]); return null; }
         var res = LastSmsResult;
         if (res is null) { ShowError("sms_unreadable"); return null; }
         switch (res.Status)
@@ -76,10 +118,8 @@ public sealed partial class AppState
                 if (!string.IsNullOrWhiteSpace(sender) && res.Capture.SenderRef is null) _sharedSenders[res.Capture.Id] = sender.Trim();
                 _ui.OpenCapture(res.Capture.Id);
                 break;
-            case SmsIngestStatuses.AutoAdded when res.AutoTx is not null:
-                var txId = res.AutoTx.Id;
-                ToastIfSaved(_loc.T("sms_auto_added", ("a", _loc.Money(res.AutoTx.Amount)), ("c", CatName(res.AutoTx.CatId))),
-                    action: new ToastAction(_loc["undo"], () => UndoCaptureAsync(txId)));
+            case SmsIngestStatuses.AutoAdded:
+                NavigateRequested?.Invoke("captures"); // Core never auto-adds non-receiver input; defensive: no Undo toast here
                 break;
             case SmsIngestStatuses.Duplicate:
                 _toast.Show(_loc["sms_duplicate"]);
@@ -92,7 +132,32 @@ public sealed partial class AppState
         return res;
     }
 
-    /// <summary>Undo of an auto-added capture (notification action wafra://undo-capture/&lt;txId&gt; or the toast).</summary>
+    /// <summary>Undo from the host's own notification action button (the host verifies the action came from the notification
+    /// it posted). Undoes directly, like the in-app toast's Undo.</summary>
+    public async Task UndoCaptureFromNotificationAsync(string txId)
+    {
+        if (!Ready) await InitializeAsync();
+        if (RecoveryError is not null) return;
+        await UndoCaptureAsync(txId);
+    }
+
+    /// <summary>The auto-added SMS transaction an undo link points at (null when gone / not from an SMS).</summary>
+    public Tx? UndoableCaptureTx(string txId) =>
+        WafraService.Find(State.Tx, txId) is { Deleted: false, Source: TxSources.Sms } t && !string.IsNullOrEmpty(t.CaptureId) ? t : null;
+
+    private void OpenUndoCaptureConfirm(string txId)
+    {
+        if (UndoableCaptureTx(txId) is null)
+        {
+            _toast.Show(_loc["capture_already_done"]);
+            NavigateRequested?.Invoke("captures");
+            return;
+        }
+        _ = _ui.CloseTopSheetAsync();
+        _ui.RequestUndoCapture(txId);
+    }
+
+    /// <summary>Undo of an auto-added capture: the in-app toast, the confirmation sheet, or a verified notification action.</summary>
     public async Task UndoCaptureAsync(string txId)
     {
         PendingCapture? cap = null;

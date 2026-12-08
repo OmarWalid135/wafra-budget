@@ -121,7 +121,21 @@ public static partial class SmsParser
     public static bool IsIgnorable(string body) => IgnoreRe().IsMatch(Fold(NormalizeText(body)));
 
     /// <summary>Parses a bank SMS, or null when it is not a clear money movement (never guesses).</summary>
-    public static ParsedSms? Parse(string? sender, string? body, DateTimeOffset receivedAt)
+    /// <summary>SHA-256 (lowercase hex) of NormalizeSender(sender) | NormalizeText(body), no time component: used for non-receiver
+    /// origins so the same shared/pasted/link text twice is a duplicate (W16).</summary>
+    public static string ContentFingerprint(string? sender, string body)
+    {
+        var s = WafraService.NormalizeSender(sender) + "|" + NormalizeText(body);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
+    }
+
+    /// <summary>
+    /// Parses a bank SMS, or null when it is not a clear money movement (never guesses). receivedAt is an absolute instant; it is
+    /// converted to <paramref name="zone"/> (default TimeZoneInfo.Local) before any date is inferred (W25). Fingerprint: Receiver
+    /// → sender|body|receivedAt (UTC); other origins → ContentFingerprint (no time).
+    /// </summary>
+    public static ParsedSms? Parse(string? sender, string? body, DateTimeOffset receivedAt, TimeZoneInfo? zone = null,
+        CaptureOrigin origin = CaptureOrigin.Receiver)
     {
         if (string.IsNullOrWhiteSpace(body)) return null;
         var text = NormalizeText(body);
@@ -156,7 +170,8 @@ public static partial class SmsParser
 
         var card = CardRe().Match(folded);
         return new ParsedSms(amt, currency, dir, Merchant(text, folded, dir), card.Success ? card.Groups["d"].Value : null,
-            balance, OccurredAt(folded, receivedAt), Fingerprint(sender, body, receivedAt));
+            balance, OccurredAt(folded, receivedAt, zone ?? TimeZoneInfo.Local),
+            origin == CaptureOrigin.Receiver ? Fingerprint(sender, body, receivedAt) : ContentFingerprint(sender, body));
     }
 
     private static string CurrencyOf(string c) =>
@@ -182,8 +197,9 @@ public static partial class SmsParser
         return null;
     }
 
-    private static DateTimeOffset OccurredAt(string folded, DateTimeOffset received)
+    private static DateTimeOffset OccurredAt(string folded, DateTimeOffset receivedInstant, TimeZoneInfo zone)
     {
+        var received = TimeZoneInfo.ConvertTime(receivedInstant, zone);
         var local = received.DateTime;
         DateOnly? date = null;
         var dm = DateRe().Match(folded);
@@ -219,7 +235,7 @@ public static partial class SmsParser
         var at = day.ToDateTime(time ?? (day == DateOnly.FromDateTime(local) ? TimeOnly.FromDateTime(local) : new TimeOnly(12, 0)));
         // implausible (more than 45 days old or in the future) → the receive time
         if (at < local.AddDays(-45) || at > local.AddHours(1)) return received;
-        return new DateTimeOffset(at, received.Offset);
+        return new DateTimeOffset(at, zone.IsInvalidTime(at) ? received.Offset : zone.GetUtcOffset(at));
     }
 
     /// <summary>

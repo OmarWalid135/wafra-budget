@@ -531,16 +531,37 @@ public class SmsTests : TestContext
         Assert.Equal(10.000m, tx.Amount);
         cut.Find(".remember-auto").Click();
         cut.WaitForAssertion(() => Assert.Equal(CaptureMode.Auto, app.State.CaptureRules.Single(r => !r.Deleted).Mode));
-        // the next SMS from the same merchant is added automatically, with an undo notification
-        var n = cut.InvokeAsync(() => app.IngestSmsAsync("ArabBank", Sms2, DateTimeOffset.Now)).Result;
+        // W16: the same merchant via a wafra://sms LINK is only a preview (no auto-add, no Undo toast) until Save
+        var txBefore = app.State.Tx.Count(t => !t.Deleted);
+        cut.InvokeAsync(() => app.HandleDeepLinkAsync("wafra://sms?sender=ArabBank&text=" + Uri.EscapeDataString(Sms2.Replace("7.250", "3.500")))).Wait();
+        cut.WaitForAssertion(() => Assert.Contains("kp-capture", cut.Markup));
+        Assert.Equal(txBefore, app.State.Tx.Count(t => !t.Deleted));
+        Assert.DoesNotContain("Added ", cut.Markup);
+        cut.Find(".kp-close, .sheet-close, [aria-label=Close]").Click();
+        // the Android receiver may auto-add (auto rule), with an undo notification
+        var o = cut.InvokeAsync(() => app.IngestSmsAsync("ArabBank", Sms2, DateTimeOffset.Now, CaptureOrigin.Receiver)).Result;
+        Assert.True(o.Saved);
+        Assert.Equal(SmsIngestStatuses.AutoAdded, o.Status);
+        var n = o.Notification;
         Assert.NotNull(n);
         Assert.DoesNotContain("{", n!.Value.Title + n.Value.Body);
         Assert.StartsWith("wafra://undo-capture/", n.Value.UndoLink);
         Assert.Equal(2, app.State.Tx.Count(t => !t.Deleted && t.Source == TxSources.Sms));
         var auto = app.State.Tx.First(t => !t.Deleted && t.Amount == 7.250m);
+        // W24: an external undo link asks first; Keep leaves it
         cut.InvokeAsync(() => app.HandleDeepLinkAsync("wafra://undo-capture/" + auto.Id)).Wait();
-        Assert.True(auto.Deleted);
-        Assert.Single(WafraService.PendingCaptureInbox(app.State));
+        cut.WaitForAssertion(() => Assert.Contains("undo-capture", cut.Markup));
+        Assert.False(auto.Deleted);
+        Assert.Contains("7.250", cut.Find(".undo-capture").TextContent);
+        cut.Find(".undo-capture-keep").Click();
+        cut.WaitForAssertion(() => Assert.DoesNotContain("undo-capture-keep", cut.Markup));
+        Assert.False(auto.Deleted);
+        // confirm → undone
+        cut.InvokeAsync(() => app.HandleDeepLinkAsync("wafra://undo-capture/" + auto.Id)).Wait();
+        cut.WaitForAssertion(() => Assert.Contains("undo-capture-keep", cut.Markup));
+        cut.Find(".undo-capture").Closest("form")!.Submit();
+        cut.WaitForAssertion(() => Assert.True(auto.Deleted));
+        Assert.Equal(2, WafraService.PendingCaptureInbox(app.State).Count); // the undone one + the unsaved link preview
         // tx list shows the SMS badge
         nav.NavigateTo("tx");
         cut.WaitForAssertion(() => Assert.Contains("badge sms", cut.Markup));
@@ -640,7 +661,7 @@ public class SmsTests : TestContext
         {
             var app = scope.ServiceProvider.GetRequiredService<AppState>();
             Assert.False(app.Ready);
-            var n = await app.IngestSmsAsync("ArabBank", Sms1, DateTimeOffset.Now);
+            var n = await app.IngestSmsAsync("ArabBank", Sms1, DateTimeOffset.Now);  // bool overload = Receiver
             Assert.NotNull(n);
             Assert.Null(n!.Value.UndoLink);
             Assert.Contains("البنك العربي", n!.Value.Title + n.Value.Body);
@@ -649,6 +670,133 @@ public class SmsTests : TestContext
             Assert.Null(await app.IngestSmsAsync("ArabBank", Sms1, DateTimeOffset.Parse("2026-12-08T14:35:00+03:00").AddMinutes(0))
                 is { } dup && dup.DeepLink == n.Value.DeepLink ? null : (int?)null);
         }
+    }
+}
+
+public class SmsReview2Tests : TestContext
+{
+    private const string Sms1 = "Your card 1234 was debited with JOD 10.000 at CARREFOUR on 08/12/2026 14:35. Balance JOD 532.120";
+
+    private static WafraState AutoRuleState()
+    {
+        var core = new WafraService();
+        var st = WafraService.DefaultState("en");
+        st.Settings.Onboarded = true; st.Settings.SmsCaptureEnabled = true; st.Settings.OpenOnKeypad = false;
+        st.Settings.TourDone = true; st.Settings.ChecklistDismissed = true;
+        st.Settings.Notifications = WafraService.DefaultNotifications();
+        st.Settings.Notifications.Enabled = true; st.Settings.Notifications.Captures = true;
+        core.AddSmsSender(st, "ArabBank", "Arab Bank", "w_bank");
+        core.IngestSms(st, "ArabBank", Sms1, DateTimeOffset.Now.AddDays(-1), CaptureOrigin.Receiver);
+        var c = WafraService.PendingCaptureInbox(st)[0];
+        var appr = core.ApproveCapture(st, c.Id, "cat_food", rememberMode: CaptureMode.Auto);
+        Assert.Equal(CaptureMode.Auto, appr.Rule!.Mode);
+        return st;
+    }
+
+    [Fact]
+    public async Task HeadlessFailedSaveRollsBackAndReturnsNoNotification()
+    {
+        var st = AutoRuleState();
+        var store = new FailingStore { Initial = st, Fail = true };
+        var sc = new ServiceCollection();
+        sc.AddSingleton<IWafraStore>(store);
+        sc.AddSingleton<IPlatformServices>(new FakePlatform());
+        sc.AddWafraUI();
+        using var root = sc.BuildServiceProvider();
+        using var scope = root.CreateScope();
+        var app = scope.ServiceProvider.GetRequiredService<AppState>();
+        var saved = 0; var changed = 0;
+        await app.InitializeAsync();
+        app.Saved += () => saved++;
+        app.Changed += () => changed++;
+        var txBefore = app.State.Tx.Count(t => !t.Deleted);
+        var capsBefore = app.State.PendingCaptures.Count;
+        var o = await app.IngestSmsAsync("ArabBank", Sms1.Replace("10.000", "4.000"), DateTimeOffset.Now, CaptureOrigin.Receiver);
+        Assert.False(o.Saved);
+        Assert.Null(o.Notification);
+        Assert.Equal(0, saved);
+        Assert.Equal(0, changed);
+        Assert.Equal(txBefore, app.State.Tx.Count(t => !t.Deleted));          // rolled back
+        Assert.Equal(capsBefore, app.State.PendingCaptures.Count);
+        // the store works again → the same SMS is ingested and auto-added
+        store.Fail = false;
+        o = await app.IngestSmsAsync("ArabBank", Sms1.Replace("10.000", "4.000"), DateTimeOffset.Now, CaptureOrigin.Receiver);
+        Assert.True(o.Saved);
+        Assert.Equal(SmsIngestStatuses.AutoAdded, o.Status);
+        Assert.NotNull(o.Notification);
+        Assert.Equal(1, saved);
+    }
+
+    [Theory]
+    [InlineData(CaptureOrigin.Pasted)]
+    [InlineData(CaptureOrigin.Shared)]
+    [InlineData(CaptureOrigin.Link)]
+    public void UserProvidedSmsIsAlwaysAPreview(CaptureOrigin origin)
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        JSInterop.SetupModule("./_content/Wafra.UI/js/wafra.js");
+        var store = new FailingStore { Initial = AutoRuleState() };
+        Services.AddSingleton<IWafraStore>(store);
+        Services.AddSingleton<IPlatformServices>(new FakePlatform());
+        Services.AddWafraUI();
+        var app = Services.GetRequiredService<AppState>();
+        var cut = RenderComponent<Routes>();
+        cut.WaitForAssertion(() => Assert.Contains("tabbar", cut.Markup));
+        var txBefore = app.State.Tx.Count(t => !t.Deleted);
+        var res = cut.InvokeAsync(() => app.IngestSharedSmsAsync("ArabBank", Sms1.Replace("10.000", "6.000"), origin)).Result;
+        Assert.Equal(SmsIngestStatuses.Pending, res!.Status);
+        cut.WaitForAssertion(() => Assert.Contains("kp-capture", cut.Markup));
+        Assert.Equal(txBefore, app.State.Tx.Count(t => !t.Deleted)); // nothing booked until Save
+        Assert.DoesNotContain("Undo", cut.Markup);
+        cut.Find(".key-save").Click(); // suggested category is preselected from the auto rule
+        cut.WaitForAssertion(() => Assert.Equal(txBefore + 1, app.State.Tx.Count(t => !t.Deleted)));
+    }
+
+    [Fact]
+    public async Task StartupSavesWhenCatchUpChangesStateWithoutPosting()
+    {
+        // W28: a variable income source is never auto-posted, but catch-up advances its cursor → must be persisted
+        var core = new WafraService();
+        var st = WafraService.DefaultState("en");
+        st.Settings.Onboarded = true;
+        var today = core.Clock.Today;
+        core.ApplySetupIncomes(st, new List<SetupIncome> { new("Design", "freelance", 300m, 1, RecurrenceFreq.Weekly, true, "w_bank") }, today.AddDays(-30));
+        var rule = st.Recurring.Single(r => !r.Deleted);
+        rule.NextDate = today.AddDays(-20);
+        var probe = WafraJson.Clone(st);
+        var cu = core.CatchUpRecurring(probe, today);
+        Assert.True(cu.StateChanged);
+        Assert.Empty(cu.Posted);
+        var store = new FailingStore { Initial = st };
+        var sc = new ServiceCollection();
+        sc.AddSingleton<IWafraStore>(store);
+        sc.AddSingleton<IPlatformServices>(new FakePlatform());
+        sc.AddWafraUI();
+        using var root = sc.BuildServiceProvider();
+        using var scope = root.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<AppState>().InitializeAsync();
+        Assert.NotNull(store.LastSaved);
+        Assert.True(store.LastSaved!.Recurring.Single(r => !r.Deleted).NextDate > today.AddDays(-20));
+    }
+
+    [Fact]
+    public async Task NotificationActionUndoesDirectly()
+    {
+        var st = AutoRuleState();
+        var store = new FailingStore { Initial = st };
+        var sc = new ServiceCollection();
+        sc.AddSingleton<IWafraStore>(store);
+        sc.AddSingleton<IPlatformServices>(new FakePlatform());
+        sc.AddWafraUI();
+        using var root = sc.BuildServiceProvider();
+        using var scope = root.CreateScope();
+        var app = scope.ServiceProvider.GetRequiredService<AppState>();
+        var o = await app.IngestSmsAsync("ArabBank", Sms1.Replace("10.000", "2.000"), DateTimeOffset.Now, CaptureOrigin.Receiver);
+        Assert.True(o.Saved, o.Status);
+        Assert.Equal(SmsIngestStatuses.AutoAdded, o.Status);
+        var txId = o.Notification!.Value.UndoLink!["wafra://undo-capture/".Length..];
+        await app.UndoCaptureFromNotificationAsync(txId);
+        Assert.True(store.LastSaved!.Tx.Single(t => t.Id == txId).Deleted); // no confirmation for a verified notification action
     }
 }
 

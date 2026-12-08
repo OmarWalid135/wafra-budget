@@ -145,42 +145,47 @@ public sealed partial class WafraService
     /// is stored with the best rule's suggestion; an auto rule (same currency as the ledger, a usable wallet) creates the
     /// transaction at once (Source "sms", CaptureId) → auto_added with an undo link.
     /// </summary>
-    public SmsIngestResult IngestSms(WafraState s, string? sender, string body, DateTimeOffset receivedAt, bool userShared = false)
+    public SmsIngestResult IngestSms(WafraState s, string? sender, string body, DateTimeOffset receivedAt, bool userShared = false) =>
+        IngestSms(s, sender, body, receivedAt, userShared ? CaptureOrigin.Shared : CaptureOrigin.Receiver);
+
+    /// <summary>
+    /// W16: origin-aware ingest. Receiver (Android SMS receiver): allowlist required, auto rules may post, fingerprint includes the
+    /// receive instant. Shared / Pasted / Link: no allowlist (unknown or missing sender → "unknown", no wallet), NEVER posts — always
+    /// a pending capture (with the rule's suggestion) the user approves; fingerprint = sender|text without time, so the same text
+    /// twice is a duplicate. receivedAt is an absolute instant, converted to Clock.LocalZone for dates (W25).
+    /// </summary>
+    public SmsIngestResult IngestSms(WafraState s, string? sender, string body, DateTimeOffset receivedAt, CaptureOrigin origin)
     {
+        var receiver = origin == CaptureOrigin.Receiver;
         var snd = FindSender(s, sender);
-        if (!userShared && (snd is null || !snd.Enabled || !s.Settings.SmsCaptureEnabled))
+        if (receiver && (snd is null || !snd.Enabled || !s.Settings.SmsCaptureEnabled))
             return new(SmsIngestStatuses.IgnoredSender, false, null, null, null);
         if (snd is { Enabled: false }) snd = null;
-        var senderId = snd?.SenderId ?? (userShared ? UnknownSender : NormalizeSender(sender));
-        var p = SmsParser.Parse(sender, body, receivedAt);
+        var senderId = snd?.SenderId ?? UnknownSender;
+        var p = SmsParser.Parse(sender, body, receivedAt, Clock.LocalZone, origin);
         if (p is null) return new(SmsIngestStatuses.IgnoredUnparsed, false, null, null, null);
         if (s.PendingCaptures.Any(c => c.Fingerprint == p.Fingerprint)) return new(SmsIngestStatuses.Duplicate, false, null, null, null);
 
         var cap = new PendingCapture
         {
-            Id = "cap_" + p.Fingerprint[..20], Fingerprint = p.Fingerprint, Sender = senderId, SenderRef = snd?.Id,
+            Id = CaptureIdPrefix + p.Fingerprint[..20], Fingerprint = p.Fingerprint, Sender = senderId, SenderRef = snd?.Id,
             WalletId = snd is not null && GetWallet(s, snd.WalletId) is not null ? snd.WalletId : null,
             Amount = Money.Round(p.Amount, p.Currency), Currency = p.Currency, Direction = p.Direction, Merchant = p.Merchant,
             CardLast4 = p.CardLast4, Balance = p.Balance is decimal b ? Money.Round(b, p.Currency) : null, OccurredAt = p.OccurredAt,
-            Status = CaptureStatus.Pending,
+            Status = CaptureStatus.Pending, Origin = origin,
         };
         var rule = BestCaptureRule(s, senderId, p.Merchant, p.Direction);
         cap.SuggestedCatId = rule?.CatId; cap.RuleId = rule?.Id;
         Tx? tx = null;
-        if (rule is { Mode: CaptureMode.Auto } && string.Equals(cap.Currency, Cur(s), StringComparison.OrdinalIgnoreCase))
+        if (receiver && rule is { Mode: CaptureMode.Auto } && string.Equals(cap.Currency, Cur(s), StringComparison.OrdinalIgnoreCase))
         {
             var wallet = GetWallet(s, rule.WalletId)?.Id ?? cap.WalletId;
             if (wallet is not null)
             {
                 try
                 {
-                    tx = AddTx(s, new TxInput
-                    {
-                        Id = "tx_" + cap.Id, Type = cap.Direction == CaptureDirection.Debit ? TxType.Expense : TxType.Income,
-                        Amount = cap.Amount, CatId = rule.CatId, WalletId = wallet,
-                        MemberId = Find(s.Settings.Members, rule.MemberId) is not null ? rule.MemberId : null,
-                        Note = cap.Merchant, Date = DateOnly.FromDateTime(cap.OccurredAt.DateTime), Source = TxSources.Sms, CaptureId = cap.Id,
-                    });
+                    tx = UpsertCaptureTx(s, cap, rule.CatId, cap.Amount, wallet,
+                        Find(s.Settings.Members, rule.MemberId) is not null ? rule.MemberId : null, cap.Merchant);
                 }
                 catch (DomainException) { tx = null; }
             }
@@ -188,7 +193,36 @@ public sealed partial class WafraService
         }
         AddRecord(s, s.PendingCaptures, cap);
         var status = tx is null ? SmsIngestStatuses.Pending : SmsIngestStatuses.AutoAdded;
-        return new(status, true, cap, tx, CaptureNotification(s, cap, snd, tx, receivedAt));
+        return new(status, true, cap, tx, CaptureNotification(s, cap, snd, tx, TimeZoneInfo.ConvertTime(receivedAt, Clock.LocalZone)));
+    }
+
+    /// <summary>Capture id prefix: a capture id is cap_&lt;first 20 hex chars of its fingerprint&gt; (every origin).</summary>
+    public const string CaptureIdPrefix = "cap_";
+
+    /// <summary>W17: the one transaction id a capture can ever produce (auto-post, approval, re-approval after undo):
+    /// "tx_" + captureId, i.e. tx_cap_&lt;hash&gt; (deterministic, so the same capture approved on two devices merges to one tx).</summary>
+    public static string CaptureTxId(string captureId) => "tx_" + captureId;
+
+    /// <summary>Creates CaptureTxId (tx_cap_&lt;hash&gt;), or resurrects it (same id) when an earlier one was undone/deleted. A live one → err_capture.</summary>
+    private Tx UpsertCaptureTx(WafraState s, PendingCapture cap, string catId, decimal amount, string? walletId, string? memberId, string? note)
+    {
+        var type = cap.Direction == CaptureDirection.Debit ? TxType.Expense : TxType.Income;
+        var id = CaptureTxId(cap.Id);
+        var date = DateOnly.FromDateTime(cap.OccurredAt.DateTime);
+        var old = FindAny(s.Tx, id);
+        if (old is null)
+            return AddTx(s, new TxInput
+            {
+                Id = id, Type = type, Amount = amount, CatId = catId, WalletId = walletId, MemberId = memberId, Note = note, Date = date,
+                Source = TxSources.Sms, CaptureId = cap.Id,
+            })!;
+        if (!old.Deleted) throw Fail(ErrorCodes.Capture);
+        CheckTypeCat(s, type, catId);
+        var a = Amount(s, amount); var w = WalletOrDefault(s, walletId); var m = MemberOrDefault(s, memberId);
+        old.Deleted = false; old.Type = type; old.Amount = a; old.CatId = catId; old.WalletId = w; old.ToWalletId = null; old.MemberId = m;
+        old.Note = CleanText(note); old.Date = date; old.Source = TxSources.Sms; old.CaptureId = cap.Id; old.RecurringId = null;
+        Touch(s, old);
+        return old;
     }
 
     private static NotificationItem? CaptureNotification(WafraState s, PendingCapture cap, SmsSender? snd, Tx? tx, DateTimeOffset at)
@@ -229,11 +263,7 @@ public sealed partial class WafraService
         var key = SmsParser.NormalizeMerchant(cap.Merchant);
         if (rememberMode is not null && key.Length == 0) throw Fail(ErrorCodes.Capture);
         var wallet = walletId ?? (GetWallet(s, cap.WalletId) is not null ? cap.WalletId : null);
-        var tx = AddTx(s, new TxInput
-        {
-            Type = type, Amount = amount ?? cap.Amount, CatId = catId, WalletId = wallet, MemberId = memberId,
-            Note = note ?? cap.Merchant, Date = DateOnly.FromDateTime(cap.OccurredAt.DateTime), Source = TxSources.Sms, CaptureId = cap.Id,
-        })!;
+        var tx = UpsertCaptureTx(s, cap, catId, amount ?? cap.Amount, wallet, memberId, note ?? cap.Merchant);
         cap.Status = CaptureStatus.Approved; cap.TxId = tx.Id;
         Touch(s, cap);
         CaptureRule? rule = null;
