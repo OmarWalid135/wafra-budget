@@ -27,7 +27,10 @@ public sealed partial class AppState
     public string Lang => State.Settings.Lang == "en" ? "en" : "ar";
     public string Currency => string.IsNullOrEmpty(State.Settings.Currency) ? "JOD" : State.Settings.Currency;
 
-    public bool IsPro => WafraService.IsPro(State);
+    public bool IsPro => _ent.IsPro;
+
+    /// <summary>W05: the ledger currency is locked once any monetary data exists (Core decides).</summary>
+    public bool CanChangeCurrency => WafraService.CanChangeCurrency(State);
 
     /// <summary>Evaluates fn; any exception → fallback (render must never crash on one bad record).</summary>
     public T Safe<T>(Func<T> fn, T fallback)
@@ -153,6 +156,7 @@ public sealed partial class AppState
             vars[k] = v switch
             {
                 decimal d when k is "pct" or "percent" => (int)Math.Round(d),
+                string code when k == "reason" => _loc.Has(code) ? _loc[code] : _loc["err_generic"],
                 decimal d => _loc.Money(d),
                 int i when k == "days" => Math.Abs(i),
                 DateOnly dt => _loc.DateShort(dt),

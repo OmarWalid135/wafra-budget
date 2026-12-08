@@ -35,7 +35,7 @@
         _date = App.Today;
     }
 
-    private async Task<bool> SubmitAsync()
+    private async Task<ActResult> SubmitAsync()
     {
         var closed = false;
         var applied = await App.ActAsync(s =>
@@ -43,7 +43,7 @@
             App.Core.PayDebt(s, Debt.Id, App.ReadAmount(_amount), _date, string.IsNullOrEmpty(_wallet) ? null : _wallet);
             closed = s.Debts.FirstOrDefault(d => d.Id == Debt.Id)?.Closed == true;
         }, okMsg: null);
-        if (applied) App.ToastIfSaved(closed ? L["debt_closed"] : L["payment_saved"]);
+        if (applied == ActResult.Saved) App.ToastIfSaved(closed ? L["debt_closed"] : L["payment_saved"]);
         return applied;
     }
 }

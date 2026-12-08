@@ -46,14 +46,14 @@
         _wallet = App.DefaultWalletId ?? "";
     }
 
-    private async Task<bool> SubmitAsync()
+    private async Task<ActResult> SubmitAsync()
     {
         var name = _name.Trim();
-        if (name.Length == 0) { App.ShowError("err_name"); return false; }
+        if (name.Length == 0) { App.ShowError("err_name"); return ActResult.Rejected; }
         if (!int.TryParse(Loc.NormalizeDigits(_months).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var months) || months < 1 || months > 600)
         {
             App.ShowError("err_loan");
-            return false;
+            return ActResult.Rejected;
         }
         var posted = 0;
         var applied = await App.ActAsync(s =>
@@ -65,7 +65,7 @@
             }, App.Today);
             posted = App.Safe(() => App.Core.PostDueRecurring(s, App.Today).Count, 0);
         }, okMsg: null);
-        if (applied) App.ToastIfSaved(posted > 0 ? L.T("loan_added_posted", ("n", posted)) : L["loan_added"]);
+        if (applied == ActResult.Saved) App.ToastIfSaved(posted > 0 ? L.T("loan_added_posted", ("n", posted)) : L["loan_added"]);
         return applied;
     }
 }

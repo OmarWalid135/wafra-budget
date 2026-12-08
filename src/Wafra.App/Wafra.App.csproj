@@ -82,14 +82,11 @@
         <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
         <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
         <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
-        <!-- Local storage. sqlite-net-pcl 1.9.x is the line built on SQLitePCLRaw 2.x bundles;
-             bundle_green 2.1.11 ships a native e_sqlite3 that is 16 KB page-size aligned (Play requirement)
-             and uses the OS sqlite on iOS. (sqlite-net-pcl 1.10+/SQLitePCLRaw 3.x drop the bundles.)
-             KNOWN: restore warns NU1903 (CVE-2025-6965, bundled SQLite < 3.50.2 on Android; no patched 2.x exists).
-             It needs attacker-controlled SQL; Wafra only runs fixed, parameterized statements on its own private DB.
-             Upgrade path: sqlite-net-pcl 1.11.x (SQLitePCLRaw 3.x + SourceGear.sqlite3), verify on Android AND iOS. -->
-        <PackageReference Include="sqlite-net-pcl" Version="1.9.172" />
-        <PackageReference Include="SQLitePCLRaw.bundle_green" Version="2.1.11" />
+        <!-- Local storage: sqlite-net-pcl 1.11 on SQLitePCLRaw 3.x (no "bundle" packages any more). It selects per platform:
+             Android / MacCatalyst / Windows -> provider.e_sqlite3 + SourceGear.sqlite3 (bundled SQLite 3.53+, 16 KB page-size
+             aligned on Android; fixes CVE-2025-6965 / NU1903 of the old 2.1.x bundle),
+             iOS -> provider.sqlite3 = the system SQLite (Apple's recommendation; nothing bundled). -->
+        <PackageReference Include="sqlite-net-pcl" Version="1.11.285" />
     </ItemGroup>
 
     <ItemGroup>

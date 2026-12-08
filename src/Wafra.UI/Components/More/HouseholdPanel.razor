@@ -59,7 +59,7 @@
         _busy = true;
         try
         {
-            if (await App.ActAsync(s => App.Core.AddMember(s, name), L.T("member_added", ("n", name)))) _newName = "";
+            if (await App.ActAsync(s => App.Core.AddMember(s, name), L.T("member_added", ("n", name))) != ActResult.Rejected) _newName = "";
         }
         finally { _busy = false; }
     }
@@ -78,8 +78,11 @@
         {
             var text = await App.PickTextAsync();
             if (text is null) return;
-            var r = await App.OnCopyAsync(s => App.Core.MergeHousehold(s, text));
-            if (r is not null) App.ToastIfSaved(L.T("partner_merged", ("added", r.Added), ("updated", r.Updated)));
+            await App.OnCopyAsync(s => App.Core.MergeHousehold(s, text), r =>
+            {
+                App.ToastIfSaved(L.T("partner_merged", ("added", r.Added), ("updated", r.Updated)));
+                return Task.CompletedTask;
+            });
         }
         finally { _busy = false; }
     }

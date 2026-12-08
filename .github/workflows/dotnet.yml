@@ -67,6 +67,11 @@ jobs:
       - name: Publish Wafra.Web
         run: dotnet publish src/Wafra.Web -c Release -o publish/web
 
+      # Same local checks the deploy script runs before touching AWS (entry points, _framework, SW manifest).
+      - name: Deploy preflight
+        shell: pwsh
+        run: ./scripts/deploy-aws.ps1 -PreflightOnly -WwwRoot publish/web/wwwroot
+
       - name: Report size
         run: du -sh publish/web/wwwroot && du -sh publish/web/wwwroot/_framework
 

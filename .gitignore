@@ -32,3 +32,7 @@ Thumbs.db
 *.log
 .env
 .env.*
+
+# --- Wafra Pro signing keys (W12): NEVER commit ---
+*.pem
+*.key

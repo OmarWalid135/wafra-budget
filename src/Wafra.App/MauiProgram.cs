@@ -26,6 +26,8 @@ public static class MauiProgram
 
 		// Shared UI services: WafraService (+ system clock), Loc, ToastService, UiState, AppState.
 		builder.Services.AddWafraUI();
+		// W09: store beta = all features free; no purchase UI, no code entry, no external payment path (store rules).
+		builder.Services.AddWafraNativeBetaEntitlements();
 
 #if DEBUG
 		builder.Services.AddBlazorWebViewDeveloperTools();

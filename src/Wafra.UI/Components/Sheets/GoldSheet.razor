@@ -30,7 +30,7 @@
         _k18 = gp.K18 > 0 ? L.PlainNum(gp.K18) : "";
     }
 
-    private Task<bool> SubmitAsync() => App.ActAsync(s =>
+    private Task<ActResult> SubmitAsync() => App.ActAsync(s =>
     {
         var p = new GoldPricesInput { K24 = App.ReadOptionalAmount(_k24), K21 = App.ReadOptionalAmount(_k21), K18 = App.ReadOptionalAmount(_k18) };
         if (p.K24 is null && p.K21 is null && p.K18 is null) throw new DomainException("err_amount");

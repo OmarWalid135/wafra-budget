@@ -39,7 +39,7 @@
         _date = App.Today;
     }
 
-    private async Task<bool> SubmitAsync()
+    private async Task<ActResult> SubmitAsync()
     {
         var before = App.Safe(() => App.Core.GoalProgress(App.State, Goal.Id, App.Today).Milestone, 0);
         var applied = await App.ActAsync(s =>
@@ -47,7 +47,7 @@
             var amt = App.ReadAmount(_amount);
             App.Core.Contribute(s, Goal.Id, Direction * amt, _date, string.IsNullOrEmpty(_wallet) ? null : _wallet, "");
         }, okMsg: null);
-        if (!applied) return false;
+        if (applied != ActResult.Saved) return applied;
         var after = App.Safe(() => App.Core.GoalProgress(App.State, Goal.Id, App.Today).Milestone, 0);
         if (Direction > 0 && after > before)
         {
@@ -55,6 +55,6 @@
             Platform.Haptic();
         }
         else App.ToastIfSaved(Direction > 0 ? L["deposit_saved"] : L["withdraw_saved"]);
-        return true;
+        return applied;
     }
 }

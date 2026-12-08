@@ -2,14 +2,110 @@
 // Plain web APIs only; every function is defensive and never throws for "unsupported".
 
 // ---------- storage (localStorage) ----------
-export function storageGet(key) {
-  try { return window.localStorage.getItem(key); } catch (e) { return null; }
+// Stored value = an envelope written as a plain string (the state JSON is never parsed/re-serialized in JS,
+// so no number precision can be lost):
+//   {"wafraStore":1,"rev":<n>,"savedAt":"<iso>","state":<state JSON>}
+// "rev" increases by one on every save; saves are compare-and-swap on it (W02), inside a cross-tab lock.
+const ENVELOPE_RE = /^\{"wafraStore":1,"rev":(\d+),/;
+const FORCE = -1; // expectedRev that overwrites whatever is stored (explicit reset/recovery only)
+
+function parseRev(raw) {
+  if (raw === null) return null;
+  const m = ENVELOPE_RE.exec(raw);
+  if (m) return Number(m[1]);
+  return 0; // legacy (pre-envelope) value or garbage: the C# side decides whether it is readable
 }
 
-/** Returns '' on success, or an error name (e.g. 'QuotaExceededError', 'SecurityError'). */
+/**
+ * W03: distinguishes "really absent" from "could not read".
+ * Returns { status: 'missing' } | { status: 'ok', value, rev } | { status: 'error', error }.
+ */
+export function storageRead(key) {
+  let raw;
+  try {
+    raw = window.localStorage.getItem(key);
+  } catch (e) {
+    return { status: 'error', error: (e && e.name) || 'Error' };
+  }
+  if (raw === null) return { status: 'missing' };
+  return { status: 'ok', value: raw, rev: parseRev(raw) };
+}
+
+/** Plain write (stash copies such as "<key>.unsaved"). Returns '' on success or an error name. */
 export function storageSet(key, value) {
   try { window.localStorage.setItem(key, value); return ''; }
   catch (e) { return (e && e.name) || 'Error'; }
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// Cross-tab mutual exclusion: Web Locks API where available (all current browsers), otherwise a
+// best-effort localStorage lease (token + expiry, verified after writing) for old Safari (< 15.4).
+async function withLock(name, fn) {
+  if (navigator.locks && typeof navigator.locks.request === 'function') {
+    return navigator.locks.request(name, { mode: 'exclusive' }, fn);
+  }
+  const lockKey = name + '.lock';
+  const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    let held = null;
+    try { held = window.localStorage.getItem(lockKey); } catch (e) { break; /* storage unusable: run unlocked */ }
+    const expired = !held || Number(held.split(':')[1] || 0) < Date.now();
+    if (expired) {
+      try { window.localStorage.setItem(lockKey, token + ':' + (Date.now() + 3000)); } catch (e) { break; }
+      await sleep(15); // let a competing tab's write land, then verify we still own the lease
+      let now = null;
+      try { now = window.localStorage.getItem(lockKey); } catch (e) { break; }
+      if (now && now.startsWith(token + ':')) {
+        try { return await fn(); }
+        finally { try { if ((window.localStorage.getItem(lockKey) || '').startsWith(token + ':')) window.localStorage.removeItem(lockKey); } catch (e) { /* ignore */ } }
+      }
+    }
+    if (Date.now() > deadline) break;
+    await sleep(25 + Math.random() * 25);
+  }
+  return fn(); // could not get the lease in 5 s (stuck tab): proceed; the CAS check below still applies
+}
+
+/**
+ * W02: compare-and-swap save. expectedRev: the revision this tab loaded/saved last (null = the key was absent;
+ * -1 = force overwrite after an explicit reset). Builds the envelope around stateJson without parsing it.
+ * Returns { status: 'ok', rev } | { status: 'conflict', rev } | { status: 'error', error }.
+ */
+export function storageCas(key, expectedRev, stateJson) {
+  return withLock('wafra-store:' + key, async () => {
+    let raw;
+    try { raw = window.localStorage.getItem(key); }
+    catch (e) { return { status: 'error', error: (e && e.name) || 'Error' }; }
+    const current = parseRev(raw);
+    if (expectedRev !== FORCE) {
+      const same = (expectedRev === null || expectedRev === undefined) ? current === null : current === expectedRev;
+      if (!same) return { status: 'conflict', rev: current };
+    }
+    const rev = (current === null ? 0 : current) + 1;
+    const value = '{"wafraStore":1,"rev":' + rev + ',"savedAt":"' + new Date().toISOString() + '","state":' + stateJson + '}';
+    try { window.localStorage.setItem(key, value); }
+    catch (e) { return { status: 'error', error: (e && e.name) || 'Error' }; }
+    return { status: 'ok', rev };
+  });
+}
+
+let storageListener = null;
+/** W02: the 'storage' event fires in the OTHER tabs of the same origin when one tab writes the key. */
+export function watchStorage(key, dotnetRef) {
+  unwatchStorage();
+  storageListener = (e) => {
+    if (e.storageArea !== window.localStorage) return;
+    if (e.key === key || e.key === null /* clear() */) {
+      dotnetRef.invokeMethodAsync('OnExternalChange').catch(() => { });
+    }
+  };
+  window.addEventListener('storage', storageListener);
+}
+export function unwatchStorage() {
+  if (storageListener) window.removeEventListener('storage', storageListener);
+  storageListener = null;
 }
 
 /** Ask the browser not to evict our storage under pressure (best-effort; Chrome/Edge/Firefox). */
@@ -105,4 +201,30 @@ export function openUrl(url) {
     if (w) { try { w.opener = null; } catch (e) { /* ignore */ } }
     else window.location.href = url; // popup blocked (e.g. some standalone PWAs)
   } catch (e) { /* ignore */ }
+}
+
+// ---------- Pro code signature check (W09/W12) ----------
+let pubKeyCache = { spki: null, key: null };
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/**
+ * ECDSA P-256 / SHA-256 verify with WebCrypto. signature = IEEE P1363 r||s (64 bytes), which is exactly
+ * WebCrypto's ECDSA format. Returns false on any problem (no crypto.subtle outside HTTPS/localhost, bad key...).
+ */
+export async function verifyP256(spkiB64, payloadB64, signatureB64) {
+  try {
+    if (!window.crypto || !window.crypto.subtle) return false;
+    if (pubKeyCache.spki !== spkiB64) {
+      const key = await crypto.subtle.importKey('spki', b64ToBytes(spkiB64), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+      pubKeyCache = { spki: spkiB64, key };
+    }
+    return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pubKeyCache.key, b64ToBytes(signatureB64), b64ToBytes(payloadB64));
+  } catch (e) {
+    return false;
+  }
 }

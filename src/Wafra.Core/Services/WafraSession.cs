@@ -25,12 +25,14 @@ public sealed class WafraSession
 
     public DateOnly Today => Clock.Today;
 
-    /// <summary>Loads (or creates a default state in <paramref name="lang"/>), migrates, posts due recurring, saves if anything changed.</summary>
+    /// <summary>Loads (or creates a default state in <paramref name="lang"/>), migrates, re-verifies the Pro code, posts due recurring,
+    /// saves if anything changed. A ledger from a newer app throws DomainException(err_newer_version) and is NOT saved/overwritten.</summary>
     public async Task<WafraState> LoadAsync(string lang = "ar")
     {
         var s = await _store.LoadAsync().ConfigureAwait(false);
         var isNew = s is null;
         State = s is null ? WafraService.DefaultState(lang) : WafraService.Migrate(s);
+        await Core.VerifyProAsync(State).ConfigureAwait(false);
         LastPosted = Core.PostDueRecurring(State);
         Loaded = true;
         if (isNew || LastPosted.Count > 0) await _store.SaveAsync(State).ConfigureAwait(false);
@@ -56,6 +58,7 @@ public sealed class WafraSession
     public async Task ReplaceAsync(WafraState state)
     {
         State = WafraService.Migrate(state);
+        await Core.VerifyProAsync(State).ConfigureAwait(false);
         await _store.SaveAsync(State).ConfigureAwait(false);
         Changed?.Invoke();
     }

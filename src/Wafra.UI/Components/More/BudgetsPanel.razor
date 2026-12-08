@@ -39,7 +39,7 @@
         _busy = true;
         try
         {
-            await App.ActAsync(s =>
+            var r = await App.ActAsync(s =>
             {
                 // validate everything first, then apply
                 var vals = App.ActiveCats(TxType.Expense)
@@ -47,7 +47,7 @@
                     .ToList();
                 foreach (var (id, v) in vals) App.Core.SetBudget(s, id, v);
             }, L["budgets_saved"]);
-            _values.Clear();
+            if (r != ActResult.Rejected) _values.Clear();
         }
         finally { _busy = false; }
     }

@@ -11,7 +11,7 @@ public sealed partial class WafraService
     /// <summary>Lent = they owe me; Borrowed = I owe them.</summary>
     public Debt AddDebt(WafraState state, DebtInput input)
     {
-        if (OpenDebts(state).Count() >= Limits.FreeDebts && !IsPro(state)) throw Fail(ErrorCodes.ProRequired);
+        if (OpenDebts(state).Count() >= Limits.FreeDebts && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         var person = CleanText(input.Person);
         if (person.Length == 0 || input.Direction is not (DebtDirection.Lent or DebtDirection.Borrowed)) throw Fail(ErrorCodes.Debt);
         var amount = Amount(state, input.Amount);
@@ -164,7 +164,7 @@ public sealed partial class WafraService
     /// <summary>Pro feature (Limits.FreeAssets = 0). Kind required; gold needs Grams + Karat (24/21/18), others Value.</summary>
     public Asset AddAsset(WafraState state, AssetInput input)
     {
-        if (Live(state.Assets).Count() >= Limits.FreeAssets && !IsPro(state)) throw Fail(ErrorCodes.ProRequired);
+        if (Live(state.Assets).Count() >= Limits.FreeAssets && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         if (input.Kind is null) throw Fail(ErrorCodes.Asset);
         var a = AssetFields(state, input, new Asset { Id = Uid(), Note = "", Date = Today });
         a.Date = input.Date ?? Today;
@@ -327,6 +327,17 @@ public sealed partial class WafraService
                     ["currency"] = c, ["date"] = r.NextDate, ["days"] = days, ["recurringId"] = r.Id,
                 }, r.NextDate));
         }
+        foreach (var r in Live(state.Recurring))
+        {
+            if (r.Active || r.PausedReason is null) continue;
+            var catName = r.Kind == RecurringKind.Goal ? Find(state.Goals, r.GoalId)?.Name ?? "" : CategoryName(state, r.CatId, l);
+            items.Add(new BriefingItem(BriefingKind.RecurringPaused, Severity.High, BriefingKeys.RecurringPaused,
+                new Dictionary<string, object?>
+                {
+                    ["name"] = string.IsNullOrEmpty(r.Note) ? catName : r.Note, ["reason"] = r.PausedReason, ["date"] = r.NextDate,
+                    ["recurringId"] = r.Id,
+                }, r.NextDate));
+        }
         foreach (var d in OpenDebts(state))
         {
             if (d.DueDate is not DateOnly due) continue;
@@ -381,10 +392,8 @@ public sealed partial class WafraService
         return sorted.OrderBy(i => i.Severity).ThenBy(i => i.Date).ToList();
     }
 
-    // ================================================================ pro
-    public const string ProSalt = "wafra-salt-2026";
-
-    /// <summary>FNV-1a 32-bit over UTF-16 code units.</summary>
+    // ================================================================ pro (W12: signed entitlements)
+    /// <summary>FNV-1a 32-bit over UTF-16 code units (kept for the deterministic demo seed; no longer used for Pro).</summary>
     public static uint Fnv1a(string str)
     {
         uint h = 0x811c9dc5;
@@ -392,31 +401,32 @@ public sealed partial class WafraService
         return h;
     }
 
-    /// <summary>YYYY for an XXXX id: first 4 base36 chars (uppercase, left-padded with 0) of Fnv1a(XXXX + salt).</summary>
-    public static string ProCheck(string xxxx) =>
-        Base36(Fnv1a(xxxx.ToUpperInvariant() + ProSalt)).ToUpperInvariant().PadLeft(4, '0')[..4];
+    /// <summary>Code-based Pro only (ignores the host override; limits use the instance <see cref="HasPro"/>).
+    /// True only when Settings.ProCode was accepted by the IEntitlementVerifier in this session
+    /// (ActivateProAsync or VerifyProAsync). A code typed into storage by hand is never Pro.</summary>
+    public static bool IsPro(WafraState? state) =>
+        state?.Settings is { } s && !string.IsNullOrEmpty(s.ProCode) && s.VerifiedProCode == s.ProCode;
 
-    public static string MakeProCode(string xxxx)
+    /// <summary>Parses + verifies a signed code; on success stores it and unlocks Pro. Invalid/unsigned → err_pro_code.</summary>
+    public async Task<bool> ActivateProAsync(WafraState state, string? code)
     {
-        var x = (xxxx ?? "").ToUpperInvariant();
-        if (!Regex.IsMatch(x, "^[A-Z0-9]{4}$")) throw Fail(ErrorCodes.ProCode);
-        return "WAFRA-" + x + "-" + ProCheck(x);
-    }
-
-    /// <summary>Format WAFRA-XXXX-YYYY; case- and surrounding-whitespace-insensitive. Codes from tools/gen-pro-code.js are valid.</summary>
-    public static bool ValidateProCode(string? code)
-    {
-        if (code is null) return false;
-        var m = Regex.Match(code.Trim().ToUpperInvariant(), "^WAFRA-([A-Z0-9]{4})-([A-Z0-9]{4})$");
-        return m.Success && ProCheck(m.Groups[1].Value) == m.Groups[2].Value;
-    }
-
-    public static bool IsPro(WafraState? state) => state?.Settings is not null && ValidateProCode(state.Settings.ProCode);
-
-    public static bool ActivatePro(WafraState state, string? code)
-    {
-        if (!ValidateProCode(code)) throw Fail(ErrorCodes.ProCode);
-        state.Settings.ProCode = code!.Trim().ToUpperInvariant();
+        if (!ProCode.TryParse(code, out var p) || _verifier is null || !await _verifier.VerifyAsync(p!.Payload, p.Signature).ConfigureAwait(false))
+            throw Fail(ErrorCodes.ProCode);
+        state.Settings.ProCode = p.Code;
+        state.Settings.VerifiedProCode = p.Code;
         return true;
     }
+
+    /// <summary>Re-verifies the stored code (call after loading; WafraSession.LoadAsync does). Returns IsPro.</summary>
+    public async Task<bool> VerifyProAsync(WafraState state)
+    {
+        state.Settings.VerifiedProCode = null;
+        if (!ProCode.TryParse(state.Settings.ProCode, out var p) || _verifier is null) return false;
+        if (await _verifier.VerifyAsync(p!.Payload, p.Signature).ConfigureAwait(false)) { state.Settings.ProCode = p.Code; state.Settings.VerifiedProCode = p.Code; }
+        return IsPro(state);
+    }
+
+    [Obsolete("W12: Pro codes are signed entitlements now. Use await core.ActivateProAsync(state, code).")]
+    public static bool ActivatePro(WafraState state, string? code) =>
+        throw new NotSupportedException("Use WafraService.ActivateProAsync (signed entitlements).");
 }

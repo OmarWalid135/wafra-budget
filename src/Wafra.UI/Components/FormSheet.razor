@@ -1,4 +1,7 @@
-@* Generic bottom-sheet form. OnSubmit returns true when the change was applied and saved (the sheet then closes).
+@* Generic bottom-sheet form. OnSubmit returns the ActResult: Rejected keeps the sheet open for correction.
+   Saved closes it. AppliedNotSaved also closes it: the change already lives in memory and the error toast's
+   Retry re-saves the live state, so re-submitting the form would create a duplicate (new id each submit).
+   (QuickAdd is different: it keeps one id per open sheet and stays open until Saved.)
    Double-submit safe: the Save button is disabled while the handler runs. *@
 @inject Loc L
 @inject UiState Ui
@@ -30,7 +33,7 @@
     [Parameter] public string? SubmitLabel { get; set; }
     [Parameter] public bool HideSubmit { get; set; }
     /// <summary>Validate + mutate + save. Return true to close the sheet.</summary>
-    [Parameter] public Func<Task<bool>>? OnSubmit { get; set; }
+    [Parameter] public Func<Task<ActResult>>? OnSubmit { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
 
     private readonly string _titleId = "sheet-title-" + Guid.NewGuid().ToString("N")[..8];
@@ -49,7 +52,7 @@
         if (_busy || OnSubmit is null) return;
         _busy = true;
         var ok = false;
-        try { ok = await OnSubmit(); }
+        try { ok = await OnSubmit() != ActResult.Rejected; }
         finally { if (!ok) _busy = false; }
         if (ok) await CloseAsync();
     }

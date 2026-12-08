@@ -93,6 +93,26 @@ public static class WafraJson
     public static WafraState? DeserializeState(string json) => JsonSerializer.Deserialize(json, Info<WafraState>());
     public static string SerializeBackup(WafraBackup b) => JsonSerializer.Serialize(b, Info<WafraBackup>());
     public static WafraState? DeserializeState(JsonElement e) => e.Deserialize(Info<WafraState>());
+    /// <summary>
+    /// W08: schema version of a stored state JSON (root "version") or of a backup envelope (its state.version, else the
+    /// envelope version), WITHOUT typed deserialization. null when absent or unparseable. Hosts: if the result is greater
+    /// than WafraService.StateVersion, do not load/overwrite the ledger (show err_newer_version: "update the app").
+    /// </summary>
+    public static int? PeekVersion(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json.TrimStart('\uFEFF'));
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (root.TryGetProperty("state", out var st) && st.ValueKind == JsonValueKind.Object
+                && st.TryGetProperty("version", out var sv) && sv.TryGetInt32(out var svi)) return svi;
+            return root.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var vi) ? vi : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
     /// <summary>Deep copy through JSON.</summary>
     public static WafraState Clone(WafraState s) => DeserializeState(SerializeState(s))!;
 }

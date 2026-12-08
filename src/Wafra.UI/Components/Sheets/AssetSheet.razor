@@ -75,7 +75,7 @@
         _note = Asset.Note ?? "";
     }
 
-    private Task<bool> SubmitAsync()
+    private Task<ActResult> SubmitAsync()
     {
         var name = _name.Trim();
         if (name.Length == 0) name = L["akind_" + AppState.Key(_kind)];
@@ -95,7 +95,7 @@
 
     private async Task DeleteAsync()
     {
-        if (await App.ActAsync(s => App.Core.DeleteAsset(s, Asset!.Id), L["deleted"]) && _sheet is not null)
+        if (await App.ActAsync(s => App.Core.DeleteAsset(s, Asset!.Id), L["deleted"]) != ActResult.Rejected && _sheet is not null)
             await _sheet.CloseAsync();
     }
 }

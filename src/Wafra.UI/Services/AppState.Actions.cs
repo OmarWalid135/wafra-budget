@@ -11,6 +11,7 @@ public sealed partial class AppState
         var l = lang == "en" ? "en" : "ar";
         if (State.Settings.Lang == l) return;
         State.Settings.Lang = l;
+        _version++;
         NotifyChanged();
         // Failure is reported by SaveAsync (error toast); the UI still switches for this session.
         if (Ready && RecoveryError is null) await SaveAsync();
@@ -92,46 +93,96 @@ public sealed partial class AppState
     }
 
     // ------------------------------------------------------------------ reset & recovery
-    /// <summary>Deletes everything (typed confirmation done by the caller). Keeps the language.</summary>
-    public async Task<bool> ResetAllAsync()
+    /// <summary>Deletes everything (typed confirmation done by the caller). Keeps the language. The fresh state goes
+    /// live only once saved; a failed write keeps the current data and offers Retry for the fresh state.</summary>
+    public async Task<ActResult> ResetAllAsync(Func<Task>? onCommitted = null)
     {
         var lang = Lang;
-        var before = State;
-        var fresh = WafraService.Migrate(WafraService.DefaultState(lang));
-        fresh.Settings.Lang = lang;
-        State = fresh;
-        if (!await SaveAsync()) { State = before; NotifyChanged(); return false; }
-        LastWalletId = null;
-        _ui.Month = MonthStart(Today);
-        NotifyChanged();
-        _toast.Show(_loc["reset_done"]);
-        return true;
+        WafraState fresh;
+        try
+        {
+            fresh = WafraService.Migrate(WafraService.DefaultState(lang));
+            fresh.Settings.Lang = lang;
+        }
+        catch (Exception) { ShowError("err_generic"); return ActResult.Rejected; }
+        return await CommitDraftAsync(fresh, async () =>
+        {
+            LastWalletId = null;
+            _ui.Month = MonthStart(Today);
+            _toast.Show(_loc["reset_done"]);
+            if (onCommitted is not null) await onCommitted();
+        });
+    }
+
+    /// <summary>Explicit recovery decision: lets the host store overwrite unreadable/blocked data (it keeps a copy).</summary>
+    private async Task<bool> ResetStoreAsync()
+    {
+        if (_store is not IWafraStoreEvents ev) return true;
+        try { await ev.ResetAsync(); return true; }
+        catch (Exception) { ShowError("err_storage"); return false; }
     }
 
     /// <summary>Recovery screen: restore a backup into a fresh state (validated first; nothing written on a bad file).</summary>
-    public async Task RestoreFromRecoveryAsync(string json)
+    public async Task<ActResult> RestoreFromRecoveryAsync(string json)
     {
-        var fresh = WafraService.Migrate(WafraService.DefaultState(Lang));
+        WafraState fresh;
         ImportResult res;
-        try { res = Core.ImportJson(fresh, json); }
-        catch (DomainException e) { ShowError(e); return; }
-        fresh.Settings.Onboarded = true;
-        var before = State;
-        State = fresh;
-        if (!await SaveAsync()) { State = before; return; }
-        RecoveryError = null;
-        NotifyChanged();
-        _toast.Show(_loc.T("backup_restored", ("added", res.Added), ("updated", res.Updated)));
+        try
+        {
+            fresh = WafraService.Migrate(WafraService.DefaultState(Lang));
+            res = Core.ImportJson(fresh, json);
+            fresh.Settings.Onboarded = true;
+        }
+        catch (DomainException e) { ShowError(e); return ActResult.Rejected; }
+        catch (Exception) { ShowError(ErrorCodes.Backup); return ActResult.Rejected; }
+        if (!await ResetStoreAsync()) return ActResult.Rejected;
+        return await CommitDraftAsync(fresh, () =>
+        {
+            RecoveryError = null;
+            NotifyChanged();
+            _toast.Show(_loc.T("backup_restored", ("added", res.Added), ("updated", res.Updated)));
+            return Task.CompletedTask;
+        });
     }
 
     /// <summary>Recovery screen: start fresh (two-tap confirmed by the caller). Overwrites the unreadable data.</summary>
-    public async Task StartFreshAsync()
+    public async Task<ActResult> StartFreshAsync()
     {
         var fresh = WafraService.Migrate(WafraService.DefaultState(Lang));
-        var before = State;
-        State = fresh;
-        if (!await SaveAsync()) { State = before; return; }
-        RecoveryError = null;
+        if (!await ResetStoreAsync()) return ActResult.Rejected;
+        return await CommitDraftAsync(fresh, () =>
+        {
+            RecoveryError = null;
+            NotifyChanged();
+            return Task.CompletedTask;
+        });
+    }
+}
+
+public sealed partial class AppState
+{
+    // ------------------------------------------------------------------ pro (W09 / W12)
+    /// <summary>Re-checks the stored signed code with Core's verifier (after load / clone). Never throws.</summary>
+    private async Task VerifyProQuietAsync(WafraState s)
+    {
+        try { await Core.VerifyProAsync(s); }
+        catch (Exception) { /* stays locked */ }
+    }
+
+    /// <summary>Web entitlement "restore": re-verify the stored code and re-render.</summary>
+    public async Task VerifyProAsync()
+    {
+        await VerifyProQuietAsync(State);
         NotifyChanged();
+    }
+
+    /// <summary>Web only (CanRedeemCodes): verifies a signed code, stores it and saves. Returns the outcome.</summary>
+    public async Task<ActResult> ActivateProAsync(string code)
+    {
+        if (!_ent.CanRedeemCodes) return ActResult.Rejected;
+        try { await Core.ActivateProAsync(State, code); }
+        catch (DomainException e) { ShowError(e); return ActResult.Rejected; }
+        catch (Exception) { ShowError(ErrorCodes.ProCode); return ActResult.Rejected; }
+        return await ActAsync(_ => { }, _loc["pro_unlocked"], kind: ToastKind.Celebrate);
     }
 }

@@ -1,5 +1,7 @@
 # Deploy to AWS: S3 (private) + CloudFront (OAC) at $0
 
+> Deploys the **Blazor WebAssembly site** (`src/Wafra.Web` → `publish/web/wwwroot`). The legacy JS prototype in `app/` is not deployed. For the owner's EC2 + nginx server see [DEPLOY-WEB.md](DEPLOY-WEB.md).
+
 The result is `https://dxxxxxxxxxxxx.cloudfront.net`: free HTTPS on CloudFront's default domain, with no domain to buy. The bucket stays **private**, and only CloudFront can read it through Origin Access Control (OAC).
 
 Commands are written for **PowerShell** on Windows and run from the repo root. JSON goes in small files (`file://`) to avoid quoting problems in PowerShell.
@@ -112,46 +114,60 @@ aws s3api put-bucket-policy --bucket $Bucket --policy file://.deploy/bucket-poli
 
 ## 5. Deploy the app (every release)
 
-1. **Bump `CACHE_VERSION`** in `app/sw.js` (for example `'v1'` to `'v2'`). If you skip this, installed users keep the old version.
-2. Run:
+What gets deployed is the **published Blazor WebAssembly site, `publish/web/wwwroot`** (from `src/Wafra.Web`).
+The legacy JS prototype in `app/` is **never** deployed by this script (it refuses a folder that looks like it).
 
 ```powershell
+dotnet publish src/Wafra.Web -c Release -o publish/web      # site root: no -p:WafraBaseHref
+.\scripts\deploy-aws.ps1 -PreflightOnly                      # local checks only, no AWS calls
 .\scripts\deploy-aws.ps1 -Bucket $Bucket -DistributionId $DistributionId
 # optional: -AwsProfile myprofile
 ```
 
-The script does the equivalent of the following:
+There is no cache version to bump by hand: every publish writes a new `service-worker-assets.js` version, and the
+service worker swaps its cache when that changes.
 
-| Files | `Cache-Control` | Why |
+What the script does, in order:
+
+| Step | What | `Cache-Control` |
 |---|---|---|
-| `sw.js`, `index.html`, `manifest.webmanifest` | `no-cache` | The browser must revalidate on every load, so updates are detected immediately. |
-| Everything else (`*.css`, `*.js`, `icon.svg`) | `public, max-age=604800` (7 days) | Long cache. File names aren't content-hashed, so a year-long `immutable` would be unsafe. The SW refetches its precache with `cache: 'reload'` anyway. |
+| 0. Preflight | `index.html`, `service-worker.js`, `service-worker-assets.js`, `manifest.webmanifest` and `_framework/*.wasm` exist; the `blazor.webassembly.<hash>.js` named in `index.html` exists; every file listed in `service-worker-assets.js` exists (an installed PWA would otherwise fail its integrity check). Warns if `<base href>` is not `/`. | |
+| 1. Keep previous | Copies the live entry points to `_releases/previous/` and `_releases/<timestamp>/` | |
+| 2. Assets first | `_framework/*` (file names carry a content hash; `.wasm` as `application/wasm`, `.js` as `text/javascript`, `.dat`/`.blat` as `application/octet-stream`), then `_content/`, `css/`, `js/`, icons. **No `--delete`.** Precompressed `.br`/`.gz` are skipped: S3 cannot negotiate them, CloudFront compresses at the edge (`Compress: true`). | `_framework`: `public, max-age=31536000, immutable`; others: `public, max-age=86400` |
+| 3. Entry points last | `service-worker-assets.js`, `service-worker.js`, `manifest.webmanifest`, then `index.html` **last**, so no visitor gets an `index.html` that points at files not uploaded yet | `no-cache` |
+| 4. Invalidate | `/*` (counts as one path; 1,000 paths/month free) | |
+
+Because nothing is deleted, the previous release's `_framework` files stay in the bucket: clients still running the
+previous version keep working, and a rollback is instant:
 
 ```powershell
-aws s3 sync app/ s3://$Bucket --delete --cache-control "public, max-age=604800" `
-  --exclude sw.js --exclude index.html --exclude manifest.webmanifest
-aws s3 cp app/sw.js s3://$Bucket/sw.js --cache-control no-cache --content-type "text/javascript; charset=utf-8"
-aws s3 cp app/manifest.webmanifest s3://$Bucket/manifest.webmanifest --cache-control no-cache --content-type "application/manifest+json; charset=utf-8"
-aws s3 cp app/index.html s3://$Bucket/index.html --cache-control no-cache --content-type "text/html; charset=utf-8"
+.\scripts\deploy-aws.ps1 -Bucket $Bucket -DistributionId $DistributionId -Rollback   # restores _releases/previous/ entry points
 ```
 
-### Invalidation
+Old fingerprinted files accumulate slowly (a few MB per release; S3 storage is fractions of a cent). To clean up, run
+with `-PruneStale`: it deletes only objects that are in **neither** the current release **nor** the previous release's
+`service-worker-assets.js`, never touches `_releases/`, lists every key first and asks you to type `DELETE`.
 
-```powershell
-aws cloudfront create-invalidation --distribution-id $DistributionId --paths "/*"
-```
-
-`/*` counts as **one** path, and the first 1,000 paths per month are free.
+Turning on **S3 bucket versioning** gives a second safety net for accidental overwrites:
+`aws s3api put-bucket-versioning --bucket $Bucket --versioning-configuration Status=Enabled`
+(add a lifecycle rule that expires noncurrent versions after 30 days to keep it at pennies).
 
 ## 6. Verify
 
 ```powershell
-curl.exe -sI "https://$Domain/sw.js"   | Select-String "cache-control|content-type"
-curl.exe -sI "https://$Domain/app.js"  | Select-String "cache-control"
+$wasm = (Get-ChildItem publish/web/wwwroot/_framework -Filter 'dotnet.native.*.wasm')[0].Name
+curl.exe -sI "https://$Domain/"                       | Select-String "cache-control|content-type"   # text/html, no-cache
+curl.exe -sI "https://$Domain/service-worker.js"      | Select-String "cache-control"                # no-cache
+curl.exe -sI "https://$Domain/_framework/$wasm"       | Select-String "cache-control|content-type"   # application/wasm, immutable
+curl.exe -sI -H "Accept-Encoding: br,gzip" "https://$Domain/_framework/$wasm" | Select-String "content-encoding"
 curl.exe -s -o NUL -w "%{http_code}`n" "https://$Bucket.s3.amazonaws.com/index.html"   # expect 403 (private)
 ```
 
-Then, in Chrome on Android, open `https://$Domain`, install the app, and long-press the icon to see the **Add expense** shortcut. Turn on airplane mode and relaunch; the app must open.
+If the `.wasm` request shows no `content-encoding`, CloudFront did not compress that type; the app still works, only
+the first download is larger (about 6 MB instead of about 2 MB).
+
+Then, in Chrome on Android, open `https://$Domain`, install the app, and long-press the icon to see the **Add expense**
+shortcut. Turn on airplane mode and relaunch; the app must open.
 
 ## 7. $0 safety: budget alarm at $1
 
@@ -183,18 +199,21 @@ Replace `owner@example.com` before you run this. The first alert fires as soon a
 
 | Service | Free allowance | Wafra's usage | After the free tier |
 |---|---|---|---|
-| **CloudFront** | **Always free:** 1 TB data out and 10 M HTTP(S) requests per month | The app is about 100 KB, and the SW serves repeat visits from the device cache, so it would take roughly 10 M visits to reach 1 TB. | The always-free allowance doesn't expire. |
-| **S3** | 5 GB storage, 20 K GET, and 2 K PUT per month for the **first 12 months** | Under 1 MB stored; GETs only on CloudFront cache misses | **About $0.01/month or less** (storage is about $0.000023, plus a few thousand GETs at $0.0004 per 1 K). S3 → CloudFront transfer is free. |
+| **CloudFront** | **Always free:** 1 TB data out and 10 M HTTP(S) requests per month | The first visit downloads about 2 MB (compressed); the service worker serves repeat visits from the device cache, so 1 TB is roughly 500,000 first-time visitors. | The always-free allowance doesn't expire. |
+| **S3** | 5 GB storage, 20 K GET, and 2 K PUT per month for the **first 12 months** | About 10–20 MB stored (a few releases); GETs only on CloudFront cache misses | **About $0.01/month or less** (storage is about $0.000023, plus a few thousand GETs at $0.0004 per 1 K). S3 → CloudFront transfer is free. |
 | Invalidations | 1,000 paths/month | 1 per deploy | $0.005 per path above that |
 | Budgets | 2 budgets free | 1 | |
 
 > **Check your account's free tier terms.** AWS changed its free tier for accounts created after mid-2025: new accounts get a credit-based Free plan instead of the classic 12-month offers. CloudFront's always-free allowance still applies, but confirm under **Billing → Free tier** for your account. The $1 budget alarm is the backstop either way.
 
-**Optional retention proxy (PRD §7):** CloudFront standard (legacy) logging can be enabled into a separate private S3 bucket. Log delivery is free, and you pay only for S3 storage, which is pennies. Count unique daily requesters of `/sw.js`. Set a lifecycle rule to delete logs after 90 days.
+**Optional retention proxy (PRD §7):** CloudFront standard (legacy) logging can be enabled into a separate private S3 bucket. Log delivery is free, and you pay only for S3 storage, which is pennies. Count unique daily requesters of `/service-worker.js`. Set a lifecycle rule to delete logs after 90 days.
 
 ## Sub-path hosting
 
-`sw.js` and the manifest use relative URLs, so the app also works under a path such as `/wafra/`. CloudFront's `DefaultRootObject` only applies at `/`, though. A request for `/wafra/` would also need a CloudFront Function that rewrites directory requests to `index.html`. Hosting at the root, as above, avoids that.
+This guide and `deploy-aws.ps1` host the site at the bucket/distribution **root** (publish without `-p:WafraBaseHref`).
+For a subpath such as `/wafra/` (for example on the owner's EC2 + nginx server), follow [DEPLOY-WEB.md](DEPLOY-WEB.md).
+On CloudFront a subpath would additionally need a CloudFront Function that rewrites `/wafra/` to `/wafra/index.html`,
+because `DefaultRootObject` only applies at `/`.
 
 ## Teardown
 

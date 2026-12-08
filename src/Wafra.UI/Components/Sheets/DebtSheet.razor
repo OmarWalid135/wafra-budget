@@ -50,10 +50,10 @@
 
     protected override void OnInitialized() => _date = App.Today;
 
-    private Task<bool> SubmitAsync()
+    private Task<ActResult> SubmitAsync()
     {
         var person = _person.Trim();
-        if (person.Length == 0) { App.ShowError("err_name"); return Task.FromResult(false); }
+        if (person.Length == 0) { App.ShowError("err_name"); return Task.FromResult(ActResult.Rejected); }
         return App.ActAsync(s => App.Core.AddDebt(s, new DebtInput
         {
             Person = person, Phone = _phone.Trim(), Direction = _dir, Amount = App.ReadAmount(_amount),

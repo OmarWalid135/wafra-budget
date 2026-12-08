@@ -129,6 +129,23 @@
             <button type="button" class="chip meta @(_panel == "more" ? "selected" : "")" @onclick='() => TogglePanel("more")'>📅 @(_date == App.Today ? L["today"] : L.DateShort(_date))</button>
         </div>
 
+        @if (_pending is not null)
+        {
+            @* W04: applied in memory but NOT saved. The sheet stays open with the same id; Retry (or Save) re-saves. *@
+            <div class="kp-save-error" role="alert">
+                @if (App.LastSaveFailure == SaveFailure.Conflict)
+                {
+                    <span>@L["store_conflict"]</span>
+                    <button type="button" class="btn small" disabled="@_busy" @onclick="RetrySaveAsync">@L["reload"]</button>
+                }
+                else
+                {
+                    <span>@L["err_storage"]</span>
+                    <button type="button" class="btn small" disabled="@_busy" @onclick="RetrySaveAsync">@L["retry"]</button>
+                }
+            </div>
+        }
+
         <div class="keypad" dir="ltr" role="group" aria-label="@L["keypad"]">
             @foreach (var (k, label, cls) in Keys)
             {
@@ -164,11 +181,71 @@
     private ElementReference _display;
     private IJSObjectReference? _js;
     private bool _focusPending;
+    /// <summary>Set while this sheet's transaction is applied in memory but not yet persisted (W04).</summary>
+    private PendingSave? _pending;
+
+    private sealed record PendingSave(string Message, ToastAction? Action);
 
     protected override void OnInitialized()
     {
         Ui.KeypadRequested += OnRequested;
         Ui.HardwareKey += OnHardwareKey;
+        App.Saved += OnAppSaved;
+    }
+
+    /// <summary>Any successful save of the live state (e.g. the Retry of a toast) also persisted our pending tx.</summary>
+    private void OnAppSaved()
+    {
+        if (_pending is null) return;
+        _ = InvokeAsync(FinishSavedAsync);
+    }
+
+    private async Task FinishSavedAsync()
+    {
+        var p = _pending;
+        if (p is null) return;
+        _pending = null;
+        Platform.Haptic();
+        await CloseAsync();
+        App.ToastIfSaved(p.Message, action: p.Action);
+    }
+
+    private async Task RetrySaveAsync()
+    {
+        if (_busy || _pending is null) return;
+        if (App.LastSaveFailure == SaveFailure.Conflict)
+        {
+            // another tab saved: reload its data, then re-apply THIS entry (same id → added once, never duplicated)
+            await App.ReloadAsync();
+            await SaveAsync();
+            return;
+        }
+        _busy = true;
+        try
+        {
+            if (!await App.SaveAsync(toastOnFail: false)) { Platform.Haptic(); await BlinkAsync(); }
+            // success is handled by OnAppSaved → FinishSavedAsync
+        }
+        finally { _busy = false; StateHasChanged(); }
+    }
+
+    /// <summary>Common handling of a QuickAdd ActResult: close + haptic + success toast ONLY when Saved.</summary>
+    private async Task HandleResultAsync(ActResult result, string message, ToastAction? action)
+    {
+        switch (result)
+        {
+            case ActResult.Saved:
+                _pending = null;
+                Platform.Haptic();
+                await CloseAsync();
+                App.ToastIfSaved(message, action: action);
+                break;
+            case ActResult.AppliedNotSaved:
+                _pending = new PendingSave(message, action); // keep open, same _id
+                Platform.Haptic();
+                await BlinkAsync();
+                break;
+        }
     }
 
     private void OnRequested(KeypadRequest req) => _ = InvokeAsync(() => Open(req));
@@ -177,6 +254,7 @@
     {
         if (!App.Ready || App.RecoveryError is not null || !App.State.Settings.Onboarded) return;
         _ = Ui.CloseTopSheetAsync();
+        if (_pending is not null) { _pending = null; App.ShowSaveError(); } // previous tx still unsaved: keep a Retry around
         _busy = false;
         _justEvaluated = false;
         _panel = "cats";
@@ -228,6 +306,8 @@
     {
         if (!_open) return Task.CompletedTask;
         _open = false;
+        // Closed with an unsaved tx (in memory): leave the global error toast whose Retry re-saves the live state.
+        if (_pending is not null) { _pending = null; App.ShowSaveError(); }
         Ui.SetKeypadOpen(false);
         StateHasChanged();
         return Task.CompletedTask;
@@ -386,7 +466,8 @@
             if (amount <= 0) { App.ShowError("err_amount"); return; }
             var isNew = _editId is null;
             var id = _id;
-            var applied = await App.ActAsync(s =>
+            _pending = null; // this attempt reports its own outcome (avoids a double toast via App.Saved)
+            var result = await App.ActAsync(s =>
             {
                 var exists = WafraService.Find(s.Tx, id) is not null;
                 if (_type == TxType.Transfer)
@@ -407,12 +488,9 @@
                         App.Core.UpdateTx(s, id, new TxPatch { Type = _type, Amount = amount.Value, CatId = _catId, Note = _note, Date = _date, WalletId = _walletId, MemberId = _memberId });
                 }
                 if (_walletId is not null) App.LastWalletId = _walletId;
-            }, okMsg: null);
-            if (!applied) return;
-            Platform.Haptic();
-            await CloseAsync();
-            if (isNew) App.ToastIfSaved(L.T("saved_x", ("x", L.Money(amount.Value))), action: new ToastAction(L["undo"], () => App.UndoAddAsync(id)));
-            else App.ToastIfSaved(L["updated"]);
+            }, okMsg: null, toastOnSaveFail: false);
+            if (isNew) await HandleResultAsync(result, L.T("saved_x", ("x", L.Money(amount.Value))), new ToastAction(L["undo"], () => App.UndoAddAsync(id)));
+            else await HandleResultAsync(result, L["updated"], null);
         }
         finally { _busy = false; }
     }
@@ -425,14 +503,17 @@
         {
             var id = _id; // reuse the sheet's id: a second tap finds it and does nothing
             if (WafraService.Find(App.State.Tx, id) is not null) return;
-            var applied = await App.ActAsync(s => App.Core.AddTx(s, new TxInput
+            _pending = null;
+            var result = await App.ActAsync(s => App.Core.AddTx(s, new TxInput
             {
                 Id = id, Type = p.Type, Amount = p.Amount, CatId = p.CatId, Date = App.Today, WalletId = _walletId, MemberId = _memberId,
-            }), okMsg: null);
-            if (!applied) return;
-            Platform.Haptic();
-            await CloseAsync();
-            App.ToastIfSaved(L.T("added_x", ("c", App.CatName(p.CatId)), ("a", L.Money(p.Amount))), action: new ToastAction(L["undo"], () => App.UndoAddAsync(id)));
+            }), okMsg: null, toastOnSaveFail: false);
+            if (result == ActResult.AppliedNotSaved)
+            {
+                // show the picked tx in the keypad so Save/Retry re-saves exactly it (same id → update, never a duplicate)
+                _type = p.Type; _catId = p.CatId; _expr = L.PlainNum(p.Amount); _justEvaluated = true; _date = App.Today;
+            }
+            await HandleResultAsync(result, L.T("added_x", ("c", App.CatName(p.CatId)), ("a", L.Money(p.Amount))), new ToastAction(L["undo"], () => App.UndoAddAsync(id)));
         }
         finally { _busy = false; }
     }
@@ -441,8 +522,9 @@
     {
         var id = _editId;
         if (id is null) { await CloseAsync(); return; }
-        if (!await App.ActAsync(s => App.Core.DeleteTx(s, id), okMsg: null)) return;
-        await CloseAsync();
+        var result = await App.ActAsync(s => App.Core.DeleteTx(s, id), okMsg: null);
+        if (result == ActResult.Rejected) return;
+        await CloseAsync(); // AppliedNotSaved: the global error toast (Retry) was shown; no success toast below
         App.ToastIfSaved(L["deleted"], action: new ToastAction(L["undo"], () => App.RestoreTxAsync(id)));
     }
 
@@ -450,6 +532,7 @@
     {
         Ui.KeypadRequested -= OnRequested;
         Ui.HardwareKey -= OnHardwareKey;
+        App.Saved -= OnAppSaved;
         if (_open) Ui.SetKeypadOpen(false);
         if (_js is not null) { try { await _js.DisposeAsync(); } catch { /* gone */ } }
     }

@@ -47,10 +47,10 @@
         _opening = Wallet.OpeningBalance == 0 ? "" : L.PlainNum(Wallet.OpeningBalance);
     }
 
-    private Task<bool> SubmitAsync()
+    private Task<ActResult> SubmitAsync()
     {
         var name = _name.Trim();
-        if (name.Length == 0) { App.ShowError("err_name"); return Task.FromResult(false); }
+        if (name.Length == 0) { App.ShowError("err_name"); return Task.FromResult(ActResult.Rejected); }
         return App.ActAsync(s =>
         {
             var opening = App.ReadSigned(_opening);
@@ -63,7 +63,7 @@
 
     private async Task ArchiveAsync()
     {
-        if (await App.ActAsync(s => App.Core.ArchiveWallet(s, Wallet!.Id, true), L["wallet_archived"]) && _sheet is not null)
+        if (await App.ActAsync(s => App.Core.ArchiveWallet(s, Wallet!.Id, true), L["wallet_archived"]) != ActResult.Rejected && _sheet is not null)
             await _sheet.CloseAsync();
     }
 }

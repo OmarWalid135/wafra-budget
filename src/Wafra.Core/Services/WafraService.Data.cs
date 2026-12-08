@@ -12,13 +12,14 @@ public sealed partial class WafraService
     /// <summary>
     /// Backup envelope {app:'wafra', version:2, exported, state} as indented JSON (same format as JS exportJSON).
     /// includeDeleted = true keeps tombstones (needed for household sync); pass false for a file meant for the JS prototype.
+    /// W12: the Pro code is never exported (backups/household files must not carry entitlements).
     /// </summary>
     public string ExportJson(WafraState state, bool includeDeleted = true)
     {
-        var s = state;
+        var s = WafraJson.Clone(state);
+        s.Settings.ProCode = "";
         if (!includeDeleted)
         {
-            s = WafraJson.Clone(state);
             s.Settings.Members.RemoveAll(x => x.Deleted);
             s.Categories.RemoveAll(x => x.Deleted); s.Wallets.RemoveAll(x => x.Deleted); s.Tx.RemoveAll(x => x.Deleted);
             s.Recurring.RemoveAll(x => x.Deleted); s.Goals.RemoveAll(x => x.Deleted); s.GoalTx.RemoveAll(x => x.Deleted);
@@ -32,55 +33,72 @@ public sealed partial class WafraService
     {
         public required WafraState Src;
         public required List<Member> Members;
-        public required string ProCode;
         public required string SrcCur;
+        public required bool AdoptCurrency;
         public required bool HasGoldPrices;
         public required GoldPrices GoldPrices;
         public required DateOnly? GoldPricesUpdated;
     }
 
+    /// <summary>Max installments a rule/loan may still have (keeps monthly × count far inside long minor units).</summary>
+    public const int MaxRemainingCount = 1200;
+
     private static bool Str(string? s) => s is not null;
 
-    private static bool ValidCategory(Category x) => x.Type is TxType.Expense or TxType.Income && x.Name is not null
-        && x.Budget >= 0 && x.Kind is CategoryKind.Daily or CategoryKind.Monthly;
-    private static bool ValidWallet(Wallet x) => Str(x.Name) && Enum.IsDefined(x.Kind);
-    private static bool ValidTx(Tx x)
+    /// <summary>W06 money check: |x| ≤ 1e9 (so minor-unit sums stay far from long overflow), currency precision, sign rule.</summary>
+    private static bool Amt(decimal x, string cur, bool positive = true, bool allowNegative = false)
     {
-        if (!(x.Amount > 0 && x.Amount <= Money.MaxAmount && x.Date != default && !string.IsNullOrEmpty(x.WalletId))) return false;
+        if (Math.Abs(x) > Money.MaxAmount || Money.Round(x, cur) != x) return false;
+        if (positive && !allowNegative) return x > 0;
+        if (allowNegative) return x != 0 || !positive;
+        return x >= 0;
+    }
+    private static bool OptAmt(decimal? x, string cur) => x is null || Amt(x.Value, cur, positive: false);
+
+    private static bool ValidCategory(Category x, string cur) => x.Type is TxType.Expense or TxType.Income && x.Name is not null
+        && Amt(x.Budget, cur, positive: false) && x.Kind is CategoryKind.Daily or CategoryKind.Monthly;
+    private static bool ValidWallet(Wallet x, string cur) => Str(x.Name) && Enum.IsDefined(x.Kind)
+        && Amt(x.OpeningBalance, cur, positive: false, allowNegative: true);
+    private static bool ValidTx(Tx x, string cur)
+    {
+        if (!(Amt(x.Amount, cur) && x.Date != default && !string.IsNullOrEmpty(x.WalletId))) return false;
         return x.Type == TxType.Transfer ? Str(x.ToWalletId) : x.Type is TxType.Expense or TxType.Income && Str(x.CatId);
     }
-    private static bool ValidRecurring(Recurring x)
+    private static bool ValidRecurring(Recurring x, string cur)
     {
-        if (!(x.Amount > 0 && Enum.IsDefined(x.Freq) && x.NextDate != default && x.RemainingCount is null or >= 0
+        if (!(Amt(x.Amount, cur) && Enum.IsDefined(x.Freq) && x.NextDate != default && x.RemainingCount is null or (>= 0 and <= MaxRemainingCount)
               && !string.IsNullOrEmpty(x.WalletId))) return false;
         if (x.Freq == RecurrenceFreq.Monthly ? x.Day is < 1 or > 31 : x.Day is < 0 or > 6) return false;
         return x.Kind == RecurringKind.Goal ? Str(x.GoalId) : x.Kind == RecurringKind.Tx && x.Type is TxType.Expense or TxType.Income && Str(x.CatId);
     }
-    private static bool ValidGoal(Goal x) => Str(x.Name) && x.Target > 0;
-    private static bool ValidGoalTx(GoalTx x) => !string.IsNullOrEmpty(x.GoalId) && x.Date != default;
-    private static bool ValidDebt(Debt x) => Str(x.Person) && Enum.IsDefined(x.Direction) && x.Amount > 0 && x.Date != default;
-    private static bool ValidDebtPayment(DebtPayment x) => !string.IsNullOrEmpty(x.DebtId) && x.Amount > 0 && x.Date != default;
-    private static bool ValidLoan(Loan x) => Str(x.Name) && x.MonthlyPayment > 0 && x.TotalMonths >= 1 && x.StartDate != default
-        && !string.IsNullOrEmpty(x.RecurringId);
-    private static bool ValidAsset(Asset x) => Enum.IsDefined(x.Kind) && Str(x.Name)
-        && (x.Kind == AssetKind.Gold ? x.Grams is > 0 && x.Karat is 24 or 21 or 18 : x.Value is >= 0);
+    private static bool ValidGoal(Goal x, string cur) => Str(x.Name) && Amt(x.Target, cur) && (x.AutoMonthly is null || Amt(x.AutoMonthly.Value, cur));
+    private static bool ValidGoalTx(GoalTx x, string cur) => !string.IsNullOrEmpty(x.GoalId) && x.Date != default
+        && x.Amount != 0 && Amt(x.Amount, cur, positive: false, allowNegative: true);
+    private static bool ValidDebt(Debt x, string cur) => Str(x.Person) && Enum.IsDefined(x.Direction) && Amt(x.Amount, cur) && x.Date != default;
+    private static bool ValidDebtPayment(DebtPayment x, string cur) => !string.IsNullOrEmpty(x.DebtId) && Amt(x.Amount, cur) && x.Date != default;
+    private static bool ValidLoan(Loan x, string cur) => Str(x.Name) && Amt(x.MonthlyPayment, cur) && x.TotalMonths is >= 1 and <= 600
+        && x.StartDate != default && !string.IsNullOrEmpty(x.RecurringId);
+    private static bool ValidAsset(Asset x, string cur) => Enum.IsDefined(x.Kind) && Str(x.Name) && OptAmt(x.PurchaseValue, cur)
+        && (x.Kind == AssetKind.Gold
+            ? x.Grams is decimal g && g > 0 && g < 1_000_000m && Money.Round(g, "JOD") == g && x.Karat is 24 or 21 or 18
+            : x.Value is decimal v && Amt(v, cur, positive: false));
 
-    private static void CheckAll<T>(List<T> list, string key, Func<T, bool> valid, Dictionary<string, HashSet<string>> seen) where T : SyncEntity
+    private static void CheckAll<T>(List<T> list, string key, Func<T, string, bool> valid, string cur, Dictionary<string, HashSet<string>> seen) where T : SyncEntity
     {
-        var ids = seen[key] = new HashSet<string>();
+        var ids = seen[key] = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < list.Count; i++)
         {
             var x = list[i];
-            if (x is null || string.IsNullOrEmpty(x.Id) || !valid(x)) throw Fail(ErrorCodes.Backup, $"{key}[{i}]");
-            ids.Add(x.Id);
+            if (x is null || string.IsNullOrEmpty(x.Id) || !valid(x, cur)) throw Fail(ErrorCodes.Backup, $"{key}[{i}]");
+            if (!ids.Add(x.Id)) throw Fail(ErrorCodes.Backup, $"{key}[{i}] duplicate id"); // W13
         }
     }
 
-    /// <summary>Parses + fully validates; returns the migrated incoming state or throws err_backup/err_currency. Never touches state.</summary>
+    /// <summary>Parses + fully validates; returns the migrated incoming state or throws err_backup/err_currency/err_newer_version. Never touches state.</summary>
     private static Payload ReadPayload(WafraState state, string json)
     {
         JsonDocument doc;
-        try { doc = JsonDocument.Parse((json ?? "").TrimStart('﻿')); }
+        try { doc = JsonDocument.Parse((json ?? "").TrimStart('\uFEFF')); }
         catch (JsonException) { throw Fail(ErrorCodes.Backup, "json"); }
         using (doc)
         {
@@ -110,16 +128,32 @@ public sealed partial class WafraService
             catch (JsonException e) { throw Fail(ErrorCodes.Backup, e.Path ?? "state"); }
             catch (InvalidOperationException) { throw Fail(ErrorCodes.Backup, "state"); }
             catch (FormatException) { throw Fail(ErrorCodes.Backup, "state"); }
+            catch (OverflowException) { throw Fail(ErrorCodes.Backup, "state"); }
 
             var raw = src.Settings;
             var members = raw?.Members ?? new List<Member>();
+            var memberIds = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < members.Count; i++)
+            {
                 if (members[i] is null || string.IsNullOrEmpty(members[i].Id) || members[i].Name is null) throw Fail(ErrorCodes.Backup, $"members[{i}]");
+                if (!memberIds.Add(members[i].Id)) throw Fail(ErrorCodes.Backup, $"members[{i}] duplicate id"); // W13
+            }
+
+            // W05: the ledger currency is adopted only by a genuinely empty destination; otherwise a mismatch is refused.
+            var srcCur = (string.IsNullOrEmpty(raw?.Currency) ? "JOD" : raw!.Currency).Trim().ToUpperInvariant();
+            var adopt = false;
+            if (srcCur != Cur(state).ToUpperInvariant())
+            {
+                if (!Money.Currencies.Contains(srcCur) || !CanChangeCurrency(state)) throw Fail(ErrorCodes.Currency);
+                adopt = true;
+            }
+            var gold = raw?.GoldPrices?.Clone() ?? new GoldPrices();
+            if (!Amt(gold.K24, srcCur, positive: false) || !Amt(gold.K21, srcCur, positive: false) || !Amt(gold.K18, srcCur, positive: false))
+                throw Fail(ErrorCodes.Backup, "goldPrices");
             var p = new Payload
             {
-                Src = src, Members = members.ToList(), ProCode = raw?.ProCode ?? "",
-                SrcCur = (string.IsNullOrEmpty(raw?.Currency) ? "JOD" : raw!.Currency).ToUpperInvariant(),
-                HasGoldPrices = hasGold, GoldPrices = raw?.GoldPrices?.Clone() ?? new GoldPrices(), GoldPricesUpdated = raw?.GoldPricesUpdated,
+                Src = src, Members = members.ToList(), SrcCur = srcCur, AdoptCurrency = adopt,
+                HasGoldPrices = hasGold, GoldPrices = gold, GoldPricesUpdated = raw?.GoldPricesUpdated,
             };
             var hadMembers = members.Count > 0;
             foreach (var (k, list) in new (string, System.Collections.IList?)[] { ("categories", src.Categories), ("wallets", src.Wallets),
@@ -127,25 +161,28 @@ public sealed partial class WafraService
                 ("debtPayments", src.DebtPayments), ("loans", src.Loans), ("assets", src.Assets) })
                 if (list is not null) for (var i = 0; i < list.Count; i++) if (list[i] is null) throw Fail(ErrorCodes.Backup, $"{k}[{i}]");
 
-            MigrateInto(src, false);
+            MigrateInto(src, false); // W08: a newer state schema inside the envelope → err_newer_version
             if (!hadMembers) src.Settings.Members = new();
 
             var seen = new Dictionary<string, HashSet<string>>();
-            CheckAll(src.Categories, "categories", ValidCategory, seen);
-            CheckAll(src.Wallets, "wallets", ValidWallet, seen);
-            CheckAll(src.Tx, "tx", ValidTx, seen);
-            CheckAll(src.Recurring, "recurring", ValidRecurring, seen);
-            CheckAll(src.Goals, "goals", ValidGoal, seen);
-            CheckAll(src.GoalTx, "goalTx", ValidGoalTx, seen);
-            CheckAll(src.Debts, "debts", ValidDebt, seen);
-            CheckAll(src.DebtPayments, "debtPayments", ValidDebtPayment, seen);
-            CheckAll(src.Loans, "loans", ValidLoan, seen);
-            CheckAll(src.Assets, "assets", ValidAsset, seen);
+            CheckAll(src.Categories, "categories", ValidCategory, srcCur, seen);
+            CheckAll(src.Wallets, "wallets", ValidWallet, srcCur, seen);
+            CheckAll(src.Tx, "tx", ValidTx, srcCur, seen);
+            CheckAll(src.Recurring, "recurring", ValidRecurring, srcCur, seen);
+            CheckAll(src.Goals, "goals", ValidGoal, srcCur, seen);
+            CheckAll(src.GoalTx, "goalTx", ValidGoalTx, srcCur, seen);
+            CheckAll(src.Debts, "debts", ValidDebt, srcCur, seen);
+            CheckAll(src.DebtPayments, "debtPayments", ValidDebtPayment, srcCur, seen);
+            CheckAll(src.Loans, "loans", ValidLoan, srcCur, seen);
+            CheckAll(src.Assets, "assets", ValidAsset, srcCur, seen);
 
-            bool HasWallet(string? id) => id is not null && (seen["wallets"].Contains(id) || FindAny(state.Wallets, id) is not null);
-            bool HasCat(string? id) => id is not null && (seen["categories"].Contains(id) || FindAny(state.Categories, id) is not null);
-            bool HasGoal(string? id) => id is not null && (seen["goals"].Contains(id) || FindAny(state.Goals, id) is not null);
-            bool HasDebt(string? id) => id is not null && (seen["debts"].Contains(id) || FindAny(state.Debts, id) is not null);
+            // referential integrity against incoming ∪ local (W07: also recurring wallets, loan and optional wallet refs)
+            bool Has<T>(string key, List<T> local, string? id) where T : SyncEntity =>
+                id is not null && (seen[key].Contains(id) || FindAny(local, id) is not null);
+            bool HasWallet(string? id) => Has("wallets", state.Wallets, id);
+            bool OptWallet(string? id) => string.IsNullOrEmpty(id) || HasWallet(id);
+            bool HasCat(string? id) => Has("categories", state.Categories, id);
+            bool HasGoal(string? id) => Has("goals", state.Goals, id);
             for (var i = 0; i < src.Tx.Count; i++)
             {
                 var t = src.Tx[i];
@@ -154,11 +191,20 @@ public sealed partial class WafraService
             for (var i = 0; i < src.Recurring.Count; i++)
             {
                 var r = src.Recurring[i];
-                if (r.Kind == RecurringKind.Goal ? !HasGoal(r.GoalId) : !HasCat(r.CatId)) throw Fail(ErrorCodes.Backup, $"recurring[{i}]");
+                if (!HasWallet(r.WalletId) || (r.Kind == RecurringKind.Goal ? !HasGoal(r.GoalId) : !HasCat(r.CatId))) throw Fail(ErrorCodes.Backup, $"recurring[{i}]");
             }
-            for (var i = 0; i < src.GoalTx.Count; i++) if (!HasGoal(src.GoalTx[i].GoalId)) throw Fail(ErrorCodes.Backup, $"goalTx[{i}]");
-            for (var i = 0; i < src.DebtPayments.Count; i++) if (!HasDebt(src.DebtPayments[i].DebtId)) throw Fail(ErrorCodes.Backup, $"debtPayments[{i}]");
-            if (p.SrcCur != Cur(state).ToUpperInvariant() && Live(state.Tx).Any() && src.Tx.Count > 0) throw Fail(ErrorCodes.Currency);
+            for (var i = 0; i < src.Goals.Count; i++) if (!OptWallet(src.Goals[i].WalletId)) throw Fail(ErrorCodes.Backup, $"goals[{i}]");
+            for (var i = 0; i < src.GoalTx.Count; i++)
+                if (!HasGoal(src.GoalTx[i].GoalId) || !OptWallet(src.GoalTx[i].WalletId)) throw Fail(ErrorCodes.Backup, $"goalTx[{i}]");
+            for (var i = 0; i < src.Debts.Count; i++) if (!OptWallet(src.Debts[i].WalletId)) throw Fail(ErrorCodes.Backup, $"debts[{i}]");
+            for (var i = 0; i < src.DebtPayments.Count; i++)
+                if (!Has("debts", state.Debts, src.DebtPayments[i].DebtId) || !OptWallet(src.DebtPayments[i].WalletId)) throw Fail(ErrorCodes.Backup, $"debtPayments[{i}]");
+            for (var i = 0; i < src.Loans.Count; i++)
+            {
+                var l = src.Loans[i];
+                if (!Has("recurring", state.Recurring, l.RecurringId) || !OptWallet(l.WalletId) || (!string.IsNullOrEmpty(l.CatId) && !HasCat(l.CatId)))
+                    throw Fail(ErrorCodes.Backup, $"loans[{i}]");
+            }
             return p;
         }
     }
@@ -190,7 +236,7 @@ public sealed partial class WafraService
         }
     }
 
-    private ImportResult MergeInto(WafraState state, Payload p, bool household)
+    private static ImportResult MergeInto(WafraState state, Payload p, bool household)
     {
         int added = 0, updated = 0;
         var src = p.Src;
@@ -218,25 +264,54 @@ public sealed partial class WafraService
         {
             ls.GoldPrices = p.GoldPrices.Clone(); ls.GoldPricesUpdated = gu;
         }
-        if (!household && !IsPro(state) && ValidateProCode(p.ProCode)) ls.ProCode = p.ProCode.Trim().ToUpperInvariant();
-        var srcIds = new HashSet<string>(src.Tx.Select(t => t.Id));
-        if (Money.Currencies.Contains(p.SrcCur) && p.SrcCur != Cur(state) && state.Tx.All(t => srcIds.Contains(t.Id))) ls.Currency = p.SrcCur;
+        // W12: a backup/household file never grants Pro (the incoming ProCode is ignored; exports don't carry it).
+        if (p.AdoptCurrency) ls.Currency = p.SrcCur;
         return new ImportResult(added, updated);
     }
 
     /// <summary>
-    /// Restore a backup (v1 or v2 JSON, from C# or the JS prototype). The WHOLE payload is validated first (shapes, types,
-    /// references); any problem → err_backup and state is untouched. Merge by id: incoming wins unless older by UpdatedAt
-    /// (recurring rules never rewind NextDate). Members merged, newer gold prices adopted, Pro code adopted if this device
-    /// isn't Pro, currency adopted when this device has no other data.
+    /// W06: merge into a deep-copied draft, recompute every balance/summary/net worth with overflow-checked arithmetic,
+    /// and only then commit to <paramref name="state"/>. Any failure leaves state untouched.
     /// </summary>
-    public ImportResult ImportJson(WafraState state, string json) => MergeInto(state, ReadPayload(state, json), household: false);
+    private ImportResult MergeChecked(WafraState state, string json, bool household)
+    {
+        var p = ReadPayload(state, json);
+        var draft = WafraJson.Clone(state);
+        var res = MergeInto(draft, p, household);
+        try
+        {
+            NetWorth(draft);
+            foreach (var w in draft.Wallets) if (!w.Deleted) WalletBalance(draft, w.Id);
+            foreach (var month in Live(draft.Tx).Select(t => new DateOnly(t.Date.Year, t.Date.Month, 1)).Distinct()) MonthSummary(draft, month);
+            DebtsSummary(draft);
+            foreach (var g in Live(draft.Goals)) GoalProgress(draft, g.Id);
+            SafeToSpendToday(draft, Today);
+        }
+        catch (OverflowException) { throw Fail(ErrorCodes.Backup, "overflow"); }
+        state.Categories = draft.Categories; state.Wallets = draft.Wallets; state.Tx = draft.Tx; state.Recurring = draft.Recurring;
+        state.Goals = draft.Goals; state.GoalTx = draft.GoalTx; state.Debts = draft.Debts; state.DebtPayments = draft.DebtPayments;
+        state.Loans = draft.Loans; state.Assets = draft.Assets;
+        var ls = state.Settings; var ds = draft.Settings;
+        ls.Members = ds.Members; ls.CurrentMemberId = ds.CurrentMemberId; ls.GoldPrices = ds.GoldPrices;
+        ls.GoldPricesUpdated = ds.GoldPricesUpdated; ls.Currency = ds.Currency;
+        return res;
+    }
+
+    /// <summary>
+    /// Restore a backup (v1 or v2 JSON, from C# or the JS prototype). The WHOLE payload is validated first (shapes, types,
+    /// every monetary field's sign/precision/range, references, duplicate ids) and the merged result is recomputed with
+    /// overflow-checked arithmetic; any problem → err_backup (Detail e.g. "tx[5] duplicate id") and state is untouched.
+    /// Merge by id: incoming wins unless older by UpdatedAt (recurring rules never rewind NextDate). Members merged, newer
+    /// gold prices adopted. Currency: a different currency is adopted only by an empty ledger (CanChangeCurrency), else
+    /// err_currency. Never grants Pro. A newer schema → err_newer_version.
+    /// </summary>
+    public ImportResult ImportJson(WafraState state, string json) => MergeChecked(state, json, household: false);
 
     /// <summary>
     /// Household sync: same validation as ImportJson, then per-record last-write-wins (UpdatedAt, tie → DeviceId ordinal;
-    /// exact tie keeps the local copy). Tombstones propagate. Never copies the partner's Pro code. Idempotent.
+    /// exact tie keeps the local copy). Tombstones propagate. Never grants Pro. Idempotent.
     /// </summary>
-    public ImportResult MergeHousehold(WafraState state, string json) => MergeInto(state, ReadPayload(state, json), household: true);
+    public ImportResult MergeHousehold(WafraState state, string json) => MergeChecked(state, json, household: true);
 
     /// <summary>Physically removes soft-deleted records whose UpdatedAt is older than olderThan. Returns how many were removed.</summary>
     public static int Purge(WafraState state, DateTimeOffset olderThan)

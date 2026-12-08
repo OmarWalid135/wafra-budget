@@ -106,7 +106,7 @@
         _day = _freq == RecurrenceFreq.Weekly ? (int)App.Today.DayOfWeek : (Rule?.Day ?? App.Today.Day);
     }
 
-    private async Task<bool> SubmitAsync()
+    private async Task<ActResult> SubmitAsync()
     {
         var posted = 0;
         var applied = await App.ActAsync(s =>
@@ -126,7 +126,7 @@
                 }, App.Today);
             posted = App.Core.PostDueRecurring(s, App.Today).Count;
         }, okMsg: null);
-        if (applied) App.ToastIfSaved(posted > 0 ? L.T("recurring_saved_posted", ("n", posted)) : L["recurring_saved"]);
+        if (applied == ActResult.Saved) App.ToastIfSaved(posted > 0 ? L.T("recurring_saved_posted", ("n", posted)) : L["recurring_saved"]);
         return applied;
     }
 }

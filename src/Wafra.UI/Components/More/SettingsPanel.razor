@@ -13,13 +13,22 @@
 
 <SectionHead Title="@L["currency"]" />
 <div class="card stack">
-    <select aria-label="@L["currency"]" value="@App.Currency" @onchange="SetCurrencyAsync">
+    @{ var curLocked = !App.CanChangeCurrency; }
+    <select aria-label="@L["currency"]" value="@App.Currency" @onchange="SetCurrencyAsync" disabled="@curLocked"
+            aria-describedby="@(curLocked ? "currency-locked" : null)">
         @foreach (var c in AppState.Currencies)
         {
             <option value="@c">@($"{c} · {L["cur_" + c]}")</option>
         }
     </select>
-    <p class="muted small">@L["currency_note"]</p>
+    @if (curLocked)
+    {
+        <p id="currency-locked" class="muted small currency-locked">🔒 @L["currency_locked"]</p>
+    }
+    else
+    {
+        <p class="muted small">@L["currency_note"]</p>
+    }
 </div>
 
 <SectionHead Title="@L["behaviour"]" />
@@ -36,6 +45,10 @@
     <p class="muted small">@L["backup_help"]</p>
     <button type="button" class="btn primary block" disabled="@_busy" @onclick="ExportAsync">@L["export_json"]</button>
     <button type="button" class="btn ghost block file-btn" disabled="@_busy" @onclick="ImportAsync">@L["import_json"]</button>
+    @if (App.Entitlements.CanRedeemCodes)
+    {
+        <p class="muted small">@L["restore_pro_note"]</p>
+    }
     <div class="btn-row">
         <button type="button" class="btn ghost" disabled="@_busy" @onclick="() => CsvAsync(true)">@L["csv_month"]@if (!App.IsPro){<span class="badge pro">PRO</span>}</button>
         <button type="button" class="btn ghost" disabled="@_busy" @onclick="() => CsvAsync(false)">@L["csv_all"]@if (!App.IsPro){<span class="badge pro">PRO</span>}</button>
@@ -66,7 +79,8 @@
     private Task SetCurrencyAsync(ChangeEventArgs e)
     {
         var c = e.Value?.ToString() ?? "JOD";
-        return App.ActAsync(s => s.Settings.Currency = c, L.T("currency_changed", ("c", c)));
+        // W05: Core refuses (err_currency) once any monetary data exists; the select is disabled in that case anyway.
+        return App.ActAsync(s => WafraService.SetCurrency(s, c), L.T("currency_changed", ("c", c)));
     }
 
     private Task SetKeypadAsync(ChangeEventArgs e)
@@ -93,8 +107,11 @@
         {
             var text = await App.PickTextAsync();
             if (text is null) return;
-            var r = await App.OnCopyAsync(s => App.Core.ImportJson(s, text));
-            if (r is not null) App.ToastIfSaved(L.T("backup_restored", ("added", r.Added), ("updated", r.Updated)));
+            await App.OnCopyAsync(s => App.Core.ImportJson(s, text), r =>
+            {
+                App.ToastIfSaved(L.T("backup_restored", ("added", r.Added), ("updated", r.Updated)));
+                return Task.CompletedTask;
+            });
         }
         finally { _busy = false; }
     }
@@ -110,21 +127,20 @@
     private async Task LoadDemoAsync()
     {
         var lang = L.Lang;
-        var cur = App.Currency;
-        var r = await App.OnCopyAsync(s =>
+        var today = App.Today;
+        await App.OnCopyAsync(s =>
         {
-            App.Core.LoadDemo(s, App.Today);
+            App.Core.LoadDemo(s, today);
             s.Settings.Lang = lang;
-            if (string.IsNullOrEmpty(s.Settings.Currency)) s.Settings.Currency = cur;
             s.Settings.Onboarded = true;
             return true;
-        });
-        if (r)
+        }, _ =>
         {
-            Ui.Month = AppState.MonthStart(App.Today);
+            Ui.Month = AppState.MonthStart(today);
             Nav.NavigateTo("");
             App.ToastIfSaved(L["demo_loaded"]);
-        }
+            return Task.CompletedTask;
+        });
     }
 
     private async Task ResetAsync()
@@ -133,11 +149,12 @@
         _busy = true;
         try
         {
-            if (await App.ResetAllAsync())
+            await App.ResetAllAsync(() =>
             {
                 _confirm = "";
                 Nav.NavigateTo("");
-            }
+                return Task.CompletedTask;
+            });
         }
         finally { _busy = false; }
     }

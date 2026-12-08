@@ -61,8 +61,8 @@ public enum AssetKind
 /// <summary>Goal status; <see cref="GoalProgress.StatusKey"/> gives the JS string ('done', 'on_track', 'behind', 'no_deadline').</summary>
 public enum GoalStatus { Done, OnTrack, Behind, NoDeadline }
 
-/// <summary>Briefing kinds (JS: 'safe' | 'bill' | 'debt' | 'budget' | 'goal' | 'posted').</summary>
-public enum BriefingKind { Safe, Bill, Debt, Budget, Goal, Posted }
+/// <summary>Briefing kinds (JS: 'safe' | 'bill' | 'debt' | 'budget' | 'goal' | 'posted'; C# only: RecurringPaused, KindKey 'recurring_paused').</summary>
+public enum BriefingKind { Safe, Bill, Debt, Budget, Goal, Posted, RecurringPaused }
 
 /// <summary>Ordered most urgent first (JS: 'high' | 'med' | 'low').</summary>
 public enum Severity { High = 0, Med = 1, Low = 2 }

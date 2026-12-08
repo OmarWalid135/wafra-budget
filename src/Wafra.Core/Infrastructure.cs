@@ -15,10 +15,12 @@ public static class ErrorCodes
         NotFound = "err_not_found", Recurring = "err_recurring", Goal = "err_goal", WithdrawExceeds = "err_withdraw_exceeds",
         Wallet = "err_wallet", Member = "err_member", Debt = "err_debt", Overpay = "err_overpay", Asset = "err_asset",
         Loan = "err_loan", Expr = "err_expr", ProRequired = "err_pro_required", ProCode = "err_pro_code",
-        Backup = "err_backup", Currency = "err_currency";
+        Backup = "err_backup", Currency = "err_currency",
+        /// <summary>The stored/imported ledger was written by a newer app version (state.version Backup = "err_backup", Currency = "err_currency";gt; StateVersion). Ask the user to update.</summary>
+        NewerVersion = "err_newer_version";
 
     public static readonly IReadOnlyList<string> All = new[] { Amount, Type, Category, Date, NotFound, Recurring, Goal,
-        WithdrawExceeds, Wallet, Member, Debt, Overpay, Asset, Loan, Expr, ProRequired, ProCode, Backup, Currency };
+        WithdrawExceeds, Wallet, Member, Debt, Overpay, Asset, Loan, Expr, ProRequired, ProCode, Backup, Currency, NewerVersion };
 }
 
 /// <summary>Persistence port, implemented per host (SQLite in MAUI, localStorage in Blazor WASM).</summary>
@@ -60,3 +62,16 @@ public sealed class FixedClock : IClock
 
 /// <summary>Free-tier limits (same values as core.js `limits`).</summary>
 public sealed record WafraLimits(int FreeGoals, int FreeRecurring, int FreeWallets, int FreeDebts, int FreeMembers, int FreeAssets);
+
+/// <summary>Host store: another tab/process saved a newer ledger; reload before saving again.</summary>
+public sealed class StoreConflictException(string message) : Exception(message);
+
+/// <summary>Host store: storage is read-only (e.g. the ledger was written by a newer app version or storage is unreadable).</summary>
+public sealed class StoreReadOnlyException(string message) : Exception(message);
+
+/// <summary>Optional host-store capabilities (multi-tab change notification, reset).</summary>
+public interface IWafraStoreEvents
+{
+    event Action? ExternalChange;
+    Task ResetAsync();
+}

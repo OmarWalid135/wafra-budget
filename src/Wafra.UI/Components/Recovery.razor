@@ -6,9 +6,17 @@
     <div class="ob-inner">
         <div class="ob-logo" aria-hidden="true">🛟</div>
         <h1 class="ob-title">@L["recovery_title"]</h1>
-        <p class="ob-sub">@L["recovery_body"]</p>
-        <button type="button" class="btn primary block file-btn" disabled="@_busy" @onclick="RestoreAsync">@L["restore_backup"]</button>
-        <ConfirmButton Label="@L["start_fresh"]" Class="danger block" OnConfirm="FreshAsync" />
+        @if (App.RecoveryIsNewerVersion)
+        {
+            @* W08: never offer to overwrite data written by a newer version *@
+            <p class="ob-sub" role="alert">@L["err_newer_version"]</p>
+        }
+        else
+        {
+            <p class="ob-sub">@L["recovery_body"]</p>
+            <button type="button" class="btn primary block file-btn" disabled="@_busy" @onclick="RestoreAsync">@L["restore_backup"]</button>
+            <ConfirmButton Label="@L["start_fresh"]" Class="danger block" OnConfirm="FreshAsync" />
+        }
     </div>
 </section>
 

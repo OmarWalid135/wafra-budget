@@ -94,3 +94,40 @@ Members are stored in `settings.members`, and every transaction has a `memberId`
 - **iOS:** `apple-touch-icon.png` (180 × 180) is in `app/`, but `index.html` must link it, together with the `apple-mobile-web-app-*` meta tags and `viewport-fit=cover`. Manifest `shortcuts` are not supported on iOS.
 - **Android native:** a Capacitor 9 shell (`capacitor.config.json`, `webDir: app`). `android/` is generated in CI and not committed. The web app uses plain web APIs only. See [MOBILE.md](MOBILE.md).
 - **`purpose: "any maskable"`** on a single icon is accepted by browsers, but Lighthouse may warn. The mark stays inside the 80% safe zone. Separate `any` and `maskable` PNGs are a later polish item.
+
+## 8. v3 (.NET) hosts: storage safety and Pro signing keys
+
+### Storage (both hosts persist the same state JSON through Core's `WafraJson`)
+
+| | Wafra.App (MAUI) | Wafra.Web (Blazor WASM) |
+|---|---|---|
+| Where | SQLite `FileSystem.AppDataDirectory/wafra.db3`, table `wafra_state`, one row (`id=1`, `version`, `json`, `updated_at_utc`), written with `InsertOrReplace` in a transaction (WAL) | localStorage key `wafra.net.v1`, value `{"wafraStore":1,"rev":N,"savedAt":…,"state":{…}}` |
+| Library | sqlite-net-pcl 1.11 / SQLitePCLRaw 3 (bundled SQLite 3.53 on Android/Mac/Windows, system SQLite on iOS) | `wwwroot/js/wafra-web.js` |
+| First run | only when the row is absent | only when the key is absent |
+| Unreadable / empty / invalid / newer `version` (W03) | `LoadAsync` throws `InvalidDataException` → AppState shows Recovery; every save throws `StoreReadOnlyException` until the user explicitly resets (`IWafraStoreEvents.ResetAsync`), which first keeps a copy (`wafra.db3.corrupt-<ts>` / `wafra.net.v1.corrupt.<ts>`) | same |
+| Concurrent writers (W02) | one process: not applicable | compare-and-swap on `rev` inside a cross-tab lock (Web Locks API; localStorage lease fallback). A stale tab gets `StoreConflictException` ("Updated in another tab: reload"); its state is kept in memory and stashed in `wafra.net.v1.unsaved`. The `storage` event raises `ExternalChange` so other tabs reload. |
+
+Normalized per-entity tables (needed for per-record last-write-wins sync) are a v4 item; the `version` column/field
+lets that migration recognise this layout.
+
+### Pro codes (W09/W12): signed entitlements
+
+- Format `WAFRA1-<base64url(payload)>.<base64url(signature)>`; payload `wafra-pro|v1|<ID>|<yyyy-MM-dd>`;
+  ECDSA P-256 / SHA-256, IEEE P1363 signature (64 bytes). Core parses; hosts verify through `IEntitlementVerifier`.
+- **The public key has one home: `ProCode.ProductionPublicKeySpki` in Wafra.Core.** Wafra.Web verifies with WebCrypto
+  (`crypto.subtle.verify`, needs HTTPS or localhost) and the native app with .NET `ECDsa`. A placeholder or invalid key
+  makes every code invalid (fail closed).
+- **The private key never enters the repo.** During development a **DEV** key pair is used; its private key lives at
+  `%USERPROFILE%\.wafra\pro-signing-dev.pem` on the engineer's PC, and its public key is the one currently embedded
+  (labelled DEV).
+- **Before the first public release the owner must:**
+  1. Generate the production key pair on their own machine, outside any git folder:
+     `dotnet run --project tools/WafraProIssuer -- keygen %USERPROFILE%\.wafra\pro-signing-prod.pem`
+     (prints only the public key).
+  2. Paste that public key into `ProCode.ProductionPublicKeySpki`, replacing the DEV key, and release.
+  3. Back up the private key (password manager / encrypted USB). Losing it means existing codes keep working but no
+     new ones can be issued; leaking it means anyone can mint codes (rotate: new key pair + release; old codes stop working).
+  4. Issue codes with `dotnet run --project tools/WafraProIssuer -- issue <private-key.pem> [count]`.
+- Codes signed with the DEV key stop working once the production key is embedded.
+- Store builds (Play/App Store) do not sell Pro through codes: during the beta the native apps grant Pro for free
+  (`IEntitlementService`), because digital unlocks sold inside store apps must use the stores' in-app purchase.

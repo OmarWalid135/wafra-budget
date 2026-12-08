@@ -13,8 +13,12 @@ builder.RootComponents.Add<HeadOutlet>("head::after");
 builder.Services.AddSingleton<WafraWebJs>();
 builder.Services.AddSingleton<IWafraStore, LocalStorageWafraStore>();
 builder.Services.AddSingleton<IPlatformServices, WebPlatformServices>();
+// Signed Pro codes: WebCrypto ECDSA P-256 with Core's ProCode.ProductionPublicKeySpki (fails closed on the placeholder).
+builder.Services.AddSingleton<IEntitlementVerifier, WebCryptoEntitlementVerifier>();
 
 // Shared UI services: WafraService (+ system clock), Loc, ToastService, UiState, AppState.
 builder.Services.AddWafraUI();
+// W09: Pro = signed unlock code (code entry on the Pro screen).
+builder.Services.AddWafraWebEntitlements();
 
 await builder.Build().RunAsync();

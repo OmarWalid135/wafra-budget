@@ -37,9 +37,9 @@ public sealed partial class WafraService
 
     public static IEnumerable<Recurring> ActiveRecurring(WafraState state) => Live(state.Recurring).Where(r => r.Active);
 
-    private static void RecurringLimitCheck(WafraState state)
+    private void RecurringLimitCheck(WafraState state)
     {
-        if (ActiveRecurring(state).Count() >= Limits.FreeRecurring && !IsPro(state)) throw Fail(ErrorCodes.ProRequired);
+        if (ActiveRecurring(state).Count() >= Limits.FreeRecurring && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
     }
 
     /// <summary>
@@ -99,9 +99,12 @@ public sealed partial class WafraService
             CheckTypeCat(state, type, catId);
         }
         CheckRecurringShape(freq, day);
-        var reschedule = freq != r.Freq || day != r.Day || (active && !r.Active);
+        // Re-activating a rule paused by a posting failure (W07) keeps NextDate, so the missed occurrence is caught up.
+        var resumingPaused = active && !r.Active && r.PausedReason is not null;
+        var reschedule = freq != r.Freq || day != r.Day || (active && !r.Active && !resumingPaused);
         r.Amount = amount; r.Note = note; r.Freq = freq; r.Day = day; r.Active = active; r.WalletId = walletId;
         r.RemainingCount = remaining; r.Type = type; r.CatId = catId; r.MemberId = memberId;
+        if (active) r.PausedReason = null;
         if (r.RemainingCount == 0) r.Active = false;
         if (reschedule) r.NextDate = FirstOccurrence(r.Freq, r.Day, today ?? Today);
         Touch(state, r);
@@ -121,6 +124,9 @@ public sealed partial class WafraService
     /// Posts every missed occurrence with NextDate ≤ today (catch-up) with ids rec_&lt;recurringId&gt;_&lt;yyyy-MM-dd&gt;,
     /// so running it twice never duplicates. RemainingCount decrements per occurrence (deactivates at 0).
     /// Goal-kind rules post GoalTx deposits. Returns the posted records.
+    /// W07: the schedule advances only after a successful post or when that occurrence id already exists. A failure
+    /// (e.g. wallet/category/goal gone) pauses the rule: Active = false, PausedReason = the err_* code, NextDate stays on
+    /// the failed occurrence (the briefing shows brief_recurring_paused). Re-activating it resumes the catch-up.
     /// </summary>
     public List<PostedRecurring> PostDueRecurring(WafraState state, DateOnly? today = null)
     {
@@ -139,9 +145,11 @@ public sealed partial class WafraService
                 {
                     if (r.Kind == RecurringKind.Goal)
                     {
-                        var g = Find(state.Goals, r.GoalId);
-                        if (g is not null && !g.Archived && FindAny(state.GoalTx, id) is null)
+                        if (FindAny(state.GoalTx, id) is null)
                         {
+                            var g = Find(state.Goals, r.GoalId);
+                            if (g is null || g.Archived) throw Fail(ErrorCodes.Goal);
+                            if (GetWallet(state, r.WalletId) is null) throw Fail(ErrorCodes.Wallet);
                             var gt = AddRecord(state, state.GoalTx, new GoalTx
                             {
                                 Id = id, GoalId = g.Id, Amount = r.Amount, Date = r.NextDate, Note = r.Note, WalletId = r.WalletId,
@@ -150,17 +158,21 @@ public sealed partial class WafraService
                             posted.Add(new PostedRecurring(gt.Id, gt.Date, gt.Amount, null, gt));
                         }
                     }
-                    else
+                    else if (FindAny(state.Tx, id) is null)
                     {
                         var tx = AddTx(state, new TxInput
                         {
                             Id = id, Type = r.Type ?? (TxType)(-1), Amount = r.Amount, CatId = r.CatId, Note = r.Note, Date = r.NextDate,
                             WalletId = r.WalletId, MemberId = r.MemberId, RecurringId = r.Id,
-                        });
-                        if (tx is not null) posted.Add(new PostedRecurring(tx.Id, tx.Date, tx.Amount, tx, null));
+                        })!;
+                        posted.Add(new PostedRecurring(tx.Id, tx.Date, tx.Amount, tx, null));
                     }
                 }
-                catch (DomainException) { /* broken rule (e.g. wallet gone): skip this occurrence */ }
+                catch (DomainException e)
+                {
+                    r.Active = false; r.PausedReason = e.Code; // do NOT advance: the occurrence is retried after re-activation
+                    break;
+                }
                 if (r.RemainingCount is int rc) { r.RemainingCount = rc - 1; if (rc - 1 <= 0) r.Active = false; }
                 r.NextDate = NextOccurrence(r.Freq, r.Day, r.NextDate);
             }
@@ -178,7 +190,7 @@ public sealed partial class WafraService
     /// <summary>AutoMonthly &gt; 0 also creates a monthly goal-recurring (first deposit today or the next AutoDay).</summary>
     public Goal AddGoal(WafraState state, GoalInput input, DateOnly? today = null)
     {
-        if (ActiveGoals(state).Count() >= Limits.FreeGoals && !IsPro(state)) throw Fail(ErrorCodes.ProRequired);
+        if (ActiveGoals(state).Count() >= Limits.FreeGoals && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         var name = CleanText(input.Name);
         if (name.Length == 0) throw Fail(ErrorCodes.Goal);
         decimal target;
@@ -220,7 +232,7 @@ public sealed partial class WafraService
         var archived = g.Archived;
         if (patch.Archived is bool arch)
         {
-            if (!arch && g.Archived && ActiveGoals(state).Count() >= Limits.FreeGoals && !IsPro(state)) throw Fail(ErrorCodes.ProRequired);
+            if (!arch && g.Archived && ActiveGoals(state).Count() >= Limits.FreeGoals && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
             archived = arch;
         }
         var rec = GoalRecurring(state, goalId);

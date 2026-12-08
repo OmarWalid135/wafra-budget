@@ -49,12 +49,12 @@
 
     protected override void OnInitialized() => _wallet = App.DefaultWalletId ?? "";
 
-    private Task<bool> SubmitAsync()
+    private Task<ActResult> SubmitAsync()
     {
         var name = _name.Trim();
-        if (name.Length == 0) { App.ShowError("err_name"); return Task.FromResult(false); }
-        if (string.IsNullOrWhiteSpace(_target)) { App.ShowError("err_target"); return Task.FromResult(false); }
-        if (_deadline is { } d && d < App.Today) { App.ShowError("err_date"); return Task.FromResult(false); }
+        if (name.Length == 0) { App.ShowError("err_name"); return Task.FromResult(ActResult.Rejected); }
+        if (string.IsNullOrWhiteSpace(_target)) { App.ShowError("err_target"); return Task.FromResult(ActResult.Rejected); }
+        if (_deadline is { } d && d < App.Today) { App.ShowError("err_date"); return Task.FromResult(ActResult.Rejected); }
         return App.ActAsync(s => App.Core.AddGoal(s, new GoalInput
         {
             Name = name, Icon = _icon, Target = App.ReadAmount(_target), Deadline = _deadline,

@@ -43,7 +43,7 @@ public static partial class Money
             else if (c >= '۰' && c <= '۹') sb.Append((char)('0' + (c - '۰')));
             else if (c == '٫') sb.Append('.');
             else if (c == '٬') sb.Append(',');
-            else if (char.IsWhiteSpace(c) || c is ' ' or ' ' or '‎' or '‏' or '؜' or '﻿') { }
+            else if (char.IsWhiteSpace(c) || c is '\u00A0' or '\u202F' or '\u200E' or '\u200F' or '\u061C' or '\uFEFF') { }
             else sb.Append(c);
         }
         return sb.ToString();

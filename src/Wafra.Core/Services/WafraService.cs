@@ -18,7 +18,21 @@ public sealed partial class WafraService
     public static IReadOnlyList<string> Currencies => Money.Currencies;
 
     public IClock Clock { get; }
-    public WafraService(IClock? clock = null) { Clock = clock ?? SystemClock.Instance; }
+    private readonly IEntitlementVerifier? _verifier;
+    private readonly Func<bool>? _proOverride;
+    /// <param name="verifier">Pro entitlement verifier (WebCrypto on web, EcdsaEntitlementVerifier on native). null = codes can never unlock Pro.</param>
+    /// <param name="proOverride">Host entitlement source (e.g. native beta "Pro free", later store purchases). When it returns true,
+    /// every free limit is lifted (see <see cref="HasPro"/>). Evaluated on each check, so it can change at runtime.</param>
+    public WafraService(IClock? clock = null, IEntitlementVerifier? verifier = null, Func<bool>? proOverride = null)
+    {
+        Clock = clock ?? SystemClock.Instance; _verifier = verifier; _proOverride = proOverride;
+    }
+
+    /// <summary>
+    /// Effective Pro for THIS service: the host override (proOverride) OR a verified signed code (static <see cref="IsPro"/>).
+    /// Every limit check (goals, recurring, wallets, debts, members, assets) uses this. UI: use HasPro, not IsPro, to show Pro state.
+    /// </summary>
+    public bool HasPro(WafraState state) => _proOverride?.Invoke() == true || IsPro(state);
 
     private DateOnly Today => Clock.Today;
     private string NowStamp() => IsoDate.Stamp(Clock.Now);
@@ -140,6 +154,29 @@ public sealed partial class WafraService
         if (c is null || c.Type != TxType.Expense) throw Fail(ErrorCodes.Category);
         c.Budget = Money.ParseAmount(amount, Cur(state));
         Touch(state, c);
+        return c;
+    }
+
+    // ================================================================ currency (W05)
+    /// <summary>
+    /// The ledger currency is locked once ANY monetary data exists (also soft-deleted rows, which may sync back):
+    /// transactions, recurring rules, goals and contributions, debts and payments, loans, assets, non-zero wallet opening
+    /// balances, category budgets or gold prices. Changing it would relabel history and change precision.
+    /// </summary>
+    public static bool CanChangeCurrency(WafraState state) =>
+        state.Tx.Count == 0 && state.Recurring.Count == 0 && state.Goals.Count == 0 && state.GoalTx.Count == 0
+        && state.Debts.Count == 0 && state.DebtPayments.Count == 0 && state.Loans.Count == 0 && state.Assets.Count == 0
+        && state.Wallets.All(w => w.OpeningBalance == 0) && state.Categories.All(c => c.Budget == 0)
+        && (state.Settings.GoldPrices is not { } gp || (gp.K24 == 0 && gp.K21 == 0 && gp.K18 == 0));
+
+    /// <summary>Sets the ledger currency (one of <see cref="Currencies"/>). Locked ledger or unknown currency → err_currency. Same currency = no-op.</summary>
+    public static string SetCurrency(WafraState state, string currency)
+    {
+        var c = (currency ?? "").Trim().ToUpperInvariant();
+        if (!Money.Currencies.Contains(c)) throw Fail(ErrorCodes.Currency);
+        if (c == Cur(state).ToUpperInvariant()) return c;
+        if (!CanChangeCurrency(state)) throw Fail(ErrorCodes.Currency);
+        state.Settings.Currency = c;
         return c;
     }
 
@@ -280,11 +317,13 @@ public sealed partial class WafraService
         return CategoryKind.Daily;
     }
 
-    /// <summary>v1 → v2 (and repair of missing fields). Idempotent; mutates and returns state (null → DefaultState('ar')).</summary>
+    /// <summary>v1 → v2 (and repair of missing fields). Idempotent; mutates and returns state (null → DefaultState('ar')).
+    /// W08: a state written by a newer app (Version &gt; StateVersion) throws err_newer_version and is left untouched (never re-stamped).</summary>
     public static WafraState Migrate(WafraState? state) => state is null ? DefaultState("ar") : MigrateInto(state, true);
 
     internal static WafraState MigrateInto(WafraState state, bool addDefaults)
     {
+        if (state.Version > StateVersion) throw Fail(ErrorCodes.NewerVersion);
         var lang = state.Settings?.Lang == "en" ? "en" : "ar";
         var d = DefaultState(lang);
         state.Settings ??= d.Settings;
@@ -333,7 +372,7 @@ public sealed partial class WafraService
     // ================================================================ members
     public Member AddMember(WafraState state, string? name)
     {
-        if (Live(state.Settings.Members).Count() >= Limits.FreeMembers && !IsPro(state)) throw Fail(ErrorCodes.ProRequired);
+        if (Live(state.Settings.Members).Count() >= Limits.FreeMembers && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         var n = CleanText(name);
         if (n.Length == 0) throw Fail(ErrorCodes.Member);
         return AddRecord(state, state.Settings.Members, new Member { Id = Uid(), Name = n });
@@ -366,7 +405,7 @@ public sealed partial class WafraService
 
     public Wallet AddWallet(WafraState state, WalletInput input)
     {
-        if (ActiveWallets(state).Count() >= Limits.FreeWallets && !IsPro(state)) throw Fail(ErrorCodes.ProRequired);
+        if (ActiveWallets(state).Count() >= Limits.FreeWallets && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         var name = CleanText(input.Name);
         if (name.Length == 0 || !Enum.IsDefined(input.Kind)) throw Fail(ErrorCodes.Wallet);
         var w = new Wallet
@@ -396,7 +435,7 @@ public sealed partial class WafraService
     {
         var w = GetWallet(state, id) ?? throw Fail(ErrorCodes.Wallet);
         if (archived && !w.Archived && ActiveWallets(state).Count() <= 1) throw Fail(ErrorCodes.Wallet);
-        if (!archived && w.Archived && ActiveWallets(state).Count() >= Limits.FreeWallets && !IsPro(state)) throw Fail(ErrorCodes.ProRequired);
+        if (!archived && w.Archived && ActiveWallets(state).Count() >= Limits.FreeWallets && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         w.Archived = archived;
         Touch(state, w);
         return w;

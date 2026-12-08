@@ -1,13 +1,50 @@
+@* Pro screen (W09). What it shows depends on the host's IEntitlementService:
+   - native store beta (IsPro, !CanRedeemCodes): "All features free during beta". No code entry, no CliQ/cash, no purchase.
+   - web (CanRedeemCodes): signed unlock-code entry (the only place that mentions CliQ/cash).
+   - native, not Pro (future IAP): store purchase + restore. Never an external payment path. *@
 @inject AppState App
 @inject Loc L
 
-@if (App.IsPro)
+@if (!Ent.CanRedeemCodes)
+{
+    @if (Ent.IsPro)
+    {
+        <div class="card stack pro-card">
+            <p class="pro-ok">🎉 @L["pro_beta_free"]</p>
+            <p class="small">@L["pro_beta_note"]</p>
+            <ul class="pro-list">
+                <li>@L["pro_f1"]</li>
+                <li>@L["pro_f2"]</li>
+                <li>@L["pro_f3"]</li>
+                <li>@L["pro_f4"]</li>
+            </ul>
+        </div>
+    }
+    else
+    {
+        <div class="card stack pro-card">
+            <p class="small">@L["pro_pitch"]</p>
+            <ul class="pro-list">
+                <li>@L["pro_f1"]</li>
+                <li>@L["pro_f2"]</li>
+                <li>@L["pro_f3"]</li>
+                <li>@L["pro_f4"]</li>
+            </ul>
+            <button type="button" class="btn primary block" disabled="@_busy" @onclick="PurchaseAsync">@L["pro_buy"]</button>
+            <button type="button" class="btn ghost block" disabled="@_busy" @onclick="RestoreAsync">@L["pro_restore"]</button>
+        </div>
+    }
+}
+else if (Ent.IsPro)
 {
     <div class="card stack pro-card">
         <p class="pro-ok">✅ @L["pro_active"]</p>
-        <p class="small">@L["pro_your_code"]</p>
-        <p class="code" dir="ltr">@App.State.Settings.ProCode</p>
-        <p class="muted small">@L["pro_keep_code"]</p>
+        @if (!string.IsNullOrEmpty(App.State.Settings.ProCode))
+        {
+            <p class="small">@L["pro_your_code"]</p>
+            <p class="code" dir="ltr">@App.State.Settings.ProCode</p>
+            <p class="muted small">@L["pro_keep_code"]</p>
+        }
     </div>
 }
 else
@@ -23,7 +60,7 @@ else
         <p class="small">@L["pro_how"]</p>
         <label class="field">
             <span class="field-label">@L["pro_code"]</span>
-            <input type="text" dir="ltr" placeholder="WAFRA-XXXX-YYYY" autocapitalize="characters" spellcheck="false" maxlength="20" autocomplete="off"
+            <input type="text" dir="ltr" placeholder="WAFRA1-…" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="400" autocomplete="off"
                    @bind="_code" @bind:event="oninput" />
         </label>
         <p class="muted small">@L["pro_device_note"]</p>
@@ -35,14 +72,44 @@ else
     private string _code = "";
     private bool _busy;
 
+    private IEntitlementService Ent => App.Entitlements;
+
     private async Task UnlockAsync()
+    {
+        if (_busy || !Ent.CanRedeemCodes) return;
+        _busy = true;
+        try
+        {
+            if (await App.ActivateProAsync(_code.Trim()) == ActResult.Saved) _code = "";
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task PurchaseAsync()
     {
         if (_busy) return;
         _busy = true;
         try
         {
-            var code = _code.Trim().ToUpperInvariant();
-            await App.ActAsync(s => WafraService.ActivatePro(s, code), L["pro_unlocked"]);
+            bool ok;
+            try { ok = await Ent.PurchaseAsync(); }
+            catch (Exception) { ok = false; }
+            if (ok) App.ToastIfSaved(L["pro_unlocked"], ToastKind.Celebrate);
+            else App.ShowError("pro_not_available");
+            App.NotifyChanged();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task RestoreAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            try { await Ent.RestoreAsync(); App.ToastIfSaved(L["pro_restored"]); }
+            catch (Exception) { App.ShowError("pro_not_available"); }
+            App.NotifyChanged();
         }
         finally { _busy = false; }
     }

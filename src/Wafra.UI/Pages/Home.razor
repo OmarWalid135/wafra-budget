@@ -180,7 +180,7 @@ else
     private static string BriefEmoji(BriefingKind k) => k switch
     {
         BriefingKind.Safe => "💚", BriefingKind.Bill => "🧾", BriefingKind.Debt => "🤝",
-        BriefingKind.Budget => "⚠️", BriefingKind.Goal => "🎯", BriefingKind.Posted => "🔁", _ => "•"
+        BriefingKind.Budget => "⚠️", BriefingKind.Goal => "🎯", BriefingKind.Posted => "🔁", BriefingKind.RecurringPaused => "⏸️", _ => "•"
     };
 
     private void GoBrief(BriefingItem it)
@@ -188,6 +188,7 @@ else
         var target = it.Kind switch
         {
             BriefingKind.Bill => "more/recurring",
+            BriefingKind.RecurringPaused => "more/recurring",
             BriefingKind.Debt => "wallets",
             BriefingKind.Goal => "goals",
             BriefingKind.Posted => "tx",

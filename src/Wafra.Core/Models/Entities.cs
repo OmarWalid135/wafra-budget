@@ -41,7 +41,10 @@ public sealed class Settings
 {
     public string Lang { get; set; } = "ar";
     public string Currency { get; set; } = "JOD";
+    /// <summary>Signed Pro entitlement code (WAFRA1-...). Persisted, but only counts after verification (see WafraService.IsPro).</summary>
     public string ProCode { get; set; } = "";
+    /// <summary>Runtime cache: the ProCode value that the IEntitlementVerifier accepted in this session. Never serialized.</summary>
+    [JsonIgnore] internal string? VerifiedProCode { get; set; }
     public bool Onboarded { get; set; }
     public List<Member> Members { get; set; } = new();
     public string CurrentMemberId { get; set; } = "";
@@ -147,6 +150,8 @@ public sealed class Recurring : SyncEntity
     public bool Active { get; set; } = true;
     public string? GoalId { get; set; }
     public string? LoanId { get; set; }
+    /// <summary>Set (with Active = false) when an occurrence could not be posted: the err_* code (e.g. err_wallet). NextDate stays on the failed occurrence. Cleared on re-activation.</summary>
+    public string? PausedReason { get; set; }
 }
 
 public sealed class Goal : SyncEntity

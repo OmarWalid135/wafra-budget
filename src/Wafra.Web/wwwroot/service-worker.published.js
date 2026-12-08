@@ -9,8 +9,6 @@ self.addEventListener('install', event => event.waitUntil(onInstall(event)));
 self.addEventListener('activate', event => event.waitUntil(onActivate(event)));
 self.addEventListener('fetch', event => event.respondWith(onFetch(event)));
 
-const cacheNamePrefix = 'offline-cache-';
-const cacheName = `${cacheNamePrefix}${self.assetsManifest.version}`;
 const offlineAssetsInclude = [ /\.dll$/, /\.pdb$/, /\.wasm/, /\.html/, /\.js$/, /\.json$/, /\.css$/, /\.woff$/, /\.png$/, /\.jpe?g$/, /\.gif$/, /\.ico$/, /\.blat$/, /\.dat$/, /\.webmanifest$/ ];
 const offlineAssetsExclude = [ /^service-worker\.js$/ ];
 
@@ -18,6 +16,13 @@ const offlineAssetsExclude = [ /^service-worker\.js$/ ];
 // service-worker.js), so the same build works at "/" and under a subpath such as "/wafra/".
 const baseUrl = new URL(self.registration ? self.registration.scope : './', self.location.href);
 const manifestUrlList = self.assetsManifest.assets.map(asset => new URL(asset.url, baseUrl).href);
+
+// W14: caches are per registration scope. Several Wafra builds (or other Blazor apps) can live on one origin
+// under different subpaths (/, /wafra/, /wafra-beta/); each one only ever creates and deletes its own caches.
+// encodeURIComponent() never emits '|', so the '|' terminator makes one scope's prefix unable to match another's.
+const scopePath = baseUrl.pathname;
+const cacheNamePrefix = `wafra-offline:${encodeURIComponent(scopePath)}|`;
+const cacheName = `${cacheNamePrefix}${self.assetsManifest.version}`;
 
 async function onInstall(event) {
     console.info('Service worker: Install');
@@ -33,7 +38,7 @@ async function onInstall(event) {
 async function onActivate(event) {
     console.info('Service worker: Activate');
 
-    // Delete unused caches
+    // Delete older caches of THIS scope only (never another subpath's caches on the same origin).
     const cacheKeys = await caches.keys();
     await Promise.all(cacheKeys
         .filter(key => key.startsWith(cacheNamePrefix) && key !== cacheName)

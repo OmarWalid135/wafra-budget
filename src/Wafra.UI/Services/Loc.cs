@@ -54,12 +54,17 @@ public sealed partial class Loc
     /// <summary>Translated string; falls back to English, then to the key itself (visible).</summary>
     public string this[string key] => Raw(key);
 
-    public bool Has(string key) => LocStrings.Ar.ContainsKey(key) || LocStrings.En.ContainsKey(key);
+    public bool Has(string key) =>
+        LocStringsExtra.En.ContainsKey(key) || LocStrings.Ar.ContainsKey(key) || LocStrings.En.ContainsKey(key);
 
     private string Raw(string key)
     {
+        // hand-written supplement first (LocStrings.Extra.cs), then the strings generated from app/i18n.js; EN fallback
+        var extra = IsRtl ? LocStringsExtra.Ar : LocStringsExtra.En;
+        if (extra.TryGetValue(key, out var s)) return s;
         var dict = IsRtl ? LocStrings.Ar : LocStrings.En;
-        if (dict.TryGetValue(key, out var s)) return s;
+        if (dict.TryGetValue(key, out s)) return s;
+        if (LocStringsExtra.En.TryGetValue(key, out s)) return s;
         if (LocStrings.En.TryGetValue(key, out s)) return s;
         return key;
     }

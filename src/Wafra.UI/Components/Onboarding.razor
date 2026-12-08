@@ -106,8 +106,9 @@
 
     private void SetCurrency(string c)
     {
-        _currency = c;
-        App.State.Settings.Currency = c; // preview only; persisted on Finish
+        // preview only (persisted on Finish). Always through Core: it refuses once monetary data exists (W05).
+        try { WafraService.SetCurrency(App.State, c); _currency = c; }
+        catch (DomainException e) { App.ShowError(e); }
         App.NotifyChanged();
     }
 
@@ -129,10 +130,10 @@
         _busy = true;
         var lang = L.Lang;
         var today = App.Today;
-        var ok = await App.OnCopyAsync(s =>
+        await App.OnCopyAsync(s =>
         {
             s.Settings.Lang = lang;
-            s.Settings.Currency = _currency;
+            WafraService.SetCurrency(s, _currency);
             if (withDemo) App.Core.LoadDemo(s, today);
             else if (_salary.Length > 0)
             {
@@ -158,11 +159,14 @@
             s.Settings.Onboarded = true;
             App.Core.PostDueRecurring(s, today);
             return true;
+        }, _ =>
+        {
+            // runs once the draft is live (now, or after a successful Retry of the same validated draft)
+            Ui.Month = AppState.MonthStart(today);
+            Nav.NavigateTo("");
+            App.ToastIfSaved(withDemo ? L["demo_loaded"] : L["welcome_toast"]);
+            return Task.CompletedTask;
         });
         _busy = false;
-        if (!ok) return;
-        Ui.Month = AppState.MonthStart(today);
-        Nav.NavigateTo("");
-        App.ToastIfSaved(withDemo ? L["demo_loaded"] : L["welcome_toast"]);
     }
 }

@@ -80,15 +80,24 @@ public class BackupTests : TestBase
     }
 
     [Fact]
-    public void ImportAdoptsCurrencyAndPro()
+    public void ImportAdoptsCurrencyOnlyIntoEmptyLedgerAndNeverGrantsPro()
     {
-        var src = Fresh("en"); src.Settings.Currency = "USD"; src.Settings.ProCode = WafraService.MakeProCode("SARA");
+        var src = Pro(Fresh("en")); WafraService.SetCurrency(src, "USD");
         Exp(src, "cat_food", 1.25m, "2026-12-01");
+        var file = Core.ExportJson(src);
+        Assert.DoesNotContain(TestProCode, file);                            // W12: exports carry no entitlement
         var dst = Fresh("en");
-        Core.ImportJson(dst, Core.ExportJson(src));
+        Core.ImportJson(dst, file);
         Assert.Equal("USD", dst.Settings.Currency);
-        Assert.True(WafraService.IsPro(dst));
+        Assert.False(WafraService.IsPro(dst));
+        Assert.Equal("", dst.Settings.ProCode);
         Assert.NotEqual(src.Settings.DeviceId, dst.Settings.DeviceId);
+        // a hand-edited file that does carry a (valid!) code still grants nothing, on restore or household merge
+        var node = JsonNode.Parse(file)!; node["state"]!["settings"]!["proCode"] = IssueCode("GIFT");
+        var d2 = Fresh("en"); Core.ImportJson(d2, node.ToJsonString());
+        var d3 = Fresh("en"); Core.MergeHousehold(d3, node.ToJsonString());
+        Assert.False(WafraService.IsPro(d2)); Assert.Equal("", d2.Settings.ProCode);
+        Assert.False(WafraService.IsPro(d3)); Assert.Equal("", d3.Settings.ProCode);
     }
 
     // Fixture: node -e "var C=require('./app/core.js');var s=C.defaultState('en');C.loadDemo(s,'2026-12-08');
@@ -123,7 +132,7 @@ public class BackupTests : TestBase
         var omar = Pro(Fresh("en")); var sara = Pro(Fresh("en"));
         var saraMember = Core.AddMember(sara, "Sara");
         Core.SetCurrentMember(sara, saraMember.Id);
-        sara.Settings.ProCode = WafraService.MakeProCode("SARA");
+        Core.ActivateProAsync(sara, IssueCode("SARA")).GetAwaiter().GetResult();
         Exp(sara, "cat_groceries", 12.5m, "2026-12-05");
         var shared = Core.AddRecurring(sara, new RecurringInput { Type = TxType.Expense, Amount = 250, CatId = "cat_rent", Freq = RecurrenceFreq.Monthly, Day = 2, RemainingCount = 10 }, D("2026-10-01"));
         Core.PostDueRecurring(sara, T);

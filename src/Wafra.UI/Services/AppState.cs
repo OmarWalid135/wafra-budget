@@ -8,6 +8,12 @@ namespace Wafra.UI.Services;
 /// toast with Retry and KEEPS the in-memory state (never a success toast in that case).
 /// Raises <see cref="Changed"/> so the layout re-renders.
 /// </summary>
+/// <summary>Outcome of a mutation: rejected (nothing changed), applied in memory but not persisted, or saved.</summary>
+public enum ActResult { Rejected, AppliedNotSaved, Saved }
+
+/// <summary>Why a write failed: I/O (quota, blocked; Retry), Conflict (another tab saved; reload), ReadOnly (recovery).</summary>
+public enum SaveFailure { Io, Conflict, ReadOnly }
+
 public sealed partial class AppState
 {
     private readonly IWafraStore _store;
@@ -15,17 +21,21 @@ public sealed partial class AppState
     private readonly ToastService _toast;
     private readonly UiState _ui;
     private readonly IPlatformServices _platform;
+    private readonly IEntitlementService _ent;
     private readonly SemaphoreSlim _saveLock = new(1, 1);
     private Task? _initTask;
 
-    public AppState(IWafraStore store, WafraService core, Loc loc, ToastService toast, UiState ui, IPlatformServices platform)
+    public AppState(IWafraStore store, WafraService core, Loc loc, ToastService toast, UiState ui, IPlatformServices platform,
+        IEntitlementService? entitlements = null)
     {
+        _ent = entitlements ?? new FreeTierEntitlementService();
         _store = store;
         Core = core;
         _loc = loc;
         _toast = toast;
         _ui = ui;
         _platform = platform;
+        if (store is IWafraStoreEvents ev) ev.ExternalChange += OnExternalChange;
         State = WafraService.DefaultState("ar");
         Today = core.Clock.Today;
         _ui.Month = MonthStart(Today);
@@ -34,6 +44,9 @@ public sealed partial class AppState
     /// <summary>The domain service (instance methods mutate; static ones are called as WafraService.X).</summary>
     public WafraService Core { get; }
 
+    /// <summary>Pro entitlement source registered by the host (W09).</summary>
+    public IEntitlementService Entitlements => _ent;
+
     public WafraState State { get; private set; }
 
     /// <summary>True once the stored state was loaded (or a fresh one created).</summary>
@@ -41,6 +54,9 @@ public sealed partial class AppState
 
     /// <summary>Set when stored data exists but could not be read; the UI shows the recovery screen.</summary>
     public string? RecoveryError { get; private set; }
+
+    /// <summary>The stored data comes from a newer app version: no restore / start-fresh (that would overwrite it).</summary>
+    public bool RecoveryIsNewerVersion => RecoveryError == ErrorCodes.NewerVersion;
 
     /// <summary>Local calendar date (refreshed on resume).</summary>
     public DateOnly Today { get; private set; }
@@ -71,17 +87,26 @@ public sealed partial class AppState
         catch (Exception ex)
         {
             // Never silently reset: the recovery screen offers restore-from-backup / start fresh.
-            RecoveryError = string.IsNullOrEmpty(ex.Message) ? "load" : ex.Message;
+            RecoveryError = ex is StoreReadOnlyException && ex.Message.Contains("newer app version", StringComparison.OrdinalIgnoreCase)
+                ? ErrorCodes.NewerVersion
+                : string.IsNullOrEmpty(ex.Message) ? "load" : ex.Message;
         }
         try
         {
             State = WafraService.Migrate(loaded ?? WafraService.DefaultState("ar"));
+        }
+        catch (DomainException ex) when (ex.Code == ErrorCodes.NewerVersion)
+        {
+            // W08: written by a newer app. Never touch or overwrite it: the recovery screen only says "update the app".
+            RecoveryError ??= ErrorCodes.NewerVersion;
+            State = WafraService.DefaultState(loaded?.Settings?.Lang == "en" ? "en" : "ar");
         }
         catch (Exception ex)
         {
             RecoveryError ??= string.IsNullOrEmpty(ex.Message) ? "migrate" : ex.Message;
             State = WafraService.DefaultState("ar");
         }
+        if (RecoveryError is null) await VerifyProQuietAsync(State);
         _ui.Month = MonthStart(Today);
         Ready = true;
         SyncLoc();
@@ -89,7 +114,7 @@ public sealed partial class AppState
         if (RecoveryError is null && State.Settings.Onboarded)
         {
             var posted = PostDue();
-            if (posted > 0 && await SaveAsync()) _toast.Show(_loc.T("recurring_posted", ("n", posted)));
+            if (posted > 0) { _version++; if (await SaveAsync()) _toast.Show(_loc.T("recurring_posted", ("n", posted))); }
         }
         Changed?.Invoke();
     }
@@ -109,9 +134,10 @@ public sealed partial class AppState
         }
         if (State.Settings.Onboarded)
         {
-            State = WafraService.Migrate(State);
+            var migrated = WafraService.Migrate(State);
+            if (!ReferenceEquals(migrated, State)) { State = migrated; _version++; await VerifyProQuietAsync(State); }
             var posted = PostDue();
-            if (posted > 0 && await SaveAsync()) _toast.Show(_loc.T("recurring_posted", ("n", posted)));
+            if (posted > 0) { _version++; if (await SaveAsync()) _toast.Show(_loc.T("recurring_posted", ("n", posted))); }
         }
         NotifyChanged();
     }
@@ -129,23 +155,94 @@ public sealed partial class AppState
     }
 
     // ------------------------------------------------------------------ persistence
-    /// <summary>Writes the state. On failure: error toast with Retry, in-memory state kept. Returns success.</summary>
-    public async Task<bool> SaveAsync()
+    /// <summary>Bumped whenever the live state changes; a pending draft (import/merge/demo/...) is only committed by
+    /// Retry if nothing changed since it was built, so a Retry can never overwrite newer edits.</summary>
+    private long _version;
+
+    /// <summary>Raised after every successful write of the live state (used by QuickAdd to finish a pending save).</summary>
+    public event Action? Saved;
+
+    /// <summary>Writes the LIVE state. On failure: error toast with Retry (re-saves the live state, which contains the
+    /// change), in-memory state kept. Returns success.</summary>
+    public Task<bool> SaveAsync() => SaveAsync(toastOnFail: true);
+
+    public async Task<bool> SaveAsync(bool toastOnFail)
+    {
+        if (await WriteAsync(State)) { Saved?.Invoke(); return true; }
+        if (toastOnFail) ShowSaveError();
+        return false;
+    }
+
+    /// <summary>Why the last write failed (null = it succeeded).</summary>
+    public SaveFailure? LastSaveFailure { get; private set; }
+
+    /// <summary>"Could not save" toast. I/O error: Retry re-saves the live state. Conflict (another tab saved):
+    /// "Updated in another tab", tap to reload. Read-only store: the recovery screen is shown instead.</summary>
+    public void ShowSaveError()
+    {
+        if (LastSaveFailure == SaveFailure.ReadOnly) { NotifyChanged(); return; }
+        _platform.Haptic();
+        if (LastSaveFailure == SaveFailure.Conflict)
+        {
+            _toast.Error(_loc["store_conflict"], new ToastAction(_loc["reload"], ReloadAsync));
+            return;
+        }
+        _toast.Error(_loc["err_storage"], new ToastAction(_loc["retry"], async () =>
+        {
+            if (await SaveAsync()) _toast.Show(_loc["saved"]);
+            NotifyChanged();
+        }));
+    }
+
+    /// <summary>Reloads the stored state (another tab/process changed it) and re-renders. Unsaved in-memory edits of
+    /// this tab are replaced by the stored data (QuickAdd keeps its own pending entry and re-adds it on Save/Retry).</summary>
+    public async Task ReloadAsync()
+    {
+        if (!Ready) return;
+        WafraState? loaded;
+        try { loaded = await _store.LoadAsync(); }
+        catch (Exception ex) { RecoveryError = string.IsNullOrEmpty(ex.Message) ? "load" : ex.Message; NotifyChanged(); return; }
+        if (loaded is null) return;
+        try { loaded = WafraService.Migrate(loaded); }
+        catch (DomainException ex) when (ex.Code == ErrorCodes.NewerVersion) { RecoveryError = ErrorCodes.NewerVersion; NotifyChanged(); return; }
+        await VerifyProQuietAsync(loaded);
+        State = loaded;
+        _version++;
+        LastSaveOk = true;
+        LastSaveFailure = null;
+        if (RecoveryError != ErrorCodes.NewerVersion) RecoveryError = null;
+        NotifyChanged();
+    }
+
+    private void OnExternalChange() => _ = ReloadAsync();
+
+    private async Task<bool> WriteAsync(WafraState s)
     {
         await _saveLock.WaitAsync();
         try
         {
-            await _store.SaveAsync(State);
+            await _store.SaveAsync(s);
             LastSaveOk = true;
+            LastSaveFailure = null;
             return true;
+        }
+        catch (StoreConflictException)
+        {
+            LastSaveOk = false;
+            LastSaveFailure = SaveFailure.Conflict;
+            return false;
+        }
+        catch (StoreReadOnlyException ex)
+        {
+            LastSaveOk = false;
+            LastSaveFailure = SaveFailure.ReadOnly;
+            RecoveryError ??= string.IsNullOrEmpty(ex.Message) ? "readonly" : ex.Message; // MainLayout shows Recovery
+            return false;
         }
         catch (Exception)
         {
             LastSaveOk = false;
-            _toast.Error(_loc["err_storage"], new ToastAction(_loc["retry"], async () =>
-            {
-                if (await SaveAsync()) _toast.Show(_loc["saved"]);
-            }));
+            LastSaveFailure = SaveFailure.Io;
             return false;
         }
         finally
@@ -156,26 +253,33 @@ public sealed partial class AppState
 
     /// <summary>
     /// Runs a mutation (Core call) on the live state, then saves and re-renders.
-    /// Domain errors → error toast, nothing changed, returns false.
-    /// Returns true when the change was APPLIED (even if the save failed: the state is kept in memory and an
-    /// error toast with Retry is shown). <paramref name="okMsg"/> is only toasted when the save succeeded.
+    /// <list type="bullet">
+    /// <item><see cref="ActResult.Rejected"/>: domain/validation error toasted, nothing changed.</item>
+    /// <item><see cref="ActResult.AppliedNotSaved"/>: the change is in memory but the write failed (error toast with
+    /// Retry unless <paramref name="toastOnSaveFail"/> is false). No success toast.</item>
+    /// <item><see cref="ActResult.Saved"/>: applied and persisted; <paramref name="okMsg"/> is toasted.</item>
+    /// </list>
     /// </summary>
-    public async Task<bool> ActAsync(Action<WafraState> mutate, string? okMsg = null, ToastAction? undo = null, ToastKind kind = ToastKind.Info)
+    public async Task<ActResult> ActAsync(Action<WafraState> mutate, string? okMsg = null, ToastAction? undo = null,
+        ToastKind kind = ToastKind.Info, bool toastOnSaveFail = true)
     {
         try { mutate(State); }
-        catch (DomainException e) { ShowError(e); return false; }
-        catch (FormatException) { ShowError("err_amount"); return false; }
-        catch (OverflowException) { ShowError("err_amount"); return false; }
-        catch (Exception) { ShowError("err_generic"); NotifyChanged(); return false; }
-        var ok = await SaveAsync();
+        catch (DomainException e) { ShowError(e); return ActResult.Rejected; }
+        catch (FormatException) { ShowError("err_amount"); return ActResult.Rejected; }
+        catch (OverflowException) { ShowError("err_amount"); return ActResult.Rejected; }
+        catch (Exception) { ShowError("err_generic"); NotifyChanged(); return ActResult.Rejected; }
+        _version++;
+        var ok = await SaveAsync(toastOnSaveFail);
         NotifyChanged();
-        if (ok && okMsg is not null) _toast.Show(okMsg, kind, undo);
-        return true;
+        if (!ok) return ActResult.AppliedNotSaved;
+        if (okMsg is not null) _toast.Show(okMsg, kind, undo);
+        return ActResult.Saved;
     }
 
     /// <summary>Overload for Core calls that return a value (ignored).</summary>
-    public Task<bool> ActAsync<T>(Func<WafraState, T> mutate, string? okMsg = null, ToastAction? undo = null, ToastKind kind = ToastKind.Info) =>
-        ActAsync(s => { _ = mutate(s); }, okMsg, undo, kind);
+    public Task<ActResult> ActAsync<T>(Func<WafraState, T> mutate, string? okMsg = null, ToastAction? undo = null,
+        ToastKind kind = ToastKind.Info, bool toastOnSaveFail = true) =>
+        ActAsync(s => { _ = mutate(s); }, okMsg, undo, kind, toastOnSaveFail);
 
     /// <summary>Shows a success toast only if the last save succeeded (never a success toast after a failed save).</summary>
     public void ToastIfSaved(string msg, ToastKind kind = ToastKind.Info, ToastAction? action = null)
@@ -184,23 +288,61 @@ public sealed partial class AppState
     }
 
     /// <summary>
-    /// Runs a whole-state operation (import, household merge, demo, onboarding) on a deep copy and swaps it in
-    /// only when it succeeds AND is saved, so nothing is ever half-applied. Returns default on failure.
+    /// Whole-state operation (import, household merge, demo, onboarding): runs <paramref name="op"/> on a deep copy
+    /// (the DRAFT). The draft replaces the live state only after it was saved, so nothing is ever half-applied.
+    /// If the write fails the live state stays untouched, the validated draft is kept, and the error toast's Retry
+    /// saves THAT draft (never the old state) and swaps it in. <paramref name="onCommitted"/> runs once the draft is
+    /// live (immediately or after a successful Retry), e.g. for the success toast / navigation.
     /// </summary>
-    public async Task<T?> OnCopyAsync<T>(Func<WafraState, T> op)
+    public async Task<ActResult> OnCopyAsync<T>(Func<WafraState, T> op, Func<T, Task>? onCommitted = null)
     {
         WafraState draft;
         try { draft = WafraJson.Clone(State); }
-        catch (Exception) { ShowError("err_generic"); return default; }
+        catch (Exception) { ShowError("err_generic"); return ActResult.Rejected; }
+        await VerifyProQuietAsync(draft); // the verified-Pro marker is runtime-only and is not cloned
         T result;
         try { result = op(draft); }
-        catch (DomainException e) { ShowError(e); return default; }
-        catch (Exception) { ShowError("err_generic"); return default; } // the live state is untouched
-        var before = State;
-        State = draft;
-        if (!await SaveAsync()) { State = before; NotifyChanged(); return default; }
+        catch (DomainException e) { ShowError(e); return ActResult.Rejected; }
+        catch (FormatException) { ShowError("err_amount"); return ActResult.Rejected; }
+        catch (OverflowException) { ShowError("err_amount"); return ActResult.Rejected; }
+        catch (Exception) { ShowError("err_generic"); return ActResult.Rejected; } // the live state is untouched
+        return await CommitDraftAsync(draft, onCommitted is null ? null : () => onCommitted(result));
+    }
+
+    /// <summary>Saves <paramref name="draft"/>; on success swaps it in and runs <paramref name="onCommitted"/>. On
+    /// failure keeps the live state and offers a Retry bound to this draft.</summary>
+    private async Task<ActResult> CommitDraftAsync(WafraState draft, Func<Task>? onCommitted)
+    {
+        var baseVersion = _version;
+        if (await TryCommitAsync(draft, onCommitted)) return ActResult.Saved;
+        ShowDraftSaveError(draft, baseVersion, onCommitted);
         NotifyChanged();
-        return result;
+        return ActResult.AppliedNotSaved;
+    }
+
+    private async Task<bool> TryCommitAsync(WafraState draft, Func<Task>? onCommitted)
+    {
+        if (!await WriteAsync(draft)) return false;
+        State = draft;
+        _version++;
+        Saved?.Invoke();
+        NotifyChanged();
+        if (onCommitted is not null) await onCommitted();
+        return true;
+    }
+
+    private void ShowDraftSaveError(WafraState draft, long baseVersion, Func<Task>? onCommitted)
+    {
+        // Conflict / read-only: the draft can't be committed over another tab's data → reload / recovery instead.
+        // (After a reload the draft is stale by design: repeat the import on the fresh data.)
+        if (LastSaveFailure is SaveFailure.Conflict or SaveFailure.ReadOnly) { ShowSaveError(); return; }
+        _platform.Haptic();
+        _toast.Error(_loc["err_storage"], new ToastAction(_loc["retry"], async () =>
+        {
+            // The draft was built from an older state: committing it now would drop the newer edits.
+            if (_version != baseVersion) { ShowError("err_retry_stale"); return; }
+            if (!await TryCommitAsync(draft, onCommitted)) ShowDraftSaveError(draft, baseVersion, onCommitted);
+        }));
     }
 
     // ------------------------------------------------------------------ errors
@@ -210,7 +352,7 @@ public sealed partial class AppState
     {
         _platform.Haptic();
         var msg = code is not null && _loc.Has(code) ? _loc[code] : _loc["err_generic"] + (code is null ? "" : $" ({code})");
-        ToastAction? action = code == "err_pro_required"
+        ToastAction? action = code == "err_pro_required" && !_ent.IsPro
             ? new ToastAction(_loc["unlock_pro"], () => { GoProRequested?.Invoke(); return Task.CompletedTask; })
             : null;
         _toast.Error(msg, action);

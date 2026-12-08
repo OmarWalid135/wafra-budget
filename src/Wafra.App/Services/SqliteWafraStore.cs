@@ -6,7 +6,7 @@ using Wafra.Core;
 namespace Wafra.App.Services;
 
 /// <summary>
-/// <see cref="IWafraStore"/> on SQLite (sqlite-net-pcl + SQLitePCLRaw bundle_green) in
+/// <see cref="IWafraStore"/> on SQLite (sqlite-net-pcl 1.11 + SQLitePCLRaw 3: bundled SQLite on Android, system SQLite on iOS) in
 /// <c>FileSystem.AppDataDirectory/wafra.db3</c> (app-private storage, removed on uninstall).
 ///
 /// <para><b>Design: one row holding the whole state as JSON</b> (the same JSON as the web build and the
@@ -25,7 +25,7 @@ namespace Wafra.App.Services;
 /// change log) become worthwhile only when records are synced individually. That is a planned v4 item; the
 /// <c>Version</c> column lets that migration detect and convert this v3 layout.</para>
 /// </summary>
-public sealed class SqliteWafraStore : IWafraStore, IAsyncDisposable
+public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDisposable
 {
     public const string DatabaseFileName = "wafra.db3";
     private const int RowId = 1;
@@ -33,6 +33,10 @@ public sealed class SqliteWafraStore : IWafraStore, IAsyncDisposable
     private readonly string _dbPath;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private SQLiteAsyncConnection? _db;
+    private string? _blockedReason; // W03: non-null = writes refused until ResetAsync
+
+    /// <summary>Never raised: one app process owns the database (no second writer like a browser tab).</summary>
+    public event Action? ExternalChange { add { } remove { } }
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(StateRow))]
     public SqliteWafraStore() : this(Path.Combine(FileSystem.AppDataDirectory, DatabaseFileName)) { }
@@ -42,27 +46,45 @@ public sealed class SqliteWafraStore : IWafraStore, IAsyncDisposable
 
     public string DatabasePath => _dbPath;
 
+    /// <summary>
+    /// W03: returns null ONLY when no state row exists (first run). A database error, an empty/invalid row, or a
+    /// ledger written by a newer app version throws <see cref="InvalidDataException"/> (AppState shows Recovery)
+    /// and blocks writes until <see cref="ResetAsync"/>, so onboarding can never overwrite real data.
+    /// </summary>
     public async Task<WafraState?> LoadAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var db = await GetDbAsync().ConfigureAwait(false);
-            var row = await db.FindAsync<StateRow>(RowId).ConfigureAwait(false);
-            if (row is null || string.IsNullOrWhiteSpace(row.Json)) return null; // first run
-
-            // Corrupt data must NOT come back as null: AppState would then start fresh and the next save would
-            // overwrite the user's data. Throwing lets the UI show the recovery screen (restore a backup / reset).
-            WafraState? state;
+            StateRow? row;
             try
             {
-                state = WafraJson.DeserializeState(row.Json);
+                var db = await GetDbAsync().ConfigureAwait(false);
+                row = await db.FindAsync<StateRow>(RowId).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is SQLiteException or IOException or UnauthorizedAccessException)
             {
-                throw new InvalidDataException($"Stored Wafra data could not be read (schema v{row.Version}).", ex);
+                throw Block("The on-device database could not be read.", ex);
             }
-            return state ?? throw new InvalidDataException("Stored Wafra data is empty.");
+
+            if (row is null)
+            {
+                _blockedReason = null;
+                return null; // the ONLY first-run case
+            }
+            if (string.IsNullOrWhiteSpace(row.Json)) throw Block("Stored Wafra data is empty.");
+
+            var version = WafraJson.PeekVersion(row.Json) ?? row.Version;
+            if (version > WafraService.StateVersion)
+                throw Block($"Stored Wafra data was written by a newer app version (data v{version}, this app v{WafraService.StateVersion}). Update the app; nothing was changed.");
+
+            WafraState? state;
+            try { state = WafraJson.DeserializeState(row.Json); }
+            catch (Exception ex) { throw Block($"Stored Wafra data could not be read (schema v{row.Version}).", ex); }
+            if (state is null) throw Block("Stored Wafra data is empty.");
+
+            _blockedReason = null;
+            return state;
         }
         finally
         {
@@ -86,6 +108,8 @@ public sealed class SqliteWafraStore : IWafraStore, IAsyncDisposable
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            if (_blockedReason is not null)
+                throw new StoreReadOnlyException("Saving is blocked until the stored data is recovered or reset: " + _blockedReason);
             var db = await GetDbAsync().ConfigureAwait(false);
             await db.RunInTransactionAsync(conn => conn.InsertOrReplace(row)).ConfigureAwait(false);
         }
@@ -93,6 +117,43 @@ public sealed class SqliteWafraStore : IWafraStore, IAsyncDisposable
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Explicit user decision on the Recovery screen: keeps a copy of the unreadable database file
+    /// (<c>wafra.db3.corrupt-&lt;timestamp&gt;</c> next to it), then allows saving again.
+    /// </summary>
+    public async Task ResetAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_db is not null)
+            {
+                await _db.CloseAsync().ConfigureAwait(false);
+                _db = null;
+            }
+            if (File.Exists(_dbPath))
+            {
+                var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+                foreach (var suffix in new[] { "", "-wal", "-shm" })
+                {
+                    var f = _dbPath + suffix;
+                    if (File.Exists(f)) File.Move(f, $"{_dbPath}.corrupt-{stamp}{suffix}");
+                }
+            }
+            _blockedReason = null; // next GetDbAsync creates a fresh database
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private InvalidDataException Block(string reason, Exception? inner = null)
+    {
+        _blockedReason = reason;
+        return new InvalidDataException(reason, inner);
     }
 
     private async Task<SQLiteAsyncConnection> GetDbAsync()
