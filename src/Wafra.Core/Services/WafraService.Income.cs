@@ -102,48 +102,92 @@ public sealed partial class WafraService
         return Money.FromMinor(IncomeBySource(s, month).Where(r => r.RecurringId is not null).Sum(r => Money.ToMinor(r.Expected, c)), c);
     }
 
-    /// <summary>Days before a weekly/biweekly variable occurrence from which a receipt counts for it.</summary>
-    public const int VariableIncomeLeadDays = 3;
+    /// <summary>The id of a rule's occurrence record: rec_&lt;ruleId&gt;_&lt;yyyy-MM-dd&gt; (auto-posts and variable check-ins alike).</summary>
+    public static string OccurrenceId(string ruleId, DateOnly occurrence) => "rec_" + ruleId + "_" + occurrence.ToIso();
 
-    /// <summary>
-    /// W26: the (inclusive) period a variable occurrence owns. Periods never overlap, so one receipt clears exactly one check-in:
-    /// monthly → its calendar month; weekly/biweekly → [occurrence − 3 days, next occurrence − 3 days).
-    /// </summary>
-    public static (DateOnly From, DateOnly To) VariablePeriod(Recurring r, DateOnly occurrence) =>
-        r.Freq == RecurrenceFreq.Monthly ? IsoDate.MonthRange(occurrence)
-            : (occurrence.AddDays(-VariableIncomeLeadDays), NextOccurrence(r.Freq, r.Day, occurrence).AddDays(-VariableIncomeLeadDays - 1));
+    /// <summary>Deep link of a variable-income check-in: wafra://income/&lt;ruleId&gt;?occurrence=yyyy-MM-dd (briefing + notification).</summary>
+    public static string IncomeCheckLink(string ruleId, DateOnly occurrence) => "wafra://income/" + ruleId + "?occurrence=" + occurrence.ToIso();
 
-    /// <summary>True when an income transaction linked to the rule falls in the occurrence's period.</summary>
-    public static bool VariableIncomeReceived(WafraState s, Recurring r, DateOnly occurrence)
-    {
-        var (f, t) = VariablePeriod(r, occurrence);
-        return Live(s.Tx).Any(x => x.Type == TxType.Income && x.RecurringId == r.Id && x.Date >= f && x.Date <= t);
-    }
+    /// <summary>W32: true when the occurrence's check-in (tx id OccurrenceId, live, linked to the rule) exists. Its Date (the day the
+    /// money arrived) can be any day.</summary>
+    public static bool VariableIncomeReceived(WafraState s, Recurring r, DateOnly occurrence) =>
+        Find(s.Tx, OccurrenceId(r.Id, occurrence)) is { } t && t.RecurringId == r.Id;
 
-    /// <summary>Active variable sources whose latest occurrence (≤ today) has not been received yet → (rule, occurrence).</summary>
+    /// <summary>True when the date is an occurrence of the rule's schedule (and not before its StartsOn).</summary>
+    public static bool IsOccurrence(Recurring r, DateOnly d) =>
+        (r.StartsOn is not DateOnly so || d >= so) && FirstOccurrence(r.Freq, r.Day, d, r.Anchor) == d;
+
+    /// <summary>Active variable sources whose latest occurrence (≤ today) has not been confirmed yet → (rule, occurrence).</summary>
     public static List<(Recurring Rule, DateOnly Occurrence)> VariableIncomeDue(WafraState s, DateOnly today)
     {
         var due = new List<(Recurring, DateOnly)>();
         foreach (var r in IncomeSources(s).Where(r => r.Active && r.Variable))
-        {
-            var from = r.StartsOn is DateOnly so && so > today.AddDays(-35) ? so : today.AddDays(-35);
-            var last = Occurrences(r, from, today).Select(d => (DateOnly?)d).LastOrDefault();
-            if (last is DateOnly d && !VariableIncomeReceived(s, r, d)) due.Add((r, d));
-        }
+            if (LatestOccurrence(r, today) is DateOnly d && !VariableIncomeReceived(s, r, d)) due.Add((r, d));
         return due;
     }
 
-    /// <summary>One-tap "I received it": logs the actual amount of a variable source as income (linked by RecurringId, Source manual).</summary>
+    private static DateOnly? LatestOccurrence(Recurring r, DateOnly day)
+    {
+        var from = r.StartsOn is DateOnly so && so > day.AddDays(-35) ? so : day.AddDays(-35);
+        return Occurrences(r, from, day).Select(d => (DateOnly?)d).LastOrDefault();
+    }
+
+    /// <summary>
+    /// The occurrence a check-in made on <paramref name="day"/> without naming one confirms: the latest occurrence ≤ day when it is
+    /// unconfirmed (a late check-in), else the next one (early receipt); before the first occurrence, the first one.
+    /// </summary>
+    public static DateOnly CurrentVariableOccurrence(WafraState s, Recurring r, DateOnly day)
+    {
+        var latest = LatestOccurrence(r, day);
+        if (latest is DateOnly l)
+        {
+            return VariableIncomeReceived(s, r, l) ? NextOccurrence(r.Freq, r.Day, l) : l;
+        }
+        var start = r.StartsOn is DateOnly so && so > day ? so : day;
+        return FirstOccurrence(r.Freq, r.Day, start, r.Anchor);
+    }
+
+    /// <summary>Legacy one-tap "I received it" (receipt date = date ?? today): confirms CurrentVariableOccurrence(date ?? today).</summary>
     public Tx LogVariableIncome(WafraState s, string recurringId, decimal amount, DateOnly? date = null, string? walletId = null, string? note = null)
     {
         var r = Find(s.Recurring, recurringId) ?? throw Fail(ErrorCodes.NotFound);
         if (!IsIncomeSource(r) || !r.Variable) throw Fail(ErrorCodes.Recurring);
-        return AddTx(s, new TxInput
-        {
-            Type = TxType.Income, Amount = amount, CatId = r.CatId, WalletId = walletId ?? (GetWallet(s, r.WalletId) is not null ? r.WalletId : null),
-            MemberId = Find(s.Settings.Members, r.MemberId) is not null ? r.MemberId : null, Note = note ?? r.Note, Date = date ?? Today,
-            RecurringId = r.Id, Source = TxSources.Manual,
-        })!;
+        var day = date ?? Today;
+        return LogVariableIncome(s, recurringId, CurrentVariableOccurrence(s, r, day), amount, day, walletId, note);
+    }
+
+    /// <summary>
+    /// W32: confirms one occurrence of a variable source with the actual amount. The income tx has the deterministic id
+    /// OccurrenceId(rule, occurrence) (RecurringId = rule, Source manual, Date = receivedDate ?? today: any day). Idempotent:
+    /// confirming the same occurrence again updates that tx (or is a no-op when nothing changed; a deleted one is restored), never a
+    /// second tx. occurrence must be on the rule's schedule (not before StartsOn) → else err_date.
+    /// </summary>
+    public Tx LogVariableIncome(WafraState s, string recurringId, DateOnly occurrence, decimal amount, DateOnly? receivedDate = null,
+        string? walletId = null, string? note = null)
+    {
+        var r = Find(s.Recurring, recurringId) ?? throw Fail(ErrorCodes.NotFound);
+        if (!IsIncomeSource(r) || !r.Variable) throw Fail(ErrorCodes.Recurring);
+        if (!IsOccurrence(r, occurrence)) throw Fail(ErrorCodes.Date);
+        var id = OccurrenceId(r.Id, occurrence);
+        var wallet = walletId ?? (GetWallet(s, r.WalletId) is not null ? r.WalletId : null);
+        var member = Find(s.Settings.Members, r.MemberId) is not null ? r.MemberId : null;
+        var date = receivedDate ?? Today;
+        var old = FindAny(s.Tx, id);
+        if (old is null)
+            return AddTx(s, new TxInput
+            {
+                Id = id, Type = TxType.Income, Amount = amount, CatId = r.CatId, WalletId = wallet, MemberId = member, Note = note ?? r.Note,
+                Date = date, RecurringId = r.Id, Source = TxSources.Manual,
+            })!;
+        if (old.RecurringId != r.Id) throw Fail(ErrorCodes.Recurring);
+        var a = Amount(s, amount);
+        var w = walletId is null && !old.Deleted && GetWallet(s, old.WalletId) is not null ? old.WalletId : WalletOrDefault(s, wallet);
+        var n = note is null && !old.Deleted ? old.Note : CleanText(note ?? r.Note);
+        if (!old.Deleted && old.Amount == a && old.WalletId == w && old.Date == date && old.Note == n) return old; // no-op
+        old.Deleted = false; old.Type = TxType.Income; old.Amount = a; old.WalletId = w; old.Date = date; old.Note = n;
+        old.CatId = r.CatId; old.Source = TxSources.Manual;
+        Touch(s, old);
+        return old;
     }
 
     // ================================================================ safe to spend

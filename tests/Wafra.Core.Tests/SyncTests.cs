@@ -188,7 +188,7 @@ public class SessionTests : TestBase
         var again = new WafraSession(store, Core);
         await again.LoadAsync();
         Assert.Equal(2, again.LastPosted.Count);
-        Assert.Equal(2, (await store.LoadAsync())!.Tx.Count);
+        Assert.Equal(2, (await store.LoadAsync())!.State.Tx.Count);
         Assert.True(changed >= 2);
     }
 }

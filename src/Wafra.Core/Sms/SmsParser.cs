@@ -7,7 +7,11 @@ namespace Wafra.Core;
 
 /// <summary>Fields parsed from one bank SMS. The raw text is not kept.</summary>
 public sealed record ParsedSms(decimal Amount, string Currency, CaptureDirection Direction, string? Merchant, string? CardLast4,
-    decimal? Balance, DateTimeOffset OccurredAt, string Fingerprint);
+    decimal? Balance, DateTimeOffset OccurredAt, string Fingerprint)
+{
+    /// <summary>Bank reference / transaction number (uppercase) when the template has one (W35), else null.</summary>
+    public string? Reference { get; init; }
+}
 
 /// <summary>
 /// Pure, on-device bank SMS parser (Arabic + English templates). Never guesses: anything without a clear amount+currency and a
@@ -107,6 +111,9 @@ public static partial class SmsParser
     [GeneratedRegex(@"(?<!\d)(?<h>\d{1,2}):(?<mi>\d{2})(?::\d{2})?(?!\d)\s*(?<ap>am|pm|ص|م(?!\p{L}))?")]
     private static partial Regex TimeRe();
 
+    [GeneratedRegex(@"(?:\bref(?:erence)?(?:\s*(?:no|number|num|id))?|\b(?:txn|trx|transaction|trans)\s*(?:no|number|id|ref)|(?<![\p{L}])(?:رقم\s*(?:ال)?(?:مرجع|عمليه|حركه)|(?:ال)?مرجع))\.?\s*[:#.]?\s*(?<r>(?=[a-z0-9-]*\d)[a-z0-9][a-z0-9-]{3,29})(?![a-z0-9])")]
+    private static partial Regex RefRe();
+
     private static readonly string[] Months = { "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec" };
 
     // ---------------------------------------------------------------- public API
@@ -120,19 +127,40 @@ public static partial class SmsParser
     /// <summary>True for OTP / verification / password / marketing texts.</summary>
     public static bool IsIgnorable(string body) => IgnoreRe().IsMatch(Fold(NormalizeText(body)));
 
-    /// <summary>Parses a bank SMS, or null when it is not a clear money movement (never guesses).</summary>
     /// <summary>SHA-256 (lowercase hex) of NormalizeSender(sender) | NormalizeText(body), no time component: used for non-receiver
-    /// origins so the same shared/pasted/link text twice is a duplicate (W16).</summary>
+    /// origins without a bank reference, so the same shared/pasted/link text twice is a duplicate (W16).</summary>
     public static string ContentFingerprint(string? sender, string body)
     {
         var s = WafraService.NormalizeSender(sender) + "|" + NormalizeText(body);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
     }
 
+    /// <summary>W35: SHA-256 (lowercase hex) of NormalizeSender(sender) | ref:REFERENCE | amount | currency — the identity of a bank
+    /// transaction whose SMS carries a reference number (non-receiver origins), independent of the exact wording.</summary>
+    public static string ReferenceFingerprint(string? sender, string reference, decimal amount, string currency)
+    {
+        var s = WafraService.NormalizeSender(sender) + "|ref:" + reference.ToUpperInvariant() + "|" +
+            amount.ToString("0.###", CultureInfo.InvariantCulture) + "|" + currency.ToUpperInvariant();
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
+    }
+
+    /// <summary>W35: the n-th "separate payment" fingerprint derived from a base one (n ≥ 2): SHA-256 of base#n.</summary>
+    public static string SeparateFingerprint(string baseFingerprint, int n) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(baseFingerprint + "#" + n.ToString(CultureInfo.InvariantCulture))));
+
+    /// <summary>The bank reference / transaction number in a bank SMS (uppercase), or null. Must contain a digit, 4–30 chars.</summary>
+    public static string? Reference(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        var m = RefRe().Match(Fold(NormalizeText(body)));
+        return m.Success ? m.Groups["r"].Value.ToUpperInvariant() : null;
+    }
+
     /// <summary>
     /// Parses a bank SMS, or null when it is not a clear money movement (never guesses). receivedAt is an absolute instant; it is
     /// converted to <paramref name="zone"/> (default TimeZoneInfo.Local) before any date is inferred (W25). Fingerprint: Receiver
-    /// → sender|body|receivedAt (UTC); other origins → ContentFingerprint (no time).
+    /// → sender|body|receivedAt (UTC); other origins → ReferenceFingerprint when the SMS has a bank reference, else
+    /// ContentFingerprint (no time).
     /// </summary>
     public static ParsedSms? Parse(string? sender, string? body, DateTimeOffset receivedAt, TimeZoneInfo? zone = null,
         CaptureOrigin origin = CaptureOrigin.Receiver)
@@ -169,9 +197,12 @@ public static partial class SmsParser
         else return null;
 
         var card = CardRe().Match(folded);
+        var rm = RefRe().Match(folded);
+        var reference = rm.Success ? rm.Groups["r"].Value.ToUpperInvariant() : null;
+        var fp = origin == CaptureOrigin.Receiver ? Fingerprint(sender, body, receivedAt)
+            : reference is not null ? ReferenceFingerprint(sender, reference, amt, currency) : ContentFingerprint(sender, body);
         return new ParsedSms(amt, currency, dir, Merchant(text, folded, dir), card.Success ? card.Groups["d"].Value : null,
-            balance, OccurredAt(folded, receivedAt, zone ?? TimeZoneInfo.Local),
-            origin == CaptureOrigin.Receiver ? Fingerprint(sender, body, receivedAt) : ContentFingerprint(sender, body));
+            balance, OccurredAt(folded, receivedAt, zone ?? TimeZoneInfo.Local), fp) { Reference = reference };
     }
 
     private static string CurrencyOf(string c) =>

@@ -85,10 +85,17 @@ are `false` in the Android manifest, and `FirebaseMessagingAutoInitEnabled` / `F
 are `NO` in the iOS `Info.plist`. So an FCM build creates **no registration token** until the opt-in, when
 `FcmBridge` sets `AutoInitEnabled = true`.
 
-**Topic reconciliation (W29).** The last subscribed topic is stored in `Preferences` (`wafra.fcm.topic`). The first
-sync after each start unsubscribes from every known topic (`announcements-ar`, `announcements-en`) except the wanted
-one. An opt-out or language change made after a restart therefore never leaves a stale subscription. A user who never
-opted in is never touched (no token is created).
+**Consent state (W29/W34).** Three `Preferences` keys: `wafra.fcm.consent`, `wafra.fcm.cleanup` and
+`wafra.fcm.topic`.
+- **Opt-in:** consent is written before auto-init is enabled.
+- **Withdrawal:** the cleanup flag is written first. Then auto-init is always turned off, both topics are unsubscribed,
+  and the token is always deleted.
+- **Failure:** if token deletion fails (Android or iOS error), the flag stays set and the cleanup is retried at the next
+  start and on every reschedule.
+- **Reconcile:** the first opt-in sync after each start unsubscribes every known topic except the wanted one.
+- **Never opted in:** a user who never opted in is never touched (no token is created).
+
+"Opted in" means OS permission granted **and** Wafra's Settings → Notifications on (a non-empty reminder plan).
 
 ## Privacy statement (add to the privacy policy page)
 

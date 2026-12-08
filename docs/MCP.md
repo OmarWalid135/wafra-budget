@@ -175,16 +175,26 @@ budget this month, safe-to-spend, goal progress or debt outstanding.
   The journal is committed in the **same atomic replace** as the change itself, so a crash can never leave a write without its undo
   record. It keeps the last 500 operations, and the stored results of the last 50. If you replace the file with a fresh phone export,
   the journal starts empty, so there is nothing left to undo.
+- **If the audit log can't be written** (disk full, file locked), the already committed write still succeeds. Only the exception type is
+  printed to stderr, and the log is rebuilt from the journal at the next write or start.
 - **Audit log:** `<ledger>.audit.log` is informational only. It is derived from the journal (re-derived at the next write or start if
   a crash interrupted it), with one JSON line per operation: timestamp, op id, tool, device, requestId and record ids. It holds no
   amounts and no notes.
-- **Safe retries:** every write tool takes an optional `requestId`. Repeating a call with the same `requestId` returns the original
-  result (`replayed: true`) instead of writing twice. Reusing a `requestId` for different arguments is refused. Without a `requestId`,
-  an identical call (same tool and normalized arguments) within 10 seconds is treated as a retry. Pass a new `requestId` to really
-  record a second identical entry.
+- **Safe retries (send a `requestId`):** every write tool takes an optional `requestId`. **Clients should always send one**, for
+  example a UUID per intended write.
+  - Repeating a call with the same `requestId` returns the original result (`replayed: true`) instead of writing twice.
+  - Accepted keys are remembered compactly for **180 days or the last 10,000 keys**, much longer than the full journal. If the stored
+    result was already evicted, the retry still returns `replayed: true` with the original op id and a "result no longer available"
+    note. It never re-executes.
+  - A key older than the retention is refused with `[err_request_expired]` rather than risking a second posting.
+  - Reusing a key for a different write is refused.
+- **Best-effort dedupe without a `requestId`:** an identical request within 10 seconds is treated as a retry. "Identical" means the same
+  tool, the same amount *value* (`"٣٫٥"` = `"3.5"` = `"2+1.5"`), the same resolved category, wallet and member, the same date, and the
+  **exact** note (only trimmed and Unicode-normalized, so `"AB C"` ≠ `"ABC"`). A retry after 10 seconds without a `requestId` **can post
+  twice**. Pass a new `requestId` to deliberately record a second identical entry.
 - **Undo:** `undo_last_write` reverts the newest MCP write that hasn't been undone yet. It soft-deletes the created transaction,
   transfer, goal deposit, debt or repayment (a repayment undo also reopens the debt), or restores the previous budget. It **refuses,
-  and changes nothing**, when the data changed after the MCP wrote it: the record was edited or deleted (for example in the app, then
+  and changes nothing**, when the data changed after the MCP wrote it, compared by the full sync version (UpdatedAt and DeviceId): the record was edited or deleted (for example in the app, then
   merged back), a debt has any repayment, a budget is no longer the amount the MCP set, or a goal would go below 0. The error lists
   the conflicting records and the device that changed them. Undo never touches records created in the app.
 - **Validation:** every change goes through `WafraService`, with the same rules and error codes as the app, including free-plan limits.

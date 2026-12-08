@@ -5,7 +5,12 @@ namespace Wafra.Core;
 
 /// <summary>IngestSms outcome. Status ∈ ignored_sender | ignored_unparsed | duplicate | pending | auto_added (SmsIngestStatuses).
 /// Changed = state was mutated (save it). Notification = show it now (null when nothing to show or notifications are off).</summary>
-public sealed record SmsIngestResult(string Status, bool Changed, PendingCapture? Capture, Tx? AutoTx, NotificationItem? Notification);
+public sealed record SmsIngestResult(string Status, bool Changed, PendingCapture? Capture, Tx? AutoTx, NotificationItem? Notification)
+{
+    /// <summary>For status duplicate: the capture already stored for this SMS (any status, possibly deleted), so the UI can show it
+    /// and offer "This is a separate payment" (IngestSms with forceSeparate) (W35).</summary>
+    public PendingCapture? ExistingCapture { get; init; }
+}
 
 public static class SmsIngestStatuses
 {
@@ -154,7 +159,11 @@ public sealed partial class WafraService
     /// a pending capture (with the rule's suggestion) the user approves; fingerprint = sender|text without time, so the same text
     /// twice is a duplicate. receivedAt is an absolute instant, converted to Clock.LocalZone for dates (W25).
     /// </summary>
-    public SmsIngestResult IngestSms(WafraState s, string? sender, string body, DateTimeOffset receivedAt, CaptureOrigin origin)
+    /// <param name="forceSeparate">W35: the user confirmed "This is a separate payment" for a text that matched an existing capture:
+    /// stores a new capture with fingerprint SmsParser.SeparateFingerprint(base, n) (n = 2, 3, … the first unused) instead of
+    /// returning duplicate. Deterministic, so the same confirmation on two devices merges into one capture.</param>
+    public SmsIngestResult IngestSms(WafraState s, string? sender, string body, DateTimeOffset receivedAt, CaptureOrigin origin,
+        bool forceSeparate = false)
     {
         var receiver = origin == CaptureOrigin.Receiver;
         var snd = FindSender(s, sender);
@@ -164,11 +173,23 @@ public sealed partial class WafraService
         var senderId = snd?.SenderId ?? UnknownSender;
         var p = SmsParser.Parse(sender, body, receivedAt, Clock.LocalZone, origin);
         if (p is null) return new(SmsIngestStatuses.IgnoredUnparsed, false, null, null, null);
-        if (s.PendingCaptures.Any(c => c.Fingerprint == p.Fingerprint)) return new(SmsIngestStatuses.Duplicate, false, null, null, null);
+        var fingerprint = p.Fingerprint;
+        var existing = s.PendingCaptures.FirstOrDefault(c => c.Fingerprint == fingerprint);
+        if (existing is not null)
+        {
+            if (!forceSeparate) return new(SmsIngestStatuses.Duplicate, false, null, null, null) { ExistingCapture = existing };
+            for (var n = 2; ; n++)
+            {
+                var f = SmsParser.SeparateFingerprint(p.Fingerprint, n);
+                if (s.PendingCaptures.Any(c => c.Fingerprint == f)) continue;
+                fingerprint = f;
+                break;
+            }
+        }
 
         var cap = new PendingCapture
         {
-            Id = CaptureIdPrefix + p.Fingerprint[..20], Fingerprint = p.Fingerprint, Sender = senderId, SenderRef = snd?.Id,
+            Id = CaptureIdPrefix + fingerprint[..20], Fingerprint = fingerprint, Reference = p.Reference, Sender = senderId, SenderRef = snd?.Id,
             WalletId = snd is not null && GetWallet(s, snd.WalletId) is not null ? snd.WalletId : null,
             Amount = Money.Round(p.Amount, p.Currency), Currency = p.Currency, Direction = p.Direction, Merchant = p.Merchant,
             CardLast4 = p.CardLast4, Balance = p.Balance is decimal b ? Money.Round(b, p.Currency) : null, OccurredAt = p.OccurredAt,

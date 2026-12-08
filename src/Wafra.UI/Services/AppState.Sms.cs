@@ -13,6 +13,9 @@ public sealed partial class AppState
     /// <summary>Last ingest result (in-app paste / wafra://sms), for the UI.</summary>
     public SmsIngestResult? LastSmsResult { get; private set; }
 
+    /// <summary>The earlier capture a shared/pasted/link SMS matched (W35), for the UI/tests.</summary>
+    public PendingCapture? LastDuplicateCapture { get; private set; }
+
     /// <summary>Status of <see cref="SmsIngestOutcome"/> when ingest could not run (not set up, recovery screen, empty
     /// body, or Core threw); the other values are Core's SmsIngestStatuses.</summary>
     public const string SmsUnavailable = "unavailable";
@@ -30,18 +33,23 @@ public sealed partial class AppState
     /// Notification is set only when Saved and Core produced one (rendered with Loc in the current language). Headless-safe:
     /// loads the state itself, needs no renderer/JS/navigation.
     /// </summary>
-    public async Task<SmsIngestOutcome> IngestSmsAsync(string? sender, string body, DateTimeOffset receivedAt, CaptureOrigin origin)
+    public Task<SmsIngestOutcome> IngestSmsAsync(string? sender, string body, DateTimeOffset receivedAt, CaptureOrigin origin) =>
+        IngestSmsAsync(sender, body, receivedAt, origin, forceSeparate: false);
+
+    /// <summary>W35: <paramref name="forceSeparate"/> = the user confirmed "This is a separate payment" for a duplicate text.</summary>
+    public async Task<SmsIngestOutcome> IngestSmsAsync(string? sender, string body, DateTimeOffset receivedAt, CaptureOrigin origin, bool forceSeparate)
     {
         LastSmsResult = null;
         if (string.IsNullOrWhiteSpace(body)) return new(true, SmsUnavailable, null);
         if (!Ready) await InitializeAsync();
         if (RecoveryError is not null || !State.Settings.Onboarded) return new(true, SmsUnavailable, null);
         WafraState snapshot;
+        var baseRev = _rev;
         try { snapshot = WafraJson.Clone(State); }
         catch (Exception ex) { _logger?.LogWarning("IngestSms snapshot failed: {Type}", ex.GetType().Name); return new(true, SmsUnavailable, null); }
         var version = _version;
         SmsIngestResult res;
-        try { res = Core.IngestSms(State, sender, body, receivedAt, origin); }
+        try { res = Core.IngestSms(State, sender, body, receivedAt, origin, forceSeparate); }
         catch (Exception ex)
         {
             // never log the SMS text
@@ -52,10 +60,13 @@ public sealed partial class AppState
         if (res.Changed)
         {
             _version++;
-            if (!await WriteAsync(State))
+            if (!await WriteAsync(State, baseRev))
             {
-                // roll back: the UI must never show a capture that is not persisted
-                if (_version == version + 1) State = snapshot; else await ReloadAsync();
+                // roll back: the UI must never show a capture that is not persisted. On a conflict (another writer, e.g. the
+                // UI vs. the headless receiver) reload first, so the host's retry runs on the fresh stored state (W31).
+                if (LastSaveFailure == SaveFailure.Conflict) await ReloadAsync();
+                else if (_version == version + 1) State = snapshot;
+                else await ReloadAsync();
                 _version++;
                 _logger?.LogWarning("IngestSms save failed: {Failure}", LastSaveFailure);
                 return new(false, res.Status, null);
@@ -105,10 +116,11 @@ public sealed partial class AppState
     /// In-app / user-provided SMS: "Paste SMS" (Pasted), wafra://sms (Link), the host's share target (Shared). W16: never
     /// auto-added; the capture opens as a PREVIEW in QuickAdd's approve mode and is only booked when the user presses Save.
     /// </summary>
-    public async Task<SmsIngestResult?> IngestSharedSmsAsync(string? sender, string text, CaptureOrigin origin = CaptureOrigin.Shared)
+    public async Task<SmsIngestResult?> IngestSharedSmsAsync(string? sender, string text, CaptureOrigin origin = CaptureOrigin.Shared,
+        bool forceSeparate = false)
     {
         if (origin == CaptureOrigin.Receiver) origin = CaptureOrigin.Shared; // user input can never auto-post
-        var outcome = await IngestSmsAsync(sender, text, Core.Clock.Now, origin);
+        var outcome = await IngestSmsAsync(sender, text, Core.Clock.Now, origin, forceSeparate);
         if (!outcome.Saved) { _platform.Haptic(); _toast.Error(_loc["sms_save_failed"]); return null; }
         var res = LastSmsResult;
         if (res is null) { ShowError("sms_unreadable"); return null; }
@@ -120,6 +132,14 @@ public sealed partial class AppState
                 break;
             case SmsIngestStatuses.AutoAdded:
                 NavigateRequested?.Invoke("captures"); // Core never auto-adds non-receiver input; defensive: no Undo toast here
+                break;
+            case SmsIngestStatuses.Duplicate when res.ExistingCapture is { } prev:
+                // W35: show the earlier capture; two genuine identical payments are possible → let the user say so. The text
+                // only lives in this toast action's closure (memory), never stored.
+                LastDuplicateCapture = prev;
+                _toast.Show(_loc.T("sms_duplicate_of", ("d", _loc.DateShort(DateOnly.FromDateTime(prev.OccurredAt.DateTime))),
+                        ("a", _loc.MoneyIn(prev.Amount, prev.Currency)), ("m", string.IsNullOrEmpty(prev.Merchant) ? "—" : prev.Merchant)),
+                    ToastKind.Info, new ToastAction(_loc["sms_separate_payment"], () => IngestSharedSmsAsync(sender, text, origin, forceSeparate: true)));
                 break;
             case SmsIngestStatuses.Duplicate:
                 _toast.Show(_loc["sms_duplicate"]);

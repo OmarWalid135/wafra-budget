@@ -242,6 +242,8 @@ public sealed class PendingCapture : SyncEntity
     public DateTimeOffset OccurredAt { get; set; }
     public CaptureStatus Status { get; set; }
     public CaptureOrigin Origin { get; set; }
+    /// <summary>Bank reference / transaction number from the SMS, when present (W35).</summary>
+    public string? Reference { get; set; }
     public string? SuggestedCatId { get; set; }
     /// <summary>Rule that produced the suggestion / auto-add.</summary>
     public string? RuleId { get; set; }

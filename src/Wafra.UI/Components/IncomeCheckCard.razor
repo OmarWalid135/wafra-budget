@@ -10,7 +10,7 @@
     var name = App.IncomeSourceName(r);
     var focused = Focus == r.Id;
     <section class="card income-check @(focused ? "focused" : "")" data-id="@r.Id" @key="r.Id" aria-labelledby="@("ic-" + r.Id)">
-        <p id="@("ic-" + r.Id)" class="tx-title">💰 @L.T("income_check_q", ("n", name))</p>
+        <p id="@("ic-" + r.Id)" class="tx-title">💰 @L.T("income_check_q_on", ("n", name), ("d", L.DateShort(o)))</p>
         <p class="muted small">@L.T("income_check_sub", ("d", L.DateShort(o)))</p>
         @if (_editing.Contains(r.Id))
         {
@@ -32,14 +32,27 @@
 @code {
     /// <summary>Highlight (and open the amount editor of) this source, e.g. from wafra://income/&lt;id&gt;.</summary>
     [Parameter] public string? Focus { get; set; }
+    /// <summary>W32: the occurrence the link/notification was about (shown instead of the latest one when still unconfirmed).</summary>
+    [Parameter] public DateOnly? FocusOccurrence { get; set; }
 
     private bool _busy;
     private readonly HashSet<string> _editing = new();
     private readonly Dictionary<string, string> _amounts = new();
 
-    private List<(Recurring Rule, DateOnly Occurrence)> Due =>
-        App.Safe(() => WafraService.VariableIncomeDue(App.State, App.Today), new List<(Recurring Rule, DateOnly Occurrence)>())
-            .Where(x => !App.IncomeCheckSnoozed(x.Rule.Id, x.Occurrence)).ToList();
+    private List<(Recurring Rule, DateOnly Occurrence)> Due
+    {
+        get
+        {
+            var due = App.Safe(() => WafraService.VariableIncomeDue(App.State, App.Today), new List<(Recurring Rule, DateOnly Occurrence)>());
+            if (Focus is not null && FocusOccurrence is DateOnly fo && WafraService.Find(App.State.Recurring, Focus) is { Variable: true } fr
+                && WafraService.IsOccurrence(fr, fo) && !WafraService.VariableIncomeReceived(App.State, fr, fo))
+            {
+                due.RemoveAll(x => x.Rule.Id == fr.Id);
+                due.Insert(0, (fr, fo));
+            }
+            return due.Where(x => !App.IncomeCheckSnoozed(x.Rule.Id, x.Occurrence)).ToList();
+        }
+    }
 
     protected override void OnParametersSet()
     {
@@ -56,12 +69,13 @@
     {
         var amount = Amount(r, o);
         if (amount <= 0) { App.ShowError("err_amount"); return; }
+        if (_busy) return;
         _busy = true;
         try
         {
-            // log on today when it is still in the occurrence's period, else on the occurrence date
-            var date = r.Freq == RecurrenceFreq.Monthly && (o.Year != App.Today.Year || o.Month != App.Today.Month) ? o : App.Today;
-            var res = await App.ActAsync(s => App.Core.LogVariableIncome(s, r.Id, amount, date),
+            // W32: confirm THIS occurrence (idempotent on source + occurrence); the money arrived today
+            if (WafraService.VariableIncomeReceived(App.State, r, o)) return;
+            var res = await App.ActAsync(s => App.Core.LogVariableIncome(s, r.Id, o, amount, App.Today),
                 L.T("income_logged", ("x", L.Money(amount)), ("n", App.IncomeSourceName(r))));
             if (res != ActResult.Rejected) { _editing.Remove(r.Id); _amounts.Remove(r.Id); }
         }

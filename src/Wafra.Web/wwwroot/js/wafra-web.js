@@ -37,6 +37,12 @@ export function storageSet(key, value) {
   catch (e) { return (e && e.name) || 'Error'; }
 }
 
+/** W31: ResetAsync removes the unreadable value (after copying it) so the next save is a first-run save. */
+export function storageRemove(key) {
+  try { window.localStorage.removeItem(key); return ''; }
+  catch (e) { return (e && e.name) || 'Error'; }
+}
+
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 // Cross-tab mutual exclusion: Web Locks API where available (all current browsers), otherwise a

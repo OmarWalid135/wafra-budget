@@ -23,8 +23,9 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
 
     public void Dispose() { try { Directory.Delete(_dir, true); } catch (IOException) { } }
 
-    private LedgerStore Ledger(bool write = true) =>
-        new(new WafraMcpOptions { LedgerPath = _path, AllowWrite = write, Lang = "en", Clock = _clock, DeviceId = "mcp-test" });
+    private LedgerStore Ledger(bool write = true, int entries = 500, int results = 50) =>
+        new(new WafraMcpOptions { LedgerPath = _path, AllowWrite = write, Lang = "en", Clock = _clock, DeviceId = "mcp-test",
+            JournalEntries = entries, JournalResults = results });
 
     private static JsonElement Data(CallToolResult r)
     {
@@ -83,8 +84,8 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
     public void IdenticalWrites_DedupedWithin10Seconds_ButNotAfter_OrWithNewRequestIds()
     {
         var w = new WriteTools(Ledger());
-        var first = Data(w.AddExpense("٣٫٥", "coffee", note: "dup"));
-        var second = Data(w.AddExpense("3.5", "Coffee", note: "DUP")); // same after normalization (digits, case)
+        var first = Data(w.AddExpense("٣٫٥", "قهوة", note: "dup"));
+        var second = Data(w.AddExpense("3.5", "Coffee", note: "dup")); // same typed request: 3.5, cat_coffee, today, "dup"
         Assert.True(second.GetProperty("replayed").GetBoolean());
         Assert.Equal(first.GetProperty("created").GetProperty("id").GetString(), second.GetProperty("created").GetProperty("id").GetString());
         Assert.Equal(1, LiveTx("dup"));
@@ -175,5 +176,109 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
         Data(w.UndoLastWrite());        // repayment undone, debt reopened (journaled again)
         Data(w.UndoLastWrite());        // the debt itself: versions match, no live repayments
         Assert.Null(WafraService.Find(Ledger(false).Load().Debts, debtId));
+    }
+
+    // ------------------------------------------------------------------ review 3
+
+    [Fact]
+    public void W37_Fingerprint_KeepsNotesExact_ButCanonicalizesAmounts()
+    {
+        var w = new WriteTools(Ledger());
+        Data(w.AddExpense("2", "coffee", note: "AB C"));
+        var r = Data(w.AddExpense("2", "coffee", note: "ABC"));
+        Assert.False(r.TryGetProperty("replayed", out _));
+        Assert.Equal(1, LiveTx("AB C"));
+        Assert.Equal(1, LiveTx("ABC"));
+
+        Data(w.AddExpense("٣٫٥", "coffee", note: "n", date: "2026-12-08"));
+        var same = Data(w.AddExpense("3.5", "cat_coffee", note: "n", date: "today"));
+        Assert.True(same.GetProperty("replayed").GetBoolean());
+        Assert.Equal(1, LiveTx("n"));
+        Assert.Equal(WriteTools.Exact("é"), WriteTools.Exact("e\u0301")); // NFC
+    }
+
+    [Fact]
+    public void W36_KeyWhoseResultWasEvicted_ReplaysWithoutReExecuting()
+    {
+        var w = new WriteTools(Ledger(entries: 3, results: 1));
+        var op0 = Data(w.AddExpense("1", "coffee", note: "n0", requestId: "r0")).GetProperty("op").GetString();
+        for (var i = 1; i <= 4; i++) Data(w.AddExpense("1", "coffee", note: "n" + i, requestId: "r" + i));
+        var journal = Ledger(false).LoadAll().Journal;
+        Assert.DoesNotContain(journal.Entries, e => e.Op == op0); // the full entry is gone...
+        Assert.Contains(journal.Requests, k => k.RequestId == "r0"); // ...the compact key is not
+
+        var again = Data(new WriteTools(Ledger(entries: 3, results: 1)).AddExpense("1", "coffee", note: "n0", requestId: "r0"));
+        Assert.True(again.GetProperty("replayed").GetBoolean());
+        Assert.False(again.GetProperty("resultAvailable").GetBoolean());
+        Assert.Equal(op0, again.GetProperty("originalOp").GetString());
+        Assert.Equal(1, LiveTx("n0"));
+    }
+
+    [Fact]
+    public void W36_KeyOlderThanRetention_IsRefused_BeforeAndAfterPruning()
+    {
+        var w = new WriteTools(Ledger());
+        Data(w.AddExpense("1", "coffee", note: "old", requestId: "old-key"));
+        Data(w.AddExpense("1", "coffee", note: "old2", requestId: "old-key-2"));
+        _clock.Now = _clock.Now.AddDays(181);
+
+        var r1 = w.AddExpense("1", "coffee", note: "old", requestId: "old-key"); // still in the compact set, but too old
+        Assert.True(r1.IsError);
+        Assert.Contains("err_request_expired", Output.Text(r1));
+
+        Data(w.AddExpense("1", "coffee", note: "fresh", requestId: "new-key")); // this write prunes the old keys to hashes
+        var journal = Ledger(false).LoadAll().Journal;
+        Assert.DoesNotContain(journal.Requests, k => k.RequestId == "old-key-2");
+        Assert.Contains(LedgerStore.KeyHash("old-key-2"), journal.ExpiredKeys);
+
+        var r2 = w.AddExpense("1", "coffee", note: "old2", requestId: "old-key-2");
+        Assert.True(r2.IsError);
+        Assert.Contains("err_request_expired", Output.Text(r2));
+        Assert.Equal(1, LiveTx("old"));
+        Assert.Equal(1, LiveTx("old2"));
+    }
+
+    [Fact]
+    public void W20_AuditAppendFailure_NeverFailsTheCommittedWrite_AndIsRebuiltOnStart()
+    {
+        var ledger = Ledger();
+        File.Delete(ledger.AuditPath);
+        Directory.CreateDirectory(ledger.AuditPath); // appending to it now throws
+        var err = Console.Error;
+        var sw = new StringWriter();
+        Console.SetError(sw);
+        try
+        {
+            var r = Data(new WriteTools(ledger).AddExpense("7", "coffee", note: "audit-fail"));
+            Assert.False(r.TryGetProperty("replayed", out _));
+        }
+        finally { Console.SetError(err); }
+        Assert.Contains("audit log append failed", sw.ToString());
+        Assert.DoesNotContain("7", sw.ToString().Replace("wafra-mcp", "")); // no amounts on stderr
+        Assert.Equal(1, LiveTx("audit-fail"));
+
+        Directory.Delete(ledger.AuditPath);
+        var restarted = Ledger();
+        restarted.EnsureExists();
+        Assert.Contains(restarted.ReadAudit(), a => a.Tool == "add_expense");
+    }
+
+    [Fact]
+    public void W21_Undo_ComparesDeviceToo_NotOnlyUpdatedAt()
+    {
+        var w = new WriteTools(Ledger());
+        var id = Data(w.AddExpense("4", "coffee", note: "dev")).GetProperty("created").GetProperty("id").GetString()!;
+        // another device wrote the same record with an identical timestamp (LWW tie broken by DeviceId)
+        var root = JsonNode.Parse(File.ReadAllText(_path))!.AsObject();
+        var state = WafraJson.DeserializeState(root["state"]!.ToJsonString())!;
+        var tx = state.Tx.Single(t => t.Id == id);
+        tx.DeviceId = "phone-1"; tx.Note = "same tick, other device";
+        root["state"] = JsonNode.Parse(WafraJson.SerializeState(state));
+        File.WriteAllText(_path, root.ToJsonString());
+
+        var r = w.UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("phone-1", Output.Text(r));
+        Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
     }
 }

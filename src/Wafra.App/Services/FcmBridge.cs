@@ -13,11 +13,19 @@ namespace Wafra.App.Services;
 /// SPEC v4 B layer 2: Firebase Cloud Messaging. It is compiled in only when the build found the Firebase config file
 /// (WAFRA_FCM; see Wafra.App.csproj and docs/NOTIFICATIONS.md). Without that file, every method is a no-op.
 /// <list type="bullet">
-/// <item><b>W23 consent:</b> FCM auto-init is OFF in the manifest and Info.plist, so no token exists before opt-in.
-/// <c>AutoInitEnabled</c> is turned on only when the user has opted in (notifications permitted and enabled). On opt-out
-/// the app unsubscribes, turns auto-init off and deletes the token.</item>
-/// <item><b>W29 reconcile:</b> the last subscribed topic is persisted (Preferences). The first sync after a start
-/// unsubscribes from every known topic that is not wanted, so a restart can never leave a stale subscription.</item>
+/// <item><b>W23 consent first:</b> FCM auto-init is OFF in the manifest and Info.plist, so no token exists before opt-in.</item>
+/// <item><b>W29/W34 persisted consent state</b> (Preferences, three separate keys):
+/// <c>wafra.fcm.consent</c> (opted in), <c>wafra.fcm.cleanup</c> (a withdrawal still has to be completed) and
+/// <c>wafra.fcm.topic</c> (last subscribed topic).
+/// <list type="number">
+/// <item>Opt-in: consent is recorded <i>before</i> auto-init is enabled, so an interrupted first opt-in is still known
+/// and gets withdrawn properly later.</item>
+/// <item>Withdrawal: the cleanup flag is recorded first. Then auto-init is ALWAYS disabled, the known topics are
+/// unsubscribed (best effort), and the token is ALWAYS deleted, even when no topic was recorded. Token-deletion errors
+/// (Android and iOS) propagate, so the cleanup flag stays set and <see cref="RetryPendingCleanupAsync"/> repeats it on
+/// the next start (and on every reschedule).</item>
+/// <item>Reconcile: the first opt-in sync per process unsubscribes every known topic except the wanted one.</item>
+/// </list></item>
 /// <item><b>Privacy:</b> only the device token and the topic <c>announcements-&lt;lang&gt;</c> reach Firebase. No financial data.</item>
 /// </list>
 /// </summary>
@@ -30,14 +38,16 @@ public sealed class FcmBridge(ILogger<FcmBridge> log, NotificationTapRouter rout
         false;
 #endif
 
-    private const string TopicPreferenceKey = "wafra.fcm.topic";
+    private const string TopicKey = "wafra.fcm.topic";
+    private const string ConsentKey = "wafra.fcm.consent";
+    private const string CleanupKey = "wafra.fcm.cleanup";
     private static readonly string[] KnownTopics = ["announcements-ar", "announcements-en"];
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private bool _reconciled;
     private bool _hooked;
 
-    /// <summary>lang "ar"/"en" means opted in: (re)subscribe to announcements-&lt;lang&gt;. null means opted out: unsubscribe.</summary>
+    /// <summary>lang "ar"/"en" means opted in: (re)subscribe to announcements-&lt;lang&gt;. null means opted out / withdrawn.</summary>
     public async Task SyncTopicAsync(string? lang)
     {
 #if WAFRA_FCM
@@ -45,33 +55,33 @@ public sealed class FcmBridge(ILogger<FcmBridge> log, NotificationTapRouter rout
         await _gate.WaitAsync();
         try
         {
-            var persisted = Preferences.Default.Get<string?>(TopicPreferenceKey, null);
-            if (_reconciled && persisted == wanted) return;
-
-            var fcm = CrossFirebaseCloudMessaging.Current;
+            var prefs = Preferences.Default;
             if (wanted is null)
             {
-                // Never opted in (no persisted topic): do not touch FCM at all, so no token is created.
-                if (persisted is null) { _reconciled = true; return; }
-                foreach (var t in KnownTopics) await fcm.UnsubscribeFromTopicAsync(t);
-                await SetAutoInitAsync(false, deleteToken: true);
-                Preferences.Default.Remove(TopicPreferenceKey);
-                _reconciled = true;
+                await WithdrawIfNeededAsync();
                 return;
             }
 
-            await SetAutoInitAsync(true, deleteToken: false); // consent given: token creation allowed from now on
-            await fcm.CheckIfValidAsync();                     // throws if Play services / APNs are unavailable
+            if (_reconciled && prefs.Get(ConsentKey, false) && !prefs.Get(CleanupKey, false)
+                && prefs.Get<string?>(TopicKey, null) == wanted) return;
+
+            // 1. Record consent BEFORE anything can create a token.
+            prefs.Set(ConsentKey, true);
+            prefs.Set(CleanupKey, false);
+            // 2. Allow the token, validate, subscribe.
+            await SetAutoInitAsync(true, deleteToken: false);
+            var fcm = CrossFirebaseCloudMessaging.Current;
+            await fcm.CheckIfValidAsync(); // throws if Play services / APNs are unavailable
             HookEvents();
             foreach (var t in KnownTopics.Where(t => t != wanted)) await fcm.UnsubscribeFromTopicAsync(t);
             await fcm.SubscribeToTopicAsync(wanted);
-            Preferences.Default.Set(TopicPreferenceKey, wanted);
+            prefs.Set(TopicKey, wanted);
             _reconciled = true;
         }
         catch (Exception ex)
         {
-            // Persisted value unchanged, so the next reschedule retries.
-            log.LogWarning("FCM topic sync failed: {Type}", ex.GetType().Name);
+            // State stays as persisted, so the next reschedule or start retries.
+            log.LogWarning("FCM sync failed: {Type}", ex.GetType().Name);
         }
         finally
         {
@@ -82,6 +92,46 @@ public sealed class FcmBridge(ILogger<FcmBridge> log, NotificationTapRouter rout
         _ = lang;
 #endif
     }
+
+    /// <summary>Called once at startup: completes a withdrawal that failed or was interrupted earlier.</summary>
+    public async Task RetryPendingCleanupAsync()
+    {
+#if WAFRA_FCM
+        if (!Preferences.Default.Get(CleanupKey, false)) return;
+        await _gate.WaitAsync();
+        try { await WithdrawIfNeededAsync(); }
+        catch (Exception ex) { log.LogWarning("FCM cleanup retry failed: {Type}", ex.GetType().Name); }
+        finally { _gate.Release(); }
+#else
+        await Task.CompletedTask;
+#endif
+    }
+
+#if WAFRA_FCM
+    /// <summary>Caller holds _gate. Never-opted-in users (no consent, no cleanup, no topic) are not touched at all.</summary>
+    private async Task WithdrawIfNeededAsync()
+    {
+        var prefs = Preferences.Default;
+        var consent = prefs.Get(ConsentKey, false);
+        var cleanup = prefs.Get(CleanupKey, false);
+        var topic = prefs.Get<string?>(TopicKey, null);
+        if (!consent && !cleanup && topic is null) { _reconciled = true; return; }
+
+        prefs.Set(CleanupKey, true);   // persisted first: an interruption is retried on the next start
+        prefs.Set(ConsentKey, false);
+        await SetAutoInitAsync(false, deleteToken: false); // ALWAYS, before anything that can fail
+        var fcm = CrossFirebaseCloudMessaging.Current;
+        foreach (var t in KnownTopics)
+        {
+            try { await fcm.UnsubscribeFromTopicAsync(t); }
+            catch (Exception ex) { log.LogWarning("FCM unsubscribe failed: {Type}", ex.GetType().Name); } // the token deletion below ends them anyway
+        }
+        await SetAutoInitAsync(false, deleteToken: true);  // throws on failure: cleanup flag stays set
+        prefs.Remove(TopicKey);
+        prefs.Set(CleanupKey, false);
+        _reconciled = true;
+    }
+#endif
 
 #if WAFRA_FCM
     private static async Task SetAutoInitAsync(bool enabled, bool deleteToken)
@@ -96,7 +146,12 @@ public sealed class FcmBridge(ILogger<FcmBridge> log, NotificationTapRouter rout
         if (deleteToken)
         {
             var tcs = new TaskCompletionSource();
-            messaging.DeleteToken(error => tcs.TrySetResult()); // best effort
+            messaging.DeleteToken(error =>
+            {
+                // W34: propagate, so the cleanup flag stays set and is retried on the next start.
+                if (error is null) tcs.TrySetResult();
+                else tcs.TrySetException(new InvalidOperationException("FCM token deletion failed: " + error.Code));
+            });
             await tcs.Task;
         }
 #else

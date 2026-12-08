@@ -118,7 +118,7 @@ public sealed partial class AppState
     private async Task<bool> ResetStoreAsync()
     {
         if (_store is not IWafraStoreEvents ev) return true;
-        try { await ev.ResetAsync(); return true; }
+        try { await ev.ResetAsync(); _rev = 0; return true; } // the key is gone: the next save expects revision 0
         catch (Exception) { ShowError("err_storage"); return false; }
     }
 

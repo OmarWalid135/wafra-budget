@@ -591,8 +591,8 @@ public sealed partial class WafraService
                 {
                     if (VariableIncomeReceived(state, r, d)) continue;
                     Add("income:" + r.Id + ":" + d.ToIso(), At(d, rt), "income", NotificationKeys.IncomeCheckTitle, NotificationKeys.IncomeCheckBody,
-                        new() { ["name"] = SourceName(state, r), ["amount"] = r.Amount, ["currency"] = c, ["date"] = d, ["recurringId"] = r.Id, ["memberId"] = r.MemberId },
-                        "wafra://income/" + r.Id);
+                        new() { ["name"] = SourceName(state, r), ["amount"] = r.Amount, ["currency"] = c, ["date"] = d, ["occurrence"] = d.ToIso(), ["recurringId"] = r.Id, ["memberId"] = r.MemberId },
+                        IncomeCheckLink(r.Id, d));
                 }
 
         if (n.DailyNudge)

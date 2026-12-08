@@ -36,7 +36,9 @@ public sealed partial class AppState
             "recurring" or "bills" => (Focus("more/recurring"), null),
             "debts" or "debt" or "loans" or "loan" or "wallets" or "wallet" => (Focus("wallets"), null),
             "budgets" or "budget" => ("more/budgets", null),
-            "income" or "incomes" => (Focus("more/income"), null),
+            // wafra://income/<id>[?occurrence=yyyy-MM-dd] (or ?date=): the occurrence to confirm (W32)
+            "income" or "incomes" => (Focus("more/income") + (id is not null && (QueryValue(query, "occurrence") ?? QueryValue(query, "date")) is { Length: 10 } od
+                ? "&date=" + Uri.EscapeDataString(od) : ""), null),
             "goals" or "goal" when id == "new" => ("goals?new=1", null),
             "goals" or "goal" => (Focus("goals"), null),
             "tx" or "transactions" => ("tx", null),

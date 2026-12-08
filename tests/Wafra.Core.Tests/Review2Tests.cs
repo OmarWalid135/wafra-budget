@@ -161,6 +161,111 @@ public sealed class Review2Tests : TestBase
         Assert.Empty(Core.PostDueRecurring(a, D("2026-12-08")));
     }
 
+    // ================================================================ W33 (review 3)
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void W33_PhaseChangeMergeReconcilesByOccurrenceIdentity(bool bIntoA, bool winnerPostedFirstNewOccurrence)
+    {
+        // a 6-payment biweekly loan, both devices in sync after Nov 6 + Nov 20 (4 left, next Dec 4)
+        var a = Fresh();
+        var r = Core.AddRecurring(a, new RecurringInput { Type = TxType.Expense, CatId = "cat_loan", Amount = 100, Freq = RecurrenceFreq.Biweekly,
+            Anchor = D("2026-11-06"), StartDate = D("2026-11-01"), RemainingCount = 6, WalletId = "w_bank" }, D("2026-11-01"));
+        Core.PostDueRecurring(a, D("2026-11-21"));
+        var b = WafraJson.DeserializeState(Snap(a));
+        b.Settings.DeviceId = "device-b";
+        var coreB = new WafraService(Clock, TestVerifier);
+
+        Core.PostDueRecurring(a, D("2026-12-19"));            // A, old phase: Dec 4 and Dec 18 (Dec 18 is after B's change)
+        Assert.Equal((int?)2, WafraService.Find(a.Recurring, r.Id)!.RemainingCount);
+        Clock.Now = Clock.Now.AddMinutes(5);
+        coreB.UpdateRecurring(b, r.Id, new RecurringPatch { Anchor = D("2026-12-11") }, D("2026-12-08")); // B moves the phase (wins LWW)
+        if (winnerPostedFirstNewOccurrence) coreB.PostDueRecurring(b, D("2026-12-12")); // B posts Dec 11
+        // else: B has not posted Dec 11 yet — A's later Dec 18 must not make the merge skip it (the review-3 gap)
+
+        WafraState target; WafraService core;
+        if (bIntoA) { Core.MergeHousehold(a, coreB.ExportJson(b)); target = a; core = Core; }
+        else { coreB.MergeHousehold(b, Core.ExportJson(a)); target = b; core = coreB; }
+        var m = WafraService.Find(target.Recurring, r.Id)!;
+        Assert.Equal(D("2026-12-11"), m.Anchor);
+        Assert.Equal(winnerPostedFirstNewOccurrence ? (D("2026-12-25"), (int?)1) : (D("2026-12-11"), (int?)2), (m.NextDate, m.RemainingCount));
+
+        // idempotent: merging the same exports again changes nothing
+        var snap = Snap(target);
+        if (bIntoA) { Core.MergeHousehold(a, coreB.ExportJson(b)); Core.MergeHousehold(a, coreB.ExportJson(b)); }
+        else { coreB.MergeHousehold(b, Core.ExportJson(a)); coreB.MergeHousehold(b, Core.ExportJson(a)); }
+        Assert.Equal(snap, Snap(target));
+
+        core.PostDueRecurring(target, D("2027-02-28"));
+        var dates = target.Tx.Where(t => t.RecurringId == r.Id && !t.Deleted).Select(t => t.Date.ToIso()).OrderBy(x => x).ToArray();
+        Assert.Equal(new[] { "2026-11-06", "2026-11-20", "2026-12-04", "2026-12-11", "2026-12-18", "2026-12-25" }, dates); // exactly 6
+        m = WafraService.Find(target.Recurring, r.Id)!; // merges commit cloned records
+        Assert.Equal(((int?)0, false), (m.RemainingCount, m.Active));
+    }
+
+    // ================================================================ W35 (review 3)
+    [Theory]
+    [InlineData("Arab Bank: JOD 25.000 debited from your account at KFC. Ref: 123456789", "123456789")]
+    [InlineData("Purchase of JOD 10.000 at ZARA, Ref No. ab12cd34. Avl Bal JOD 500.000", "AB12CD34")]
+    [InlineData("Txn ID 98765432: JOD 7.500 debited at UBER", "98765432")]
+    [InlineData("Transaction no: TX-2026-0042 JOD 3.000 debited at CAREEM", "TX-2026-0042")]
+    [InlineData("تم خصم 15.000 دينار من حسابك لدى سامح مول رقم المرجع 556677", "556677")]
+    [InlineData("تم إيداع 200.000 دينار في حسابك. رقم العملية: 88990011", "88990011")]
+    [InlineData("Transfer of JOD 45.000 to account 1234 completed", null)]
+    [InlineData("تمت العملية بنجاح: خصم 5.000 دينار لدى مقهى", null)]
+    [InlineData("JOD 9.000 debited at SHOP, please keep the reference for your records", null)]
+    public void W35_ReferenceExtraction(string body, string? expected) => Assert.Equal(expected, SmsParser.Reference(body));
+
+    [Fact]
+    public void W35_ReferenceSeparatesIdenticalPaymentsAndForceSeparateWorksWithout()
+    {
+        var s = SmsState();
+        const string t1 = "Arab Bank: JOD 25.000 debited from your account at KFC. Ref: 111111";
+        const string t2 = "Arab Bank: JOD 25.000 debited from your account at KFC. Ref: 222222";
+        var a = Core.IngestSms(s, "ArabBank", t1, Rx, CaptureOrigin.Shared);
+        var b = Core.IngestSms(s, "ArabBank", t2, Rx, CaptureOrigin.Shared);
+        Assert.Equal((SmsIngestStatuses.Pending, SmsIngestStatuses.Pending), (a.Status, b.Status)); // two genuine payments
+        Assert.Equal(("111111", "222222"), (a.Capture!.Reference, b.Capture!.Reference));
+        Assert.Equal(SmsParser.ReferenceFingerprint("ArabBank", "111111", 25m, "JOD"), a.Capture.Fingerprint);
+        // the same reference reworded / pasted again → the same bank transaction
+        var again = Core.IngestSms(s, "ArabBank", "KFC JOD 25.000 debited. Ref 111111", Rx.AddDays(1), CaptureOrigin.Pasted);
+        Assert.Equal((SmsIngestStatuses.Duplicate, a.Capture.Id), (again.Status, again.ExistingCapture!.Id));
+
+        // identical text without a reference: duplicate (showing the earlier capture) unless the user says "separate payment"
+        var c1 = Core.IngestSms(s, "ArabBank", Carrefour, Rx, CaptureOrigin.Link).Capture!;
+        var dup = Core.IngestSms(s, "ArabBank", Carrefour, Rx, CaptureOrigin.Link);
+        Assert.Equal((SmsIngestStatuses.Duplicate, false, c1.Id), (dup.Status, dup.Changed, dup.ExistingCapture!.Id));
+        var c2 = Core.IngestSms(s, "ArabBank", Carrefour, Rx, CaptureOrigin.Link, forceSeparate: true);
+        Assert.Equal((SmsIngestStatuses.Pending, SmsParser.SeparateFingerprint(c1.Fingerprint, 2)), (c2.Status, c2.Capture!.Fingerprint));
+        Assert.NotEqual(c1.Id, c2.Capture.Id);
+        var c3 = Core.IngestSms(s, "ArabBank", Carrefour, Rx, CaptureOrigin.Link, forceSeparate: true).Capture!;
+        Assert.Equal(SmsParser.SeparateFingerprint(c1.Fingerprint, 3), c3.Fingerprint);
+        Assert.Equal(c1.Id, Core.IngestSms(s, "ArabBank", Carrefour, Rx, CaptureOrigin.Link).ExistingCapture!.Id);
+        Assert.Equal(5, s.PendingCaptures.Count);
+        Assert.Empty(s.Tx);
+
+        // forceSeparate without an existing match is a normal ingest; deterministic across devices
+        var other = SmsState();
+        Core.IngestSms(other, "ArabBank", Carrefour, Rx, CaptureOrigin.Link);
+        Assert.Equal(c2.Capture.Id, Core.IngestSms(other, "ArabBank", Carrefour, Rx, CaptureOrigin.Link, forceSeparate: true).Capture!.Id);
+        Assert.Equal(SmsIngestStatuses.Pending, Core.IngestSms(SmsState(), "ArabBank", Carrefour, Rx, CaptureOrigin.Link, forceSeparate: true).Status);
+    }
+
+    // ================================================================ W21 remainder
+    [Fact]
+    public void W21_EntityVersionIsUpdatedAtAndDevice()
+    {
+        var s = Fresh();
+        var t = Exp(s, "cat_food", 5, "2026-12-08", "w_cash");
+        Assert.Equal((t.UpdatedAt, t.DeviceId), WafraService.EntityVersion(t));
+        var copy = WafraJson.DeserializeState(Snap(s)).Tx[0];
+        Assert.Equal(WafraService.EntityVersion(t), WafraService.EntityVersion(copy));
+        copy.DeviceId = "device-b"; // same instant, another device → a different version
+        Assert.NotEqual(WafraService.EntityVersion(t), WafraService.EntityVersion(copy));
+    }
+
     // ================================================================ W25
     [Fact]
     public void W25_ReceivedAtIsConvertedToTheLedgerZone()
@@ -182,27 +287,63 @@ public sealed class Review2Tests : TestBase
         Assert.Equal(new DateTime(2027, 3, 1, 0, 30, 0), r.Notification!.FireAt);
     }
 
-    // ================================================================ W26
+    // ================================================================ W26 / W32 (review 3): check-ins are tied to an occurrence id
     [Fact]
-    public void W26_VariablePeriodsDoNotOverlap()
+    public void W32_LateCheckInClearsTheMondayItConfirmsOnce()
     {
         var s = Fresh();
-        var wk = Core.AddRecurring(s, new RecurringInput { Type = TxType.Income, CatId = "cat_freelance", Amount = 50, Freq = RecurrenceFreq.Weekly, Day = 0,
-            Variable = true, StartDate = D("2026-11-01") }, D("2026-11-01"));
-        Assert.Equal((D("2026-12-03"), D("2026-12-09")), WafraService.VariablePeriod(wk, D("2026-12-06")));
-        Assert.Equal((D("2026-12-10"), D("2026-12-16")), WafraService.VariablePeriod(wk, D("2026-12-13")));
-        Core.LogVariableIncome(s, wk.Id, 40, D("2026-12-08"));
-        Assert.True(WafraService.VariableIncomeReceived(s, wk, D("2026-12-06")));
-        Assert.False(WafraService.VariableIncomeReceived(s, wk, D("2026-12-13"))); // one receipt clears exactly one check-in
-        Assert.False(WafraService.VariableIncomeReceived(s, wk, D("2026-11-29")));
+        var wk = Core.AddRecurring(s, new RecurringInput { Type = TxType.Income, CatId = "cat_freelance", Amount = 50, Freq = RecurrenceFreq.Weekly, Day = 1,
+            Variable = true, StartDate = D("2026-11-01"), WalletId = "w_bank" }, D("2026-11-01"));
+        var friday = D("2026-12-11");
+        Clock.Today = friday;
+        var due = Assert.Single(WafraService.VariableIncomeDue(s, friday));
+        Assert.Equal(D("2026-12-07"), due.Occurrence); // Monday
+        var brief = Assert.Single(Core.TodayBriefing(s, friday), i => i.TitleKey == BriefingKeys.IncomeCheck);
+        Assert.Equal("2026-12-07", brief.Params["occurrence"]);
+        Assert.Equal("wafra://income/" + wk.Id + "?occurrence=2026-12-07", brief.Params["deepLink"]);
+        var before = WafraService.WalletBalance(s, "w_bank");
 
-        var bw = Core.AddRecurring(s, new RecurringInput { Type = TxType.Income, CatId = "cat_business", Amount = 50, Freq = RecurrenceFreq.Biweekly,
-            Anchor = D("2026-11-06"), Variable = true, StartDate = D("2026-11-01") }, D("2026-11-01"));
-        var occ = WafraService.Occurrences(bw, D("2026-11-01"), D("2027-03-01")).ToList();
-        for (var i = 0; i + 1 < occ.Count; i++)
-            Assert.Equal(WafraService.VariablePeriod(bw, occ[i]).To.AddDays(1), WafraService.VariablePeriod(bw, occ[i + 1]).From); // contiguous, disjoint
-        foreach (var d in Enumerable.Range(0, 120).Select(i => D("2026-11-05").AddDays(i)))
-            Assert.Single(occ, o => { var (f, t) = WafraService.VariablePeriod(bw, o); return d >= f && d <= t; });
+        var tx = Core.LogVariableIncome(s, wk.Id, 40m);                               // legacy one-tap on Friday
+        Assert.Equal(("rec_" + wk.Id + "_2026-12-07", friday), (tx.Id, tx.Date));      // Monday's id, booked Friday
+        Assert.Equal(WafraService.OccurrenceId(wk.Id, D("2026-12-07")), tx.Id);
+        Assert.True(WafraService.VariableIncomeReceived(s, wk, D("2026-12-07")));
+        Assert.False(WafraService.VariableIncomeReceived(s, wk, D("2026-12-14")));
+        Assert.Empty(WafraService.VariableIncomeDue(s, friday));
+        Assert.Equal(D("2026-12-14"), Assert.Single(WafraService.VariableIncomeDue(s, D("2026-12-14"))).Occurrence); // next Monday stays due
+
+        // confirming the same occurrence again (double tap / another device) never creates a second tx
+        Assert.Same(tx, Core.LogVariableIncome(s, wk.Id, D("2026-12-07"), 40m, friday));
+        var upd = Core.LogVariableIncome(s, wk.Id, D("2026-12-07"), 45m, friday);
+        Assert.Equal(tx.Id, upd.Id);
+        Assert.Single(s.Tx);
+        Assert.Equal(before + 45m, WafraService.WalletBalance(s, "w_bank"));
+
+        // off-schedule occurrence → err_date; a deleted check-in is due again and is restored under the same id
+        Throws(ErrorCodes.Date, () => Core.LogVariableIncome(s, wk.Id, D("2026-12-08"), 10m));
+        Core.DeleteTx(s, tx.Id);
+        Assert.Single(WafraService.VariableIncomeDue(s, friday));
+        Assert.Equal(tx.Id, Core.LogVariableIncome(s, wk.Id, D("2026-12-07"), 30m, friday).Id);
+        Assert.Single(s.Tx);
+        Assert.Equal(before + 30m, WafraService.WalletBalance(s, "w_bank"));
+    }
+
+    [Fact]
+    public void W32_EarlyReceiptAndMonthlyLegacyMapping()
+    {
+        var s = Fresh();
+        var wk = Core.AddRecurring(s, new RecurringInput { Type = TxType.Income, CatId = "cat_freelance", Amount = 50, Freq = RecurrenceFreq.Weekly, Day = 1,
+            Variable = true, StartDate = D("2026-11-01") }, D("2026-11-01"));
+        Core.LogVariableIncome(s, wk.Id, D("2026-12-07"), 40m, D("2026-12-07"));
+        // Monday already confirmed → a legacy check-in on Saturday is an early receipt for the next Monday
+        Assert.Equal(WafraService.OccurrenceId(wk.Id, D("2026-12-14")), Core.LogVariableIncome(s, wk.Id, 20m, D("2026-12-12")).Id);
+        Assert.Equal(2, s.Tx.Count);
+
+        var mo = Core.AddRecurring(s, new RecurringInput { Type = TxType.Income, CatId = "cat_business", Amount = 300, Freq = RecurrenceFreq.Monthly, Day = 25,
+            Variable = true, StartDate = D("2026-11-01") }, D("2026-11-01"));
+        // Nov 25 occurrence, paid on Dec 2: clears November, December (Dec 25) stays open
+        var t = Core.LogVariableIncome(s, mo.Id, 280m, D("2026-12-02"));
+        Assert.Equal(WafraService.OccurrenceId(mo.Id, D("2026-11-25")), t.Id);
+        Assert.False(WafraService.VariableIncomeReceived(s, mo, D("2026-12-25")));
     }
 
     // ================================================================ W27
@@ -250,17 +391,16 @@ public sealed class Review2Tests : TestBase
     [Fact]
     public async Task W28_SessionSavesWhenOnlyTheCursorMoved()
     {
-        var store = new InMemoryWafraStore();
         var s = Fresh();
         Core.AddRecurring(s, new RecurringInput { Type = TxType.Income, CatId = "cat_freelance", Amount = 300, Freq = RecurrenceFreq.Monthly, Day = 5,
             Variable = true, StartDate = D("2026-11-01") }, D("2026-11-01"));
-        await store.SaveAsync(s);
+        var store = new InMemoryWafraStore(s);
         var session = new WafraSession(store, Core);
         await session.LoadAsync();
         Assert.Empty(session.LastPosted);
-        Assert.Equal(2, store.Saves);
+        Assert.Equal(1, store.Saves);
         var again = new WafraSession(store, Core);
         await again.LoadAsync();
-        Assert.Equal(2, store.Saves); // nothing changed → no save
+        Assert.Equal(1, store.Saves); // nothing changed → no save
     }
 }

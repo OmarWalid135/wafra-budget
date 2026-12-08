@@ -21,6 +21,14 @@ public sealed class WafraMcpOptions
     public string? DeviceId { get; init; }
     /// <summary>Backups kept next to the ledger.</summary>
     public int KeepBackups { get; init; } = 10;
+    /// <summary>Full journal entries kept (undo history), and how many of the newest keep their stored result.</summary>
+    public int JournalEntries { get; init; } = 500;
+    public int JournalResults { get; init; } = 50;
+    /// <summary>W36: accepted requestIds are remembered (compactly) for this many keys / this long, far longer than the entries.</summary>
+    public int RequestKeys { get; init; } = 10_000;
+    public TimeSpan RequestRetention { get; init; } = TimeSpan.FromDays(180);
+    /// <summary>Hashes of expired requestIds kept so a reuse is refused (err_request_expired) rather than re-executed.</summary>
+    public int ExpiredKeyHashes { get; init; } = 50_000;
 }
 
 /// <summary>A tool-level error with a readable message (shown to the AI client as an error result).</summary>
@@ -30,12 +38,25 @@ public sealed class ToolError(string message) : Exception(message);
 public sealed record AuditRecord(string Kind, string Id);
 public sealed record AuditEntry(string Ts, string Op, string Tool, IReadOnlyList<AuditRecord> Records, string? UndoOf, string? RequestId);
 
-/// <summary>A record an MCP write created or changed, with its post-write version (UpdatedAt.UtcTicks).</summary>
+/// <summary>A record an MCP write created or changed, with its post-write version: (UpdatedAt.UtcTicks, DeviceId), the LWW key.</summary>
 public sealed class JournalRecord
 {
     public string Kind { get; set; } = "";
     public string Id { get; set; } = "";
     public long Version { get; set; }
+    public string Device { get; set; } = "";
+}
+
+/// <summary>W36: compact record of an accepted requestId (kept much longer than full journal entries).</summary>
+public sealed class RequestKey
+{
+    public string RequestId { get; set; } = "";
+    public string Tool { get; set; } = "";
+    /// <summary>Typed fingerprint (resolved values) and raw fingerprint (exact arguments): a retry must match either.</summary>
+    public string Fp { get; set; } = "";
+    public string RawFp { get; set; } = "";
+    public string Op { get; set; } = "";
+    public string Ts { get; set; } = "";
 }
 
 /// <summary>
@@ -70,6 +91,9 @@ public sealed class McpJournal
 {
     public int Version { get; set; } = 1;
     public List<JournalEntry> Entries { get; set; } = new();
+    public List<RequestKey> Requests { get; set; } = new();
+    /// <summary>16-hex SHA-256 prefixes of requestIds that aged out of <see cref="Requests"/>.</summary>
+    public List<string> ExpiredKeys { get; set; } = new();
 }
 
 /// <summary>State handed to a write's mutation: the journal (read-only use) and what the op created/touched.</summary>
@@ -99,8 +123,7 @@ public sealed class WriteContext(string op, McpJournal journal)
 public sealed class LedgerStore
 {
     public const string JournalKey = "mcpJournal";
-    /// <summary>Journal entries kept; the stored results are kept for the newest <see cref="KeepResults"/>.</summary>
-    public const int KeepEntries = 500, KeepResults = 50;
+    /// <summary>Best-effort dedupe window for calls WITHOUT a requestId.</summary>
     public static readonly TimeSpan DedupeWindow = TimeSpan.FromSeconds(10);
 
     public WafraMcpOptions Options { get; }
@@ -152,7 +175,7 @@ public sealed class LedgerStore
         if (File.Exists(LedgerPath))
         {
             var (_, journal) = LoadAll();
-            if (AllowWrite) { try { ReconcileAudit(journal); } catch (IOException) { } }
+            if (AllowWrite) TryReconcileAudit(journal);
             return;
         }
         if (!AllowWrite) throw new FileNotFoundException("Ledger file not found (start with --allow-write to create a new one).", LedgerPath);
@@ -226,13 +249,19 @@ public sealed class LedgerStore
     // ------------------------------------------------------------------ write
 
     /// <summary>
-    /// Runs one write. Idempotency (W20): a known requestId (same tool + arguments) returns the stored original result; a
-    /// requestId reused for different arguments is refused; without requestId, an identical write (same fingerprint) within
-    /// 10 seconds that was not undone is treated as a retry. Otherwise: mutate (through WafraService) → record the journal entry
-    /// with post-write versions → backup (first write of the session) → ONE atomic save of ledger + journal → derive audit.
-    /// A DomainException/ToolError from the mutation aborts without saving anything.
+    /// Runs one write.
+    /// Idempotency with a requestId (W20/W36): a remembered key (same tool, and the same typed OR raw fingerprint) returns the
+    /// original result, or, if that result was evicted, a replay marker with the op id; it never re-executes. A key reused for a
+    /// different write is refused; a key older than the retention is refused with err_request_expired.
+    /// Without a requestId: best-effort dedupe of an identical typed request (W37) within 10 seconds.
+    /// Then: mutate (through WafraService) → journal entry with post-write versions → backup (first write of the session) →
+    /// ONE atomic save of ledger + journal → derive the audit log (never throws after the commit).
+    /// A DomainException/ToolError from the fingerprint or the mutation aborts without saving anything.
     /// </summary>
-    public ToolOutput Write(string tool, string? requestId, string fingerprint, Func<WafraState, WriteContext, ToolOutput> mutate)
+    /// <param name="typedFingerprint">Canonical fingerprint of the RESOLVED request (amount values, ids, ISO dates, exact notes).</param>
+    /// <param name="rawFingerprint">Fingerprint of the exact arguments (trim + NFC only); used when the typed one can't be resolved any more.</param>
+    public ToolOutput Write(string tool, string? requestId, Func<WafraState, string> typedFingerprint, string rawFingerprint,
+        Func<WafraState, WriteContext, ToolOutput> mutate)
     {
         if (!AllowWrite)
             throw new ToolError("Writes are disabled: this Wafra MCP server is read-only. Restart it with --allow-write to let the assistant add or change records.");
@@ -244,29 +273,39 @@ public sealed class LedgerStore
             using var _ = AcquireFileLock();
             var (state, journal) = LoadAll();
             var now = Core.Clock.Now.ToUniversalTime();
+            string fp;
 
             if (requestId is not null)
             {
-                var prior = journal.Entries.LastOrDefault(e => e.RequestId == requestId);
-                if (prior is not null)
+                var key = journal.Requests.LastOrDefault(r => r.RequestId == requestId);
+                if (key is not null)
                 {
-                    if (prior.Tool != tool || prior.Fingerprint != fingerprint)
-                        throw new ToolError($"requestId \"{requestId}\" was already used for a different write ({prior.Tool}, op {prior.Op}). Use a new requestId.");
-                    return Replay(prior, "same requestId");
+                    if (Age(key.Ts, now) > Options.RequestRetention) throw Expired(requestId);
+                    string? typed;
+                    try { typed = typedFingerprint(state); }
+                    catch (Exception e) when (e is ToolError or DomainException) { typed = null; }
+                    if (key.Tool != tool || (key.Fp != typed && key.RawFp != rawFingerprint))
+                        throw new ToolError($"requestId \"{requestId}\" was already used for a different write ({key.Tool}, op {key.Op}). Use a new requestId.");
+                    var prior = journal.Entries.FirstOrDefault(e => e.Op == key.Op);
+                    return Replay(prior, key, "same requestId");
                 }
+                if (journal.ExpiredKeys.Contains(KeyHash(requestId))) throw Expired(requestId);
+                fp = typedFingerprint(state);
             }
             else
             {
-                var dup = journal.Entries.LastOrDefault(e => e.Tool == tool && e.Fingerprint == fingerprint && e.UndoneBy is null
-                    && DateTimeOffset.TryParse(e.Ts, out var ts) && now - ts.ToUniversalTime() <= DedupeWindow && now >= ts.ToUniversalTime());
-                if (dup is not null) return Replay(dup, "identical write within 10 seconds");
+                fp = typedFingerprint(state);
+                var dup = journal.Entries.LastOrDefault(e => e.Tool == tool && e.Fingerprint == fp && e.UndoneBy is null
+                    && Age(e.Ts, now) is var age && age >= TimeSpan.Zero && age <= DedupeWindow);
+                if (dup is not null) return Replay(dup, null, "identical write within 10 seconds (best-effort dedupe; send a requestId for reliable retries)");
             }
 
             var ctx = new WriteContext(Guid.NewGuid().ToString("N"), journal);
             var result = mutate(state, ctx);
+            var ts = IsoDate.Stamp(now);
             var entry = new JournalEntry
             {
-                Op = ctx.Op, Tool = tool, Ts = IsoDate.Stamp(now), RequestId = requestId, Fingerprint = fingerprint,
+                Op = ctx.Op, Tool = tool, Ts = ts, RequestId = requestId, Fingerprint = fp,
                 Records = ctx.CreatedList.Select(r => Rec(state, r.Kind, r.Id)).ToList(),
                 Touched = ctx.TouchedList.Distinct().Select(r => Rec(state, r.Kind, r.Id)).ToList(),
                 Prev = ctx.Prev, Set = ctx.Set, UndoOf = ctx.UndoOf,
@@ -274,34 +313,63 @@ public sealed class LedgerStore
             };
             if (ctx.UndoOf is not null && journal.Entries.FirstOrDefault(e => e.Op == ctx.UndoOf) is { } target) target.UndoneBy = ctx.Op;
             journal.Entries.Add(entry);
-            Trim(journal);
+            if (requestId is not null)
+                journal.Requests.Add(new RequestKey { RequestId = requestId, Tool = tool, Fp = fp, RawFp = rawFingerprint, Op = ctx.Op, Ts = ts });
+            Trim(journal, now);
 
             if (!_backedUp) { Backup(); _backedUp = true; }
             Save(state, journal);
-            FaultInjector?.Invoke("after-save");
-            ReconcileAudit(journal);
+            FaultInjector?.Invoke("after-save"); // test hook: simulates the process dying right after the commit
+            TryReconcileAudit(journal);
             return result;
         }
         finally { _gate.Release(); }
     }
 
-    private static ToolOutput Replay(JournalEntry e, string why)
+    private static TimeSpan Age(string ts, DateTimeOffset now) =>
+        DateTimeOffset.TryParse(ts, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var t)
+            ? now - t.ToUniversalTime() : TimeSpan.MaxValue;
+
+    private ToolError Expired(string requestId) => new(
+        $"[err_request_expired] requestId \"{requestId}\" is older than the retention ({Options.RequestRetention.TotalDays:0} days / {Options.RequestKeys} keys) " +
+        "and is no longer tracked. It is refused so it can't post twice; check list_transactions, then use a new requestId if the write is really missing.");
+
+    internal static string KeyHash(string requestId) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(requestId)))[..16].ToLowerInvariant();
+
+    private static ToolOutput Replay(JournalEntry? e, RequestKey? key, string why)
     {
-        if (e.Result is not JsonElement r)
-            throw new ToolError($"This write was already recorded (op {e.Op}, {e.Ts}); its original result is no longer stored. Call a list tool to see it.");
-        var summary = r.TryGetProperty("summary", out var s) ? s.GetString() ?? "" : "";
-        var data = r.TryGetProperty("data", out var d) ? JsonNode.Parse(d.GetRawText()) as JsonObject ?? new JsonObject() : new JsonObject();
+        var op = e?.Op ?? key!.Op;
+        var ts = e?.Ts ?? key!.Ts;
+        string summary;
+        JsonObject data;
+        if (e?.Result is JsonElement r)
+        {
+            summary = r.TryGetProperty("summary", out var s) ? s.GetString() ?? "" : "";
+            data = r.TryGetProperty("data", out var d) ? JsonNode.Parse(d.GetRawText()) as JsonObject ?? new JsonObject() : new JsonObject();
+            summary += " (Already recorded earlier; nothing was written again.)";
+        }
+        else
+        {
+            summary = $"Already recorded earlier (op {op}, {ts}); nothing was written again. The original result is no longer available; use the list tools to see the record.";
+            data = new JsonObject { ["resultAvailable"] = false, ["note"] = "result no longer available" };
+        }
         data["replayed"] = true;
         data["replayReason"] = why;
-        data["originalOp"] = e.Op;
-        if (e.UndoneBy is not null) { data["undoneLater"] = true; summary += " Note: that write was undone afterwards."; }
-        return new ToolOutput(summary + " (Already recorded earlier; nothing was written again. Pass a new requestId to record a second, separate entry.)", data);
+        data["originalOp"] = op;
+        data["originalTs"] = ts;
+        if (e?.UndoneBy is not null) { data["undoneLater"] = true; summary += " Note: that write was undone afterwards."; }
+        return new ToolOutput(summary, data);
     }
 
-    private static void Trim(McpJournal j)
+    private void Trim(McpJournal j, DateTimeOffset now)
     {
-        if (j.Entries.Count > KeepEntries) j.Entries.RemoveRange(0, j.Entries.Count - KeepEntries);
-        for (var i = 0; i < j.Entries.Count - KeepResults; i++) j.Entries[i].Result = null;
+        if (j.Entries.Count > Options.JournalEntries) j.Entries.RemoveRange(0, j.Entries.Count - Options.JournalEntries);
+        for (var i = 0; i < j.Entries.Count - Options.JournalResults; i++) j.Entries[i].Result = null;
+        var keep = j.Requests.Where(r => Age(r.Ts, now) <= Options.RequestRetention).TakeLast(Options.RequestKeys).ToHashSet();
+        foreach (var gone in j.Requests.Where(r => !keep.Contains(r))) j.ExpiredKeys.Add(KeyHash(gone.RequestId));
+        j.Requests = j.Requests.Where(keep.Contains).ToList();
+        if (j.ExpiredKeys.Count > Options.ExpiredKeyHashes) j.ExpiredKeys.RemoveRange(0, j.ExpiredKeys.Count - Options.ExpiredKeyHashes);
     }
 
     /// <summary>The live entity behind a journal record kind (tx, goalTx, debt, debtPayment, categoryBudget), incl. tombstones.</summary>
@@ -315,15 +383,18 @@ public sealed class LedgerStore
         _ => null,
     };
 
-    private static JournalRecord Rec(WafraState s, string kind, string id) =>
-        new() { Kind = kind, Id = id, Version = Entity(s, kind, id)?.UpdatedAt.UtcTicks ?? 0 };
+    private static JournalRecord Rec(WafraState s, string kind, string id)
+    {
+        var e = Entity(s, kind, id);
+        return new() { Kind = kind, Id = id, Version = e?.UpdatedAt.UtcTicks ?? 0, Device = e?.DeviceId ?? "" };
+    }
 
-    /// <summary>The newest post-write version the MCP recorded for a record (null = never touched by the MCP).</summary>
-    public static long? LastKnownVersion(McpJournal j, string kind, string id)
+    /// <summary>The newest post-write version (UpdatedAt ticks, DeviceId) the MCP recorded for a record (null = never touched).</summary>
+    public static JournalRecord? LastKnownVersion(McpJournal j, string kind, string id)
     {
         for (var i = j.Entries.Count - 1; i >= 0; i--)
             foreach (var t in j.Entries[i].Touched)
-                if (t.Kind == kind && t.Id == id) return t.Version;
+                if (t.Kind == kind && t.Id == id) return t;
         return null;
     }
 
@@ -375,6 +446,18 @@ public sealed class LedgerStore
     }
 
     // ------------------------------------------------------------------ audit (informational, derived from the journal)
+
+    /// <summary>W20: the audit log is derived and informational, so a failure to append it must never fail a committed write.
+    /// The exception TYPE (never data) goes to stderr; the missing lines are re-derived at the next write or start.</summary>
+    internal void TryReconcileAudit(McpJournal journal)
+    {
+        try { ReconcileAudit(journal); }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            try { Console.Error.WriteLine($"wafra-mcp: audit log append failed ({e.GetType().Name}); it will be rebuilt from the ledger journal on the next start."); }
+            catch (IOException) { }
+        }
+    }
 
     /// <summary>Appends a line for every journal entry not yet in the audit log (timestamp, op, tool, ids; no amounts or notes).</summary>
     internal void ReconcileAudit(McpJournal journal)

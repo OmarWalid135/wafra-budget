@@ -268,13 +268,12 @@ public class W08NewerSchemaTests : TestBase
     [Fact]
     public async Task SessionDoesNotOverwriteNewerLedger()
     {
-        var store = new InMemoryWafraStore();
         var newer = Fresh("en"); newer.Version = 3;
-        await store.SaveAsync(newer);
+        var store = new InMemoryWafraStore(newer);
         var session = new WafraSession(store, Core);
         var e = await Assert.ThrowsAsync<DomainException>(() => session.LoadAsync());
         Assert.Equal(ErrorCodes.NewerVersion, e.Code);
-        Assert.Equal(3, (await store.LoadAsync())!.Version);
+        Assert.Equal((3, 1L, 0), ((await store.LoadAsync())!.State.Version, store.Revision, store.Saves));
     }
 }
 

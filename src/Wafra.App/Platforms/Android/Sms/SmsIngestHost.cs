@@ -10,14 +10,15 @@ namespace Wafra.App.Platforms.Android.Sms;
 /// Runs Core's SMS ingest for the receiver (CaptureOrigin.Receiver) with exactly one writer per attempt:
 /// <list type="number">
 /// <item>App UI alive: the live AppState ingests and saves, so its in-memory state stays authoritative.</item>
-/// <item>No WebView (app closed): a short-lived AppState on its <b>own</b> <see cref="SqliteWafraStore"/> instance
-/// (<see cref="SqliteWafraStore.CreateSibling"/>) loads, ingests and saves. Its revision is tracked separately from the UI
-/// store's (W18 compare-and-swap), so a UI that loaded earlier gets a StoreConflictException instead of overwriting the
-/// capture. After a confirmed save the UI store raises ExternalChange, so a live AppState reloads.</item>
+/// <item>No WebView (app closed): a short-lived AppState from its own DI scope loads a snapshot (state + revision),
+/// ingests, and saves with that revision as the expected one (W31: the revision travels with the snapshot, not with the
+/// store). A UI that loaded earlier gets a StoreConflictException instead of overwriting the capture. After a confirmed
+/// save, the store raises ExternalChange so a live AppState reloads.</item>
 /// </list>
 /// W19: the notification is shown and ExternalChange is raised only when <c>Saved</c> is true. On failure (a revision
 /// conflict or an I/O error) there is ONE retry inside the same receiver goAsync window, re-running the idempotent ingest
-/// on freshly loaded state (fingerprint de-dup, deterministic tx id <c>tx_&lt;captureId&gt;</c> = <c>tx_cap_&lt;hash&gt;</c> from WafraService.CaptureTxId). The SMS text is
+/// on freshly loaded state (on a conflict AppState reloads before returning Saved=false, so the live-UI retry never reuses
+/// the stale snapshot either) (fingerprint de-dup, deterministic tx id <c>tx_&lt;captureId&gt;</c> = <c>tx_cap_&lt;hash&gt;</c> from WafraService.CaptureTxId). The SMS text is
 /// held only in memory for that window, never persisted. After that it gives up and logs only the exception type or
 /// status.
 /// </summary>
@@ -69,23 +70,16 @@ internal static class SmsIngestHost
         var (inApp, live) = await router.TryRunInAppAsync(app => app.IngestSmsAsync(sender, body, receivedAtUtc, CaptureOrigin.Receiver));
         if (inApp && live is not null) return live; // the live AppState saved (or reported Saved=false and rolled back)
 
-        // Headless: own store instance (own revision), fresh AppState from a short-lived scope.
-        var uiStore = services.GetRequiredService<IWafraStore>() as SqliteWafraStore
-            ?? throw new InvalidOperationException("SqliteWafraStore expected");
-        var headlessStore = uiStore.CreateSibling(); // not disposed: shares sqlite-net's pooled connection
-        await using var scope = services.CreateAsyncScope();
-        var app = ActivatorUtilities.CreateInstance<AppState>(scope.ServiceProvider, (IWafraStore)headlessStore);
-        try
+        // Headless: fresh AppState in a short-lived scope. It loads its own snapshot (state + revision).
+        SmsIngestOutcome outcome;
+        await using (var scope = services.CreateAsyncScope())
         {
-            var outcome = await app.IngestSmsAsync(sender, body, receivedAtUtc, CaptureOrigin.Receiver);
-            if (outcome.Saved && outcome.Status is SmsIngestStatuses.Pending or SmsIngestStatuses.AutoAdded)
-                uiStore.RaiseExternalChange(); // a live AppState created meanwhile reloads (its next save would conflict)
-            return outcome;
-        }
-        finally
-        {
-            (app as IDisposable)?.Dispose();
-        }
+            var app = scope.ServiceProvider.GetRequiredService<AppState>();
+            outcome = await app.IngestSmsAsync(sender, body, receivedAtUtc, CaptureOrigin.Receiver);
+        } // AppState disposed (unsubscribed) before we notify, so only a live UI reloads
+        if (outcome.Saved && outcome.Status is SmsIngestStatuses.Pending or SmsIngestStatuses.AutoAdded)
+            (services.GetService<IWafraStore>() as SqliteWafraStore)?.RaiseExternalChange();
+        return outcome;
     }
 }
 #endif

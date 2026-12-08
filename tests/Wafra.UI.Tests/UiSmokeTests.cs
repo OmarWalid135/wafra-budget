@@ -22,14 +22,34 @@ public sealed class FakePlatform : IPlatformServices
     public Task OpenUrlAsync(string url) { Urls.Add(url); return Task.CompletedTask; }
 }
 
+/// <summary>In-memory CAS store (W31 contract). Initial = what is stored (revision 1 when set). Conflict forces a conflict;
+/// ExternalSave simulates another writer (headless receiver / other tab); LoadGate delays the next LoadAsync.</summary>
 public sealed class FailingStore : IWafraStore
 {
-    public WafraState? Initial;
+    private WafraState? _initial;
+    public WafraState? Initial { get => _initial; set { _initial = value; Rev = value is null ? 0 : 1; } }
+    public long Rev { get; private set; }
     public bool Fail;
     public bool Conflict;
-    public Task<WafraState?> LoadAsync() => Task.FromResult(Initial);
+    public int Saves;
+    public TaskCompletionSource? LoadGate;
+    public async Task<StoreSnapshot?> LoadAsync()
+    {
+        if (LoadGate is { } g) { LoadGate = null; await g.Task; }
+        var cur = LastSaved ?? _initial;
+        return cur is null ? null : new StoreSnapshot(WafraJson.Clone(cur), Rev);
+    }
     public WafraState? LastSaved;
-    public Task SaveAsync(WafraState s) { if (Conflict) throw new StoreConflictException("other tab"); if (Fail) throw new IOException("disk full"); LastSaved = s; return Task.CompletedTask; }
+    public Task<long> SaveAsync(WafraState s, long expectedRevision)
+    {
+        if (Conflict) throw new StoreConflictException("other tab");
+        if (Fail) throw new IOException("disk full");
+        if (expectedRevision != Rev) throw new StoreConflictException($"expected {expectedRevision}, stored {Rev}");
+        LastSaved = s; Saves++;
+        return Task.FromResult(++Rev);
+    }
+    /// <summary>Another writer saves (bumps the revision).</summary>
+    public void ExternalSave(WafraState s) { LastSaved = WafraJson.Clone(s); Rev++; }
 }
 
 public class SmokeTests : TestContext
@@ -800,6 +820,163 @@ public class SmsReview2Tests : TestContext
     }
 }
 
+public class StoreRevisionTests
+{
+    private const string Sms1 = "Your card 1234 was debited with JOD 10.000 at CARREFOUR on 08/12/2026 14:35. Balance JOD 532.120";
+
+    private static (AppState App, FailingStore Store, IServiceScope Scope) Make()
+    {
+        var st = WafraService.DefaultState("en");
+        st.Settings.Onboarded = true; st.Settings.SmsCaptureEnabled = true;
+        new WafraService().AddSmsSender(st, "ArabBank", "Arab Bank", "w_bank");
+        var store = new FailingStore { Initial = st };
+        var sc = new ServiceCollection();
+        sc.AddSingleton<IWafraStore>(store);
+        sc.AddSingleton<IPlatformServices>(new FakePlatform());
+        sc.AddWafraUI();
+        var scope = sc.BuildServiceProvider().CreateScope();
+        return (scope.ServiceProvider.GetRequiredService<AppState>(), store, scope);
+    }
+
+    private static WafraState WithHeadlessCapture(FailingStore store)
+    {
+        var other = WafraJson.Clone((store.LastSaved ?? store.Initial)!);
+        new WafraService().IngestSms(other, "ArabBank", Sms1, DateTimeOffset.Now, CaptureOrigin.Receiver);
+        return other;
+    }
+
+    [Fact]
+    public async Task StaleSnapshotCannotOverwriteAnotherWriter()
+    {
+        var (app, store, scope) = Make();
+        using var _ = scope;
+        await app.InitializeAsync();
+        store.ExternalSave(WithHeadlessCapture(store));           // headless receiver saved revision 2
+        var r = await app.ActAsync(s => s.Settings.Lang = "ar");  // UI still holds revision 1
+        Assert.Equal(ActResult.AppliedNotSaved, r);
+        Assert.Single(store.LastSaved!.PendingCaptures);          // the capture survived
+        await app.ReloadAsync();
+        Assert.Single(app.State.PendingCaptures);
+        Assert.Equal(ActResult.Saved, await app.ActAsync(s => s.Settings.Lang = "ar"));
+        Assert.Single(store.LastSaved!.PendingCaptures);
+        Assert.Equal("ar", store.LastSaved!.Settings.Lang);
+    }
+
+    [Fact]
+    public async Task SaveQueuedBehindAReloadIsRefused()
+    {
+        // same instance: a reload is in flight (holding the lock) when a mutation's save is queued; the save must not
+        // go out with the reloaded revision
+        var (app, store, scope) = Make();
+        using var _ = scope;
+        await app.InitializeAsync();
+        store.ExternalSave(WithHeadlessCapture(store));
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.LoadGate = gate;
+        var reload = app.ReloadAsync();                            // waits inside LoadAsync, lock held
+        var act = app.ActAsync(s => s.Settings.Lang = "ar");      // mutates the OLD state, save waits for the lock
+        gate.TrySetResult();
+        await Task.WhenAll(reload, act);
+        Assert.Equal(ActResult.AppliedNotSaved, act.Result);
+        Assert.Equal(2, store.Rev);                                // nothing written over the capture
+        Assert.Single(app.State.PendingCaptures);                  // the reloaded snapshot is live
+    }
+
+    [Fact]
+    public async Task HeadlessIngestConflictReloadsBeforeReturning()
+    {
+        var (app, store, scope) = Make();
+        using var _ = scope;
+        await app.InitializeAsync();
+        store.ExternalSave(WithHeadlessCapture(store));
+        var o = await app.IngestSmsAsync("ArabBank", Sms1.Replace("10.000", "5.000"), DateTimeOffset.Now, CaptureOrigin.Receiver);
+        Assert.False(o.Saved);
+        Assert.Single(app.State.PendingCaptures);                  // reloaded: has the other writer's capture, not ours
+        o = await app.IngestSmsAsync("ArabBank", Sms1.Replace("10.000", "5.000"), DateTimeOffset.Now, CaptureOrigin.Receiver);
+        Assert.True(o.Saved);                                       // the host's retry runs on the fresh state
+        Assert.Equal(2, store.LastSaved!.PendingCaptures.Count);
+    }
+}
+
+public class Review3Tests : TestContext
+{
+    private readonly FailingStore _store = new();
+    private const string Sms1 = "Your card 1234 was debited with JOD 10.000 at CARREFOUR on 08/12/2026 14:35. Balance JOD 532.120";
+
+    public Review3Tests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        JSInterop.SetupModule("./_content/Wafra.UI/js/wafra.js");
+        Services.AddSingleton<IWafraStore>(_store);
+        Services.AddSingleton<IPlatformServices>(new FakePlatform());
+    }
+
+    private static WafraState Base()
+    {
+        var st = WafraService.DefaultState("en");
+        st.Settings.Onboarded = true; st.Settings.OpenOnKeypad = false; st.Settings.TourDone = true; st.Settings.ChecklistDismissed = true;
+        return st;
+    }
+
+    [Fact]
+    public void LateCheckInConfirmsMondayOnceOnFriday()
+    {
+        // W32: weekly variable pay on Mondays; confirmed on Friday 11 Dec for Monday 7 Dec
+        var friday = new DateOnly(2026, 12, 11);
+        var clock = new FixedClock(friday);
+        Services.AddSingleton<IClock>(clock);
+        Services.AddWafraUI();
+        var st = Base();
+        new WafraService(clock).ApplySetupIncomes(st, new List<SetupIncome>
+            { new("Design work", "freelance", 300m, (int)DayOfWeek.Monday, RecurrenceFreq.Weekly, true, "w_bank") }, new DateOnly(2026, 11, 30));
+        _store.Initial = st;
+        var app = Services.GetRequiredService<AppState>();
+        var cut = RenderComponent<Routes>();
+        var monday = new DateOnly(2026, 12, 7);
+        var loc = Services.GetRequiredService<Loc>();
+        cut.WaitForAssertion(() => Assert.Contains($"Did you receive Design work for {loc.DateShort(monday)}?", cut.Markup));
+        var before = WafraService.WalletBalance(app.State, "w_bank", friday);
+        cut.Find(".income-yes").Click();
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Did you receive Design work", cut.Markup));
+        var rule = app.State.Recurring.Single(r => r.Variable);
+        var txs = app.State.Tx.Where(t => !t.Deleted && t.RecurringId == rule.Id).ToList();
+        var tx = Assert.Single(txs);
+        Assert.Equal(WafraService.OccurrenceId(rule.Id, monday), tx.Id);
+        Assert.Equal(friday, tx.Date);
+        Assert.True(WafraService.VariableIncomeReceived(app.State, rule, monday));
+        var after = WafraService.WalletBalance(app.State, "w_bank", friday);
+        Assert.Equal(before + tx.Amount, after);
+        // a second confirmation (link for the same Monday) does nothing
+        cut.InvokeAsync(() => app.HandleDeepLinkAsync($"wafra://income/{rule.Id}?occurrence=2026-12-07")).Wait();
+        cut.WaitForAssertion(() => Assert.Contains("Income sources", cut.Markup));
+        Assert.DoesNotContain("income-yes", cut.Markup);
+        Assert.Single(app.State.Tx.Where(t => !t.Deleted && t.RecurringId == rule.Id));
+        Assert.Equal(after, WafraService.WalletBalance(app.State, "w_bank", friday));
+    }
+
+    [Fact]
+    public void DuplicatePasteShowsEarlierAndAllowsSeparatePayment()
+    {
+        // W35
+        Services.AddWafraUI();
+        _store.Initial = Base();
+        var app = Services.GetRequiredService<AppState>();
+        var cut = RenderComponent<Routes>();
+        cut.WaitForAssertion(() => Assert.Contains("tabbar", cut.Markup));
+        cut.InvokeAsync(() => app.IngestSharedSmsAsync("ArabBank", Sms1, CaptureOrigin.Pasted)).Wait();
+        cut.WaitForAssertion(() => Assert.Contains("kp-capture", cut.Markup));
+        cut.Find("[aria-label=Close]").Click();
+        var r = cut.InvokeAsync(() => app.IngestSharedSmsAsync("ArabBank", Sms1, CaptureOrigin.Pasted)).Result;
+        Assert.Equal(SmsIngestStatuses.Duplicate, r!.Status);
+        cut.WaitForAssertion(() => Assert.Contains("You already added this message on", cut.Markup));
+        Assert.Contains("CARREFOUR", cut.Markup);
+        Assert.Single(app.State.PendingCaptures);
+        cut.FindAll(".toast-btn").First(b => b.TextContent.Contains("separate payment")).Click();
+        cut.WaitForAssertion(() => Assert.Equal(2, app.State.PendingCaptures.Count(c => !c.Deleted)));
+        cut.WaitForAssertion(() => Assert.Contains("kp-capture", cut.Markup));
+    }
+}
+
 public class IncomeTests : TestContext
 {
     private readonly FailingStore _store = new();
@@ -908,7 +1085,7 @@ public class IncomeTests : TestContext
         var plan = app.Core.NotificationPlan(app.State, DateTimeOffset.Now.AddDays(-1));
         var item = plan.Items.FirstOrDefault(i => i.Kind == "income");
         Assert.NotNull(item);
-        Assert.Equal("wafra://income/" + _freelanceId, item!.DeepLink);
+        Assert.StartsWith("wafra://income/" + _freelanceId + "?occurrence=", item!.DeepLink);
         var (title, body) = app.RenderNotification(item);
         Assert.Contains("Design work", title);
         Assert.DoesNotContain("{", title + body);

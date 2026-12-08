@@ -22,7 +22,7 @@
     }
 </div>
 
-<IncomeCheckCard Focus="@_focus" />
+<IncomeCheckCard Focus="@_focus" FocusOccurrence="@_focusOcc" />
 
 @if (rows.Count == 0 && paused.Count == 0)
 {
@@ -68,13 +68,18 @@ else
     private Recurring? _rule;
     private string? _newCat;
     private string? _focus;
+    private DateOnly? _focusOcc;
 
     protected override void OnInitialized()
     {
         // wafra://income/<id> → more/income?focus=<id>
         var q = new Uri(Nav.Uri).Query.TrimStart('?');
         foreach (var kv in q.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
             if (kv.StartsWith("focus=", StringComparison.Ordinal)) _focus = Uri.UnescapeDataString(kv[6..]);
+            else if (kv.StartsWith("date=", StringComparison.Ordinal) && DateOnly.TryParseExact(Uri.UnescapeDataString(kv[5..]), "yyyy-MM-dd",
+                         System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d)) _focusOcc = d;
+        }
     }
 
     private void Open(Recurring? r, string? catId) { _rule = r; _newCat = catId; _open = true; }

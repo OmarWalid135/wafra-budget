@@ -10,8 +10,11 @@ namespace Wafra.Web.Services;
 /// (wwwroot/js/wafra-web.js). Stores the same state JSON as the MAUI SQLite store and the backup file, wrapped
 /// in a small envelope with a revision number: <c>{"wafraStore":1,"rev":N,"savedAt":"…","state":{…}}</c>.
 ///
-/// <para><b>W02 multi-tab safety.</b> Every save is a compare-and-swap on <c>rev</c> inside a cross-tab lock
-/// (Web Locks API, localStorage-lease fallback). If another tab saved since this tab loaded, the save is refused
+/// <para><b>W02/W31 multi-tab safety.</b> Every save is a compare-and-swap on <c>rev</c> inside a cross-tab lock
+/// (Web Locks API, localStorage-lease fallback), against the revision the caller's snapshot was loaded at
+/// (<see cref="StoreSnapshot.Revision"/>, passed explicitly to <see cref="SaveAsync"/>; the store keeps no mutable
+/// "known revision"). Snapshot revision = envelope rev + 1, so 0 means "key absent" and a legacy pre-envelope value
+/// (JS rev 0) is revision 1. If another tab saved since the caller loaded, the save is refused
 /// with <see cref="StoreConflictException"/> instead of silently erasing the other tab's entries. The refused state
 /// is stashed under <c>wafra.net.v1.unsaved</c> (nothing typed is lost) and AppState keeps it in memory.
 /// The <c>storage</c> event raises <see cref="ExternalChange"/> so AppState can reload.</para>
@@ -19,19 +22,17 @@ namespace Wafra.Web.Services;
 /// <para><b>W03 never mistake an error for a first run.</b> Only a truly absent key is a first run (null).
 /// A read error, an empty/invalid value, or a ledger written by a newer app version throws
 /// <see cref="InvalidDataException"/> (AppState shows Recovery) and blocks every write
-/// (<see cref="StoreReadOnlyException"/>) until <see cref="ResetAsync"/> is called explicitly; ResetAsync first copies
-/// the unreadable raw value to <c>wafra.net.v1.corrupt.&lt;timestamp&gt;</c>.</para>
+/// (<see cref="StoreReadOnlyException"/>) until <see cref="ResetAsync"/> is called explicitly; ResetAsync copies
+/// the unreadable raw value to <c>wafra.net.v1.corrupt.&lt;timestamp&gt;</c> and then removes the key, so the next
+/// save is a first-run save (expected revision 0).</para>
 /// </summary>
 public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraStoreEvents, IAsyncDisposable
 {
     public const string StorageKey = "wafra.net.v1";
     public const string UnsavedKey = StorageKey + ".unsaved";
-    private const long ForceOverwrite = -1;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private DotNetObjectReference<LocalStorageWafraStore>? _selfRef;
-    private bool _loaded;
-    private long? _rev;              // revision loaded/saved last; null = key was absent
     private string? _blockedReason;  // non-null = writes refused (W03)
     private bool _persistRequested;
 
@@ -40,7 +41,7 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
     // JS-interop result types are deserialized by reflection: keep their members under trimming.
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(ReadResult))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicParameterlessConstructor, typeof(CasResult))]
-    public async Task<WafraState?> LoadAsync()
+    public async Task<StoreSnapshot?> LoadAsync()
     {
         await _gate.WaitAsync();
         try
@@ -48,12 +49,10 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
             var module = await js.ModuleAsync();
             await WatchAsync(module);
             var read = await module.InvokeAsync<ReadResult>("storageRead", StorageKey);
-            _loaded = true;
 
             switch (read.Status)
             {
                 case "missing":
-                    _rev = null;
                     _blockedReason = null;
                     return null; // the ONLY first-run case
                 case "ok":
@@ -62,7 +61,6 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
                     throw Block($"Browser storage could not be read ({read.Error ?? "unknown error"}).");
             }
 
-            _rev = read.Rev;
             var (stateJson, error) = Unwrap(read.Value);
             if (stateJson is null) throw Block(error!);
 
@@ -77,7 +75,7 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
             if (state is null) throw Block("Stored Wafra data is empty.");
 
             _blockedReason = null;
-            return state;
+            return new StoreSnapshot(state, ToSnapshotRevision(read.Rev));
         }
         finally
         {
@@ -85,25 +83,26 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
         }
     }
 
-    public async Task SaveAsync(WafraState s)
+    public async Task<long> SaveAsync(WafraState s, long expectedRevision)
     {
         ArgumentNullException.ThrowIfNull(s);
+        ArgumentOutOfRangeException.ThrowIfNegative(expectedRevision);
         var json = WafraJson.SerializeState(s); // before any I/O: a serialization bug can never half-write
 
+        long newRevision;
         await _gate.WaitAsync();
         try
         {
             if (_blockedReason is not null)
                 throw new StoreReadOnlyException("Saving is blocked until the stored data is recovered or reset: " + _blockedReason);
-            if (!_loaded)
-                throw new InvalidOperationException("LoadAsync must run before SaveAsync (the revision is unknown).");
 
             var module = await js.ModuleAsync();
-            var result = await module.InvokeAsync<CasResult>("storageCas", StorageKey, _rev, json);
+            long? jsExpected = expectedRevision == 0 ? null : expectedRevision - 1;
+            var result = await module.InvokeAsync<CasResult>("storageCas", StorageKey, jsExpected, json);
             switch (result.Status)
             {
                 case "ok":
-                    _rev = result.Rev;
+                    newRevision = ToSnapshotRevision(result.Rev);
                     break;
                 case "conflict":
                     // Keep what this tab tried to save, so the entry is never lost even if the tab is closed.
@@ -125,11 +124,15 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
             // After the first successful save, ask the browser to make storage persistent (no eviction).
             _ = PersistAsync();
         }
+        return newRevision;
     }
+
+    /// <summary>Envelope rev (JS; 0 = legacy pre-envelope value) → snapshot revision (0 reserved for "absent").</summary>
+    private static long ToSnapshotRevision(long? jsRev) => (jsRev ?? 0) + 1;
 
     /// <summary>
     /// Explicit user decision on the Recovery screen ("start fresh" / "restore a backup"): keeps a copy of the
-    /// unreadable raw value, then allows the next save to overwrite whatever is stored.
+    /// unreadable raw value, then removes the key: the next save is a first-run save (expected revision 0).
     /// </summary>
     public async Task ResetAsync()
     {
@@ -145,9 +148,13 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
                 if (!string.IsNullOrEmpty(err))
                     throw new IOException($"Could not keep a copy of the old data before reset ({err}); nothing was changed.");
             }
+            if (read.Status == "ok")
+            {
+                var removeErr = await module.InvokeAsync<string>("storageRemove", StorageKey);
+                if (!string.IsNullOrEmpty(removeErr))
+                    throw new IOException($"Could not clear the old data ({removeErr}); a copy was kept, nothing else changed.");
+            }
             _blockedReason = null;
-            _loaded = true;
-            _rev = ForceOverwrite;
         }
         finally
         {

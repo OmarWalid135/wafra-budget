@@ -242,43 +242,60 @@ public sealed partial class WafraService
     }
 
     /// <summary>
-    /// W22: schedule config (Freq/Day/Anchor/StartsOn/Amount) comes from the LWW winner as a whole; posting progress is rebuilt from
-    /// the posted occurrences (Tx/GoalTx ids rec_&lt;ruleId&gt;_&lt;date&gt;, deleted ones included) instead of mixing cursors:
-    /// NextDate = max(winner's NextDate, first occurrence of the WINNER's schedule after the last posted occurrence), so nothing is
-    /// re-posted and the phase is the winner's. RemainingCount loses the posts the winner had not seen (posted on/after its NextDate);
-    /// 0 → inactive.
+    /// W22/W33: reconciles merged recurring rules by occurrence identity. Schedule config (Freq/Day/Anchor/StartsOn/Amount) comes
+    /// from the LWW winner as a whole; posting progress is rebuilt from the posted occurrence ids rec_&lt;ruleId&gt;_&lt;date&gt;
+    /// (Tx/GoalTx, live or deleted) — never from a max-date watermark:
+    /// <list type="bullet">
+    /// <item>NextDate = the first occurrence of the WINNER's schedule that is ≥ the winner's own NextDate and not yet posted.</item>
+    /// <item>RemainingCount = winner's RemainingCount − (posts in the merged ledger that the ledger the winner came from did not have).
+    /// Each device keeps RemainingCount in step with its own posts (every post — on either phase, live or deleted — consumed one
+    /// installment where it was made), so only posts the winner never saw are subtracted, exactly once: nothing the winner already
+    /// counted is counted again, and merging the same export again changes nothing. 0 → inactive. Phase changes therefore need no
+    /// effective date: an old-phase post consumes an installment iff the winner had not seen it.</item>
+    /// </list>
     /// </summary>
-    private static void ReconcileRecurringCursors(WafraState state, IEnumerable<string> ruleIds)
+    private static void ReconcileRecurringCursors(WafraState merged, IReadOnlyDictionary<string, HashSet<DateOnly>> winnerSidePosts)
     {
-        var ids = ruleIds.ToHashSet(StringComparer.Ordinal);
-        if (ids.Count == 0) return;
-        var posted = new Dictionary<string, List<DateOnly>>(StringComparer.Ordinal);
-        void Collect(string id, string? rid)
+        if (winnerSidePosts.Count == 0) return;
+        var mergedPosts = PostedOccurrences(merged, winnerSidePosts.Keys);
+        foreach (var r in merged.Recurring)
         {
-            if (rid is null || !ids.Contains(rid)) return;
-            var prefix = "rec_" + rid + "_";
-            if (!id.StartsWith(prefix, StringComparison.Ordinal) || !IsoDate.TryParse(id[prefix.Length..], out var d)) return;
-            if (!posted.TryGetValue(rid, out var l)) posted[rid] = l = new();
-            l.Add(d);
-        }
-        foreach (var t in state.Tx) Collect(t.Id, t.RecurringId);
-        foreach (var g in state.GoalTx) Collect(g.Id, g.RecurringId);
-        foreach (var r in state.Recurring)
-        {
-            if (!ids.Contains(r.Id) || r.NextDate == default || !posted.TryGetValue(r.Id, out var dates)) continue;
-            var last = dates.Max();
-            var winnerNext = r.NextDate;
-            var after = FirstOccurrence(r.Freq, r.Day, last.AddDays(1), r.Anchor);
-            if (after > r.NextDate) r.NextDate = after;
+            if (!winnerSidePosts.TryGetValue(r.Id, out var before) || r.NextDate == default) continue;
+            var all = mergedPosts.GetValueOrDefault(r.Id) ?? new HashSet<DateOnly>();
+            var d = FirstOccurrence(r.Freq, r.Day, r.NextDate, r.Anchor);
+            for (var guard = 0; all.Contains(d) && guard < 2000; guard++) d = NextOccurrence(r.Freq, r.Day, d);
+            r.NextDate = d;
             if (r.RemainingCount is int rem)
             {
-                // posts at/after the winner's cursor were made elsewhere after the winner last saw the rule
-                var unseen = dates.Count(d => d >= winnerNext);
-                r.RemainingCount = Math.Max(0, rem - unseen);
-                if (r.RemainingCount == 0) r.Active = false;
+                var unseen = all.Count(p => !before.Contains(p));
+                if (unseen > 0)
+                {
+                    r.RemainingCount = Math.Max(0, rem - unseen);
+                    if (r.RemainingCount == 0) r.Active = false;
+                }
             }
         }
     }
+
+    /// <summary>Posted occurrence dates per rule (ids rec_&lt;ruleId&gt;_&lt;date&gt; linked to the rule, live or deleted).</summary>
+    private static Dictionary<string, HashSet<DateOnly>> PostedOccurrences(WafraState s, IEnumerable<string> ruleIds) =>
+        PostedOccurrences(s.Tx.Select(t => (t.Id, t.RecurringId)).Concat(s.GoalTx.Select(g => (g.Id, g.RecurringId))), ruleIds);
+
+    private static Dictionary<string, HashSet<DateOnly>> PostedOccurrences(IEnumerable<(string Id, string? RecurringId)> records, IEnumerable<string> ruleIds)
+    {
+        var res = ruleIds.Distinct(StringComparer.Ordinal).ToDictionary(id => id, _ => new HashSet<DateOnly>(), StringComparer.Ordinal);
+        foreach (var (id, rid) in records)
+        {
+            if (rid is null || !res.TryGetValue(rid, out var set)) continue;
+            var prefix = "rec_" + rid + "_";
+            if (id.StartsWith(prefix, StringComparison.Ordinal) && IsoDate.TryParse(id[prefix.Length..], out var d)) set.Add(d);
+        }
+        return res;
+    }
+
+    /// <summary>W21: the LWW version of a record — (UpdatedAt, DeviceId); two reads of a record are the same version iff equal.
+    /// Order versions with CompareVersion.</summary>
+    public static (DateTimeOffset UpdatedAt, string DeviceId) EntityVersion(SyncEntity e) => (e.UpdatedAt, e.DeviceId ?? "");
 
     /// <summary>LWW order: UpdatedAt, then DeviceId (ordinal). &gt; 0 when a is newer.</summary>
     public static int CompareVersion(SyncEntity a, SyncEntity b)
@@ -304,6 +321,17 @@ public sealed partial class WafraService
     {
         int added = 0, updated = 0;
         var src = p.Src;
+        // W33: for every incoming rule, the posts known on the side whose version will win (captured before the lists change)
+        var ruleIds = src.Recurring.Select(r => r.Id).ToList();
+        var localPosts = PostedOccurrences(state, ruleIds);
+        var incomingPosts = PostedOccurrences(src, ruleIds);
+        var winnerSide = new Dictionary<string, HashSet<DateOnly>>(StringComparer.Ordinal);
+        foreach (var r in src.Recurring)
+        {
+            var mine = FindAny(state.Recurring, r.Id);
+            var cmp = mine is null ? 1 : CompareVersion(r, mine);
+            winnerSide[r.Id] = (household ? cmp > 0 : cmp >= 0) ? incomingPosts[r.Id] : localPosts[r.Id];
+        }
         MergeList(state.Categories, src.Categories, household, ref added, ref updated);
         MergeList(state.Wallets, src.Wallets, household, ref added, ref updated);
         MergeList(state.Tx, src.Tx, household, ref added, ref updated);
@@ -317,7 +345,7 @@ public sealed partial class WafraService
         MergeList(state.SmsSenders, src.SmsSenders, household, ref added, ref updated);
         MergeList(state.PendingCaptures, src.PendingCaptures, household, ref added, ref updated);
         MergeList(state.CaptureRules, src.CaptureRules, household, ref added, ref updated);
-        ReconcileRecurringCursors(state, src.Recurring.Select(r => r.Id));
+        ReconcileRecurringCursors(state, winnerSide);
         var ls = state.Settings;
         foreach (var m in p.Members)
         {

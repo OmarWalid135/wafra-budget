@@ -24,13 +24,13 @@ namespace Wafra.App.Services;
 /// <para><b>v4 (household sync):</b> normalized tables (one per entity, with UpdatedAt for last-write-wins and a
 /// change log) become worthwhile only when records are synced individually. That is a planned v4 item; the
 /// <c>Version</c> column lets that migration detect and convert this v3 layout.</para>
-/// <para><b>W18 (review 2): revision compare-and-swap.</b> The row carries a persisted <c>rev</c>. Each store
-/// <i>instance</i> remembers the revision it loaded or saved last; <see cref="SaveAsync"/> re-reads the stored revision
-/// inside the write transaction and throws <see cref="StoreConflictException"/> if another writer saved in between
-/// (same contract as the web store's localStorage CAS). The app's UI uses the DI singleton; the Android SMS receiver
-/// uses its own instance (<see cref="CreateSibling"/>) when no UI is alive, so the two can never silently overwrite
-/// each other. sqlite-net pools one locked connection per database file, so the read-compare-write transaction is
-/// atomic across instances.</para>
+/// <para><b>W18/W31: revision compare-and-swap bound to the snapshot.</b> The row carries a persisted <c>rev</c>.
+/// <see cref="LoadAsync"/> returns the state together with the revision it was read at (<see cref="StoreSnapshot"/>), and
+/// <see cref="SaveAsync"/> takes that revision explicitly. Inside the write transaction it re-reads the stored revision and
+/// throws <see cref="StoreConflictException"/> unless the two are equal. The store keeps <b>no</b> mutable "known revision",
+/// so a reload by one caller can never make another caller's stale snapshot pass the check. Revision 0 means "no row".
+/// Rows written before review 2 (rev 0 or NULL) read as revision 1. sqlite-net serializes every transaction on one
+/// locked connection per database file, so read-compare-write is atomic for every writer in the process.</para>
 /// </summary>
 public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDisposable
 {
@@ -41,8 +41,6 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
     private readonly SemaphoreSlim _gate = new(1, 1);
     private SQLiteAsyncConnection? _db;
     private string? _blockedReason; // W03: non-null = writes refused until ResetAsync
-    private bool _loaded;           // W18: LoadAsync ran (a revision is known)
-    private long? _knownRev;        // W18: revision loaded/saved last by THIS instance; null = no row existed
 
     /// <summary>
     /// Raised only by <see cref="RaiseExternalChange"/>: after a headless writer in this process (the Android SMS
@@ -62,19 +60,15 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
 
     public string DatabasePath => _dbPath;
 
-    /// <summary>A second, independent writer on the same database file (own revision tracking). Do not dispose it
-    /// while the main store is in use: sqlite-net shares the pooled connection per file.</summary>
-    public SqliteWafraStore CreateSibling() => new(_dbPath);
-
-    /// <summary>The revision this instance last loaded or saved (null = none / no row). For diagnostics and tests.</summary>
-    public long? KnownRevision => _knownRev;
+    /// <summary>Stored revision as exposed to callers: 0 = no row; legacy rows (rev 0/NULL) count as 1.</summary>
+    private static long Normalize(bool exists, long rev) => exists ? Math.Max(rev, 1) : 0;
 
     /// <summary>
     /// W03: returns null ONLY when no state row exists (first run). A database error, an empty/invalid row, or a
     /// ledger written by a newer app version throws <see cref="InvalidDataException"/> (AppState shows Recovery)
     /// and blocks writes until <see cref="ResetAsync"/>, so onboarding can never overwrite real data.
     /// </summary>
-    public async Task<WafraState?> LoadAsync()
+    public async Task<StoreSnapshot?> LoadAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
@@ -93,9 +87,7 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
             if (row is null)
             {
                 _blockedReason = null;
-                _loaded = true;
-                _knownRev = null;
-                return null; // the ONLY first-run case
+                return null; // the ONLY first-run case (save with expectedRevision 0)
             }
             if (string.IsNullOrWhiteSpace(row.Json)) throw Block("Stored Wafra data is empty.");
 
@@ -109,9 +101,7 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
             if (state is null) throw Block("Stored Wafra data is empty.");
 
             _blockedReason = null;
-            _loaded = true;
-            _knownRev = row.Rev;
-            return state;
+            return new StoreSnapshot(state, Normalize(true, row.Rev));
         }
         finally
         {
@@ -119,9 +109,10 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
         }
     }
 
-    public async Task SaveAsync(WafraState s)
+    public async Task<long> SaveAsync(WafraState s, long expectedRevision)
     {
         ArgumentNullException.ThrowIfNull(s);
+        ArgumentOutOfRangeException.ThrowIfNegative(expectedRevision);
         // Serialize before touching the DB so a serialization bug can never produce a partial write.
         var json = WafraJson.SerializeState(s);
         var row = new StateRow
@@ -138,20 +129,16 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
             if (_blockedReason is not null)
                 throw new StoreReadOnlyException("Saving is blocked until the stored data is recovered or reset: " + _blockedReason);
             var db = await GetDbAsync().ConfigureAwait(false);
-            var checkRevision = _loaded;
-            var expected = _knownRev;
             await db.RunInTransactionAsync(conn =>
             {
-                // W18: compare-and-swap on the persisted revision, inside the same transaction as the write.
+                // W18/W31: compare-and-swap on the persisted revision, inside the same transaction as the write.
                 var exists = conn.ExecuteScalar<int>("SELECT COUNT(*) FROM wafra_state WHERE id = ?", RowId) > 0;
-                var current = exists ? conn.ExecuteScalar<long>("SELECT IFNULL(rev, 0) FROM wafra_state WHERE id = ?", RowId) : 0L;
-                if (checkRevision && (expected is null ? exists : !exists || current != expected.Value))
+                var current = Normalize(exists, exists ? conn.ExecuteScalar<long>("SELECT IFNULL(rev, 0) FROM wafra_state WHERE id = ?", RowId) : 0L);
+                if (current != expectedRevision)
                     throw new StoreConflictException("The data was changed by another writer (for example a bank SMS capture); reload.");
                 row.Rev = current + 1;
                 conn.InsertOrReplace(row);
             }).ConfigureAwait(false);
-            _loaded = true;
-            _knownRev = row.Rev;
         }
         finally
         {
@@ -162,6 +149,7 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
         // (sender IDs only, no message content) instead of loading the whole state for every SMS.
         SmsAllowlistCache.Write(Wafra.Core.WafraService.SmsAllowlist(s));
 #endif
+        return row.Rev;
     }
 
     /// <summary>
@@ -187,9 +175,7 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
                     if (File.Exists(f)) File.Move(f, $"{_dbPath}.corrupt-{stamp}{suffix}");
                 }
             }
-            _blockedReason = null; // next GetDbAsync creates a fresh database
-            _loaded = true;        // the fresh database has no row: the next save must not find one
-            _knownRev = null;
+            _blockedReason = null; // next GetDbAsync creates a fresh database: no row, so the next save expects revision 0
         }
         finally
         {
@@ -245,7 +231,7 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
         [Column("updated_at_utc")]
         public string UpdatedAtUtc { get; set; } = "";
 
-        /// <summary>W18: incremented by every save (0 for rows written before review 2; column added by CreateTable).</summary>
+        /// <summary>W18: incremented by every save (0/NULL for rows written before review 2: read as 1; column added by CreateTable).</summary>
         [Column("rev")]
         public long Rev { get; set; }
     }

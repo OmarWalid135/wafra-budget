@@ -14,6 +14,8 @@ public partial class MainPage : ContentPage
 		router?.Attach(blazorWebView);
 		// Construct the notification service now so its tap handler is subscribed before AppState asks for it.
 		_ = services?.GetService<INotificationService>();
+		// W34: finish an FCM withdrawal that failed or was interrupted earlier (no-op without Firebase).
+		_ = services?.GetService<Wafra.App.Services.FcmBridge>()?.RetryPendingCleanupAsync();
 #if ANDROID || IOS
 		// Cold start from a reminder tap: the plugin records it during launch.
 		var launch = Plugin.LocalNotification.LocalNotificationCenter.LaunchNotificationDetails;

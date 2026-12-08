@@ -23,6 +23,11 @@ public sealed partial class AppState : IDisposable
     private readonly IPlatformServices _platform;
     private readonly IEntitlementService _ent;
     private readonly SemaphoreSlim _saveLock = new(1, 1);
+
+    /// <summary>W31: store revision of the snapshot <see cref="State"/> was installed from (0 = nothing stored yet). Always
+    /// set together with State (same snapshot, inside <see cref="_saveLock"/>), passed to every save as the expected revision,
+    /// and replaced by the revision the store returns. Never taken from the store's own bookkeeping.</summary>
+    private long _rev;
     private Task? _initTask;
 
     public AppState(IWafraStore store, WafraService core, Loc loc, ToastService toast, UiState ui, IPlatformServices platform,
@@ -86,9 +91,16 @@ public sealed partial class AppState : IDisposable
     {
         Today = Core.Clock.Today;
         WafraState? loaded = null;
+        long loadedRev = 0;
+        // W31: load + install State and its revision together, under the save lock
+        await _saveLock.WaitAsync();
         try
         {
-            loaded = await _store.LoadAsync();
+        try
+        {
+            var snap = await _store.LoadAsync();
+            loaded = snap?.State;
+            loadedRev = snap?.Revision ?? 0;
         }
         catch (Exception ex)
         {
@@ -100,18 +112,23 @@ public sealed partial class AppState : IDisposable
         try
         {
             State = WafraService.Migrate(loaded ?? WafraService.DefaultState("ar"));
+            _rev = loadedRev;
         }
         catch (DomainException ex) when (ex.Code == ErrorCodes.NewerVersion)
         {
             // W08: written by a newer app. Never touch or overwrite it: the recovery screen only says "update the app".
             RecoveryError ??= ErrorCodes.NewerVersion;
             State = WafraService.DefaultState(loaded?.Settings?.Lang == "en" ? "en" : "ar");
+            _rev = loadedRev;
         }
         catch (Exception ex)
         {
             RecoveryError ??= string.IsNullOrEmpty(ex.Message) ? "migrate" : ex.Message;
             State = WafraService.DefaultState("ar");
+            _rev = loadedRev;
         }
+        }
+        finally { _saveLock.Release(); }
         if (RecoveryError is null) await VerifyProQuietAsync(State);
         _ui.Month = MonthStart(Today);
         Ready = true;
@@ -179,7 +196,9 @@ public sealed partial class AppState : IDisposable
 
     public async Task<bool> SaveAsync(bool toastOnFail)
     {
-        if (await WriteAsync(State)) { Saved?.Invoke(); return true; }
+        // the revision is captured with the state object NOW: if a reload swaps both while this waits for the lock, the
+        // write is refused as a conflict instead of saving the old object over the newer stored data (W31)
+        if (await WriteAsync(State, _rev)) { Saved?.Invoke(); return true; }
         if (toastOnFail) ShowSaveError();
         return false;
     }
@@ -210,14 +229,22 @@ public sealed partial class AppState : IDisposable
     public async Task ReloadAsync()
     {
         if (!Ready) return;
-        WafraState? loaded;
-        try { loaded = await _store.LoadAsync(); }
-        catch (Exception ex) { RecoveryError = string.IsNullOrEmpty(ex.Message) ? "load" : ex.Message; NotifyChanged(); return; }
-        if (loaded is null) return;
-        try { loaded = WafraService.Migrate(loaded); }
-        catch (DomainException ex) when (ex.Code == ErrorCodes.NewerVersion) { RecoveryError = ErrorCodes.NewerVersion; NotifyChanged(); return; }
-        await VerifyProQuietAsync(loaded);
-        State = loaded;
+        // W31: load + install under the save lock, so no write can interleave and the revision always matches the
+        // snapshot it came from
+        await _saveLock.WaitAsync();
+        try
+        {
+            StoreSnapshot? snap;
+            try { snap = await _store.LoadAsync(); }
+            catch (Exception ex) { RecoveryError = string.IsNullOrEmpty(ex.Message) ? "load" : ex.Message; NotifyChanged(); return; }
+            if (snap?.State is not { } loaded) return;
+            try { loaded = WafraService.Migrate(loaded); }
+            catch (DomainException ex) when (ex.Code == ErrorCodes.NewerVersion) { RecoveryError = ErrorCodes.NewerVersion; NotifyChanged(); return; }
+            await VerifyProQuietAsync(loaded);
+            State = loaded;
+            _rev = snap.Revision;
+        }
+        finally { _saveLock.Release(); }
         _version++;
         LastSaveOk = true;
         LastSaveFailure = null;
@@ -227,12 +254,16 @@ public sealed partial class AppState : IDisposable
 
     private void OnExternalChange() => _ = ReloadAsync();
 
-    private async Task<bool> WriteAsync(WafraState s)
+    /// <summary>Writes <paramref name="s"/> with compare-and-swap on <paramref name="expectedRev"/> (the revision of the
+    /// snapshot s was built from). A reload since then (other revision installed) → refused as a conflict without writing;
+    /// a store conflict → never retried with the same revision (the caller reloads / shows the conflict UX).</summary>
+    private async Task<bool> WriteAsync(WafraState s, long expectedRev)
     {
         await _saveLock.WaitAsync();
         try
         {
-            await _store.SaveAsync(s);
+            if (expectedRev != _rev) throw new StoreConflictException("state reloaded since this change was made");
+            _rev = await _store.SaveAsync(s, expectedRev);
             LastSaveOk = true;
             LastSaveFailure = null;
             return true;
@@ -308,6 +339,7 @@ public sealed partial class AppState : IDisposable
     public async Task<ActResult> OnCopyAsync<T>(Func<WafraState, T> op, Func<T, Task>? onCommitted = null)
     {
         WafraState draft;
+        var baseRev = _rev; // W31: the draft is based on this revision
         try { draft = WafraJson.Clone(State); }
         catch (Exception) { ShowError("err_generic"); return ActResult.Rejected; }
         await VerifyProQuietAsync(draft); // the verified-Pro marker is runtime-only and is not cloned
@@ -317,23 +349,23 @@ public sealed partial class AppState : IDisposable
         catch (FormatException) { ShowError("err_amount"); return ActResult.Rejected; }
         catch (OverflowException) { ShowError("err_amount"); return ActResult.Rejected; }
         catch (Exception) { ShowError("err_generic"); return ActResult.Rejected; } // the live state is untouched
-        return await CommitDraftAsync(draft, onCommitted is null ? null : () => onCommitted(result));
+        return await CommitDraftAsync(draft, onCommitted is null ? null : () => onCommitted(result), baseRev);
     }
 
     /// <summary>Saves <paramref name="draft"/>; on success swaps it in and runs <paramref name="onCommitted"/>. On
     /// failure keeps the live state and offers a Retry bound to this draft.</summary>
-    private async Task<ActResult> CommitDraftAsync(WafraState draft, Func<Task>? onCommitted)
+    private async Task<ActResult> CommitDraftAsync(WafraState draft, Func<Task>? onCommitted, long? baseRev = null)
     {
         var baseVersion = _version;
-        if (await TryCommitAsync(draft, onCommitted)) return ActResult.Saved;
+        if (await TryCommitAsync(draft, onCommitted, baseRev ?? _rev)) return ActResult.Saved;
         ShowDraftSaveError(draft, baseVersion, onCommitted);
         NotifyChanged();
         return ActResult.AppliedNotSaved;
     }
 
-    private async Task<bool> TryCommitAsync(WafraState draft, Func<Task>? onCommitted)
+    private async Task<bool> TryCommitAsync(WafraState draft, Func<Task>? onCommitted, long baseRev)
     {
-        if (!await WriteAsync(draft)) return false;
+        if (!await WriteAsync(draft, baseRev)) return false;
         State = draft;
         _version++;
         Saved?.Invoke();
@@ -352,7 +384,7 @@ public sealed partial class AppState : IDisposable
         {
             // The draft was built from an older state: committing it now would drop the newer edits.
             if (_version != baseVersion) { ShowError("err_retry_stale"); return; }
-            if (!await TryCommitAsync(draft, onCommitted)) ShowDraftSaveError(draft, baseVersion, onCommitted);
+            if (!await TryCommitAsync(draft, onCommitted, _rev)) ShowDraftSaveError(draft, baseVersion, onCommitted);
         }));
     }
 

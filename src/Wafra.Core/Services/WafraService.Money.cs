@@ -379,8 +379,8 @@ public sealed partial class WafraService
             items.Add(new BriefingItem(BriefingKind.Income, Severity.Med, BriefingKeys.IncomeCheck,
                 new Dictionary<string, object?>
                 {
-                    ["name"] = SourceName(state, r), ["amount"] = r.Amount, ["currency"] = c, ["date"] = occ, ["recurringId"] = r.Id,
-                    ["catId"] = r.CatId, ["memberId"] = r.MemberId, ["deepLink"] = "wafra://income/" + r.Id,
+                    ["name"] = SourceName(state, r), ["amount"] = r.Amount, ["currency"] = c, ["date"] = occ, ["occurrence"] = occ.ToIso(),
+                    ["recurringId"] = r.Id, ["catId"] = r.CatId, ["memberId"] = r.MemberId, ["deepLink"] = IncomeCheckLink(r.Id, occ),
                 }, occ));
         bool PostedToday(string? recurringId, DateOnly date, string? created) =>
             !string.IsNullOrEmpty(recurringId) && (date == t0 || IsoDate.LocalDateOfStamp(created) == t0);

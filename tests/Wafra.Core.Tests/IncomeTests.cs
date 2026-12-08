@@ -74,7 +74,7 @@ public sealed class IncomeTests : TestBase
         var due = Assert.Single(WafraService.VariableIncomeDue(s, T));
         Assert.Equal(D("2026-12-05"), due.Occurrence);
         var item = Core.TodayBriefing(s, T, "en").Single(b => b.Kind == BriefingKind.Income);
-        Assert.Equal(("brief_income_check", "income", "Design work", 400m, "wafra://income/" + fl.Id),
+        Assert.Equal(("brief_income_check", "income", "Design work", 400m, "wafra://income/" + fl.Id + "?occurrence=2026-12-05"),
             (item.TitleKey, item.KindKey, item.Params["name"], item.Params["amount"], item.Params["deepLink"]));
 
         var tx = Core.LogVariableIncome(s, fl.Id, 350.5m, D("2026-12-07"));
@@ -93,14 +93,14 @@ public sealed class IncomeTests : TestBase
         var fl = Income(s, 400, RecurrenceFreq.Monthly, day: 10, variable: true, cat: "cat_freelance");
         var p = Core.NotificationPlan(s, new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.FromHours(3)), days: 40).Items;
         Assert.Equal(new[] { "income:" + fl.Id + ":2026-12-10", "income:" + fl.Id + ":2027-01-10" }, p.Select(x => x.Key));
-        Assert.Equal(("income", "notif_income_check_title", "notif_income_check_body", "wafra://income/" + fl.Id, new DateTime(2026, 12, 10, 9, 0, 0)),
+        Assert.Equal(("income", "notif_income_check_title", "notif_income_check_body", "wafra://income/" + fl.Id + "?occurrence=2026-12-10", new DateTime(2026, 12, 10, 9, 0, 0)),
             (p[0].Kind, p[0].TitleKey, p[0].BodyKey, p[0].DeepLink, p[0].FireAt));
 
         n.ReminderTime = new TimeOnly(23, 0); // inside quiet hours → 07:30 next day
         p = Core.NotificationPlan(s, new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.FromHours(3)), days: 14).Items;
         Assert.Equal(new DateTime(2026, 12, 11, 7, 30, 0), Assert.Single(p).FireAt);
 
-        Core.LogVariableIncome(s, fl.Id, 100, D("2026-12-08")); // already received this month → December check dropped
+        Core.LogVariableIncome(s, fl.Id, D("2026-12-10"), 100, D("2026-12-08")); // December's occurrence confirmed early → its check dropped
         Assert.Empty(Core.NotificationPlan(s, new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.FromHours(3)), days: 14).Items);
         n.Income = false;
         Assert.Empty(Core.NotificationPlan(s, new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.FromHours(3)), days: 60).Items);

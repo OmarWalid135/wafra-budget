@@ -253,7 +253,9 @@ else
             BriefingKind.Goal => "goals",
             BriefingKind.Posted => "tx",
             BriefingKind.Budget => "more/budgets",
-            BriefingKind.Income => "more/income" + (it.Params.TryGetValue("recurringId", out var rid) && rid is string id ? "?focus=" + Uri.EscapeDataString(id) : ""),
+            BriefingKind.Income => "more/income" + (it.Params.TryGetValue("recurringId", out var rid) && rid is string id ? "?focus=" + Uri.EscapeDataString(id)
+                + (it.Params.TryGetValue("occurrence", out var ov) && ov is string os && os.Length == 10 ? "&date=" + Uri.EscapeDataString(os)
+                   : it.Params.TryGetValue("date", out var dv) && dv is DateOnly od ? "&date=" + od.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "") : ""),
             _ => null
         };
         if (target is not null) Nav.NavigateTo(target);

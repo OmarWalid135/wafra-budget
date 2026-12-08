@@ -27,11 +27,23 @@ public static class ErrorCodes
         WithdrawExceeds, Wallet, Member, Debt, Overpay, Asset, Loan, Expr, ProRequired, ProCode, Backup, Currency, NewerVersion, Reminder, Capture };
 }
 
-/// <summary>Persistence port, implemented per host (SQLite in MAUI, localStorage in Blazor WASM).</summary>
+/// <summary>A loaded ledger bound to the store revision it was read at (W31). Revision 0 = no stored state.</summary>
+public sealed record StoreSnapshot(WafraState State, long Revision);
+
+/// <summary>
+/// Persistence port, implemented per host (SQLite in MAUI, localStorage in Blazor WASM). W31: the expected revision travels with
+/// the snapshot, never as hidden per-instance store state, so a reload cannot "bless" an older in-memory snapshot.
+/// </summary>
 public interface IWafraStore
 {
-    Task<WafraState?> LoadAsync();
-    Task SaveAsync(WafraState s);
+    /// <summary>The stored ledger and its revision; null = nothing stored. Throws InvalidDataException for unreadable data.</summary>
+    Task<StoreSnapshot?> LoadAsync();
+
+    /// <summary>
+    /// Compare-and-swap: writes only if the stored revision == <paramref name="expectedRevision"/> (0 = nothing may be stored yet),
+    /// else throws StoreConflictException. Returns the new revision (&gt; expectedRevision). StoreReadOnlyException when blocked.
+    /// </summary>
+    Task<long> SaveAsync(WafraState s, long expectedRevision);
 }
 
 /// <summary>Time source (inject a fake in tests).</summary>

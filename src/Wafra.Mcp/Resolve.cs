@@ -253,10 +253,10 @@ public static class Resolve
     }
 
     /// <summary>Open debt by id or person name (several open debts with that person = ambiguous).</summary>
-    public static Debt Debt(WafraState s, string? query)
+    public static Debt Debt(WafraState s, string? query, bool includeClosed = false)
     {
         if (string.IsNullOrWhiteSpace(query)) throw new ToolError("debt is required (id or person name). Call list_debts.");
-        var open = WafraService.OpenDebts(s).ToList();
+        var open = (includeClosed ? WafraService.Live(s.Debts) : WafraService.OpenDebts(s)).ToList();
         return Pick("debt", query, open, d => d.Id, d => new[] { d.Person },
             d => $"{d.Id} ({d.Person}, {(d.Direction == DebtDirection.Lent ? "owes me" : "I owe")} {WafraService.DebtOutstanding(s, d.Id)})", "list_debts");
     }

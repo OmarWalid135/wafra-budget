@@ -181,6 +181,28 @@ jobs:
           if echo "$PLAY$SMS" | grep -Eq "SCHEDULE_EXACT_ALARM|USE_EXACT_ALARM"; then echo "::error::exact-alarm permission found"; exit 1; fi
           echo "Manifest permissions OK."
 
+      # The artifact actually uploaded to Play is an AAB: check ITS manifest too (release verdict, review 3).
+      # No extra tool download: the bundle's base/manifest/AndroidManifest.xml is protobuf, whose strings are stored as
+      # plain UTF-8, so permission names can be listed directly. Sanity check: the scan must find POST_NOTIFICATIONS.
+      - name: Build AAB (Play variant)
+        run: >
+          dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release
+          -p:AndroidPackageFormats=aab
+          -p:ApplicationVersion=${{ github.run_number }}
+          -p:AndroidSdkDirectory="$ANDROID_HOME"
+          -p:JavaSdkDirectory="$JAVA_HOME"
+          -o artifacts/android-play-aab
+
+      - name: Assert Play AAB has no SMS / exact-alarm permission
+        run: |
+          set -euo pipefail
+          AAB=$(ls artifacts/android-play-aab/*-Signed.aab | head -1)
+          PERMS=$(unzip -p "$AAB" base/manifest/AndroidManifest.xml | tr -c '[:print:]' '\n' | grep -o 'android\.permission\.[A-Z_]*' | sort -u)
+          echo "$PERMS"
+          echo "$PERMS" | grep -qx "android.permission.POST_NOTIFICATIONS" || { echo "::error::manifest scan failed (POST_NOTIFICATIONS not found)"; exit 1; }
+          if echo "$PERMS" | grep -Eq "SMS|MMS|WAP_PUSH|EXACT_ALARM"; then echo "::error::Play AAB declares a restricted permission"; exit 1; fi
+          echo "Play AAB permissions OK."
+
       - name: Remove Firebase config from the workspace
         if: always()
         run: rm -f src/Wafra.App/Platforms/Android/google-services.json
@@ -188,7 +210,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: wafra-android-play
-          path: artifacts/android-play/*-Signed.apk
+          path: |
+            artifacts/android-play/*-Signed.apk
+            artifacts/android-play-aab/*-Signed.aab
           if-no-files-found: error
           retention-days: 30
 

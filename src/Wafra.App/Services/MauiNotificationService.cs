@@ -134,10 +134,11 @@ public sealed class MauiNotificationService : Wafra.UI.Services.INotificationSer
                 }
             }
 
-            // Layer 2: announcements topic only after opt-in (permission granted AND reminders enabled = non-empty plan
-            // or explicit opt-in). An empty plan with permission still keeps the topic; master-off passes an empty plan
-            // and lang "" to unsubscribe.
-            await _fcm.SyncTopicAsync(permitted && !string.IsNullOrEmpty(lang) ? lang : null);
+            // Layer 2 (binding contract): opted in = OS permission granted AND notifications enabled in Wafra, which Core
+            // signals with a non-empty plan (Settings → Notifications off yields an empty plan). Anything else withdraws:
+            // unsubscribe, auto-init off, token deleted (FcmBridge, W23/W29/W34).
+            var optedIn = permitted && items.Count > 0 && !string.IsNullOrEmpty(lang);
+            await _fcm.SyncTopicAsync(optedIn ? lang : null);
         }
         catch (Exception ex)
         {
