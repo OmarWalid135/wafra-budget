@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.JSInterop;
 using Wafra.UI.Components;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -685,9 +687,23 @@ public class IncomeTests : TestContext
         cut.Find(".income-toggle").Click();
         cut.WaitForAssertion(() => Assert.Contains("income-breakdown", cut.Markup));
         Assert.Contains("Design work", cut.Find(".income-breakdown").TextContent);
+        // salary set up today with payday 1 has not started yet: "starts <date>" instead of "0 / 650"
+        var salary = WafraService.IncomeBySource(app.State, app.Today).First(x => x.RecurringId == "rec_setup_salary");
+        if (salary.StartsOn is DateOnly so && so > app.Today)
+            Assert.Contains("starts", cut.Find(".income-breakdown").TextContent);
         cut.Find(".income-yes").Click();
         cut.WaitForAssertion(() => Assert.DoesNotContain("Did you receive Design work?", cut.Markup));
         Assert.Contains(app.State.Tx, t => !t.Deleted && t.RecurringId == _freelanceId && t.Amount == 300m && t.Type == TxType.Income);
+        // a check-in is a manual entry: no "Automatic" label (only Source "recurring" gets it)
+        Services.GetRequiredService<NavigationManager>().NavigateTo("tx");
+        cut.WaitForAssertion(() => Assert.Contains("Design work", cut.Markup));
+        Assert.DoesNotContain("Automatic", cut.Find(".tx-row").TextContent);
+        cut.InvokeAsync(() => app.ActAsync(st => app.Core.AddTx(st, new TxInput
+        {
+            Type = TxType.Income, Amount = 650m, CatId = "cat_salary", WalletId = "w_bank", RecurringId = "rec_setup_salary",
+            Source = TxSources.Recurring, Date = app.Today,
+        }))).Wait();
+        cut.WaitForAssertion(() => Assert.Contains("Automatic", cut.Markup));
     }
 
     [Fact]
@@ -751,6 +767,56 @@ public class IncomeTests : TestContext
         var brief = app.Core.TodayBriefing(app.State, app.Today, "en").FirstOrDefault(b => b.Kind == BriefingKind.Income);
         if (brief is not null) Assert.DoesNotContain("{", app.BriefText(brief));
         Assert.Contains("3+", new Loc { Lang = "en" }["pro_desc"]);
+    }
+}
+
+public class WafraJsTests
+{
+    private sealed class ThrowingJs(Exception ex) : IJSRuntime
+    {
+        public int Calls;
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) { Calls++; throw ex; }
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) { Calls++; throw ex; }
+    }
+
+    private sealed class ListLogger : ILogger<WafraJs>
+    {
+        public List<(LogLevel Level, string Msg)> Entries = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception)));
+    }
+
+    [Fact]
+    public async Task BrokenModuleIsLoggedOnceNotSwallowed()
+    {
+        var log = new ListLogger();
+        var err = new StringWriter();
+        var old = Console.Error;
+        Console.SetError(err);
+        try
+        {
+            var js = new WafraJs(new ThrowingJs(new JSException("SyntaxError: Duplicate export of 'focusEl'")), log);
+            Assert.Null(await js.GetAsync());
+            Assert.Null(await js.GetAsync()); // cached, not re-imported
+            js.Report(new JSException("again"), "amountKeys");
+        }
+        finally { Console.SetError(old); }
+        Assert.Single(log.Entries, e => e.Level == LogLevel.Error);
+        Assert.Contains("Duplicate export", err.ToString());
+    }
+
+    [Fact]
+    public async Task PrerenderIsNotAnError()
+    {
+        var log = new ListLogger();
+        var rt = new ThrowingJs(new InvalidOperationException("JavaScript interop calls cannot be issued at this time"));
+        var js = new WafraJs(rt, log);
+        Assert.Null(await js.GetAsync());
+        Assert.Null(await js.GetAsync());
+        Assert.Equal(2, rt.Calls); // retried later
+        Assert.Empty(log.Entries);
     }
 }
 

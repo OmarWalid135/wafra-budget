@@ -371,7 +371,11 @@ public sealed partial class WafraService
         r.Note = note; r.RemainingCount = remaining; r.LoanId = loanId; r.PausedReason = null; r.Active = remaining != 0;
         if (memberId is not null) r.MemberId = MemberOrDefault(state, memberId);
         if (Find(state.Settings.Members, r.MemberId) is null) r.MemberId = state.Settings.CurrentMemberId;
-        if (restart) r.NextDate = FirstOccurrence(freq, day, t0, anchor);
+        if (restart)
+        {
+            r.NextDate = FirstOccurrence(freq, day, t0, anchor);
+            if (r.StartsOn is null || r.StartsOn > t0) r.StartsOn = r.NextDate; // not started yet → starts on the new schedule
+        }
         Touch(state, r);
         return r;
     }
@@ -584,7 +588,7 @@ public sealed partial class WafraService
 
         if (n.Income)
             foreach (var r in IncomeSources(state).Where(r => r.Active && r.Variable))
-                foreach (var d in Occurrences(r, today, lastDay))
+                foreach (var d in Occurrences(r, r.StartsOn is DateOnly so && so > today ? so : today, lastDay))
                 {
                     if (VariableIncomeReceived(state, r, d)) continue;
                     Add("income:" + r.Id + ":" + d.ToIso(), At(d, rt), "income", NotificationKeys.IncomeCheckTitle, NotificationKeys.IncomeCheckBody,

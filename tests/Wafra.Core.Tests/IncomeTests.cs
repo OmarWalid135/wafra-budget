@@ -177,6 +177,57 @@ public sealed class IncomeTests : TestBase
         Assert.DoesNotContain(WafraService.IncomeBySource(s, T), r => r.RecurringId == wk.Id && r.Expected > 0);
     }
 
+    [Fact]
+    public void CheckInsAreNotReportedAsAutoPosted()
+    {
+        var s = Fresh();
+        var fl = Income(s, 400, RecurrenceFreq.Monthly, day: 5, variable: true, cat: "cat_freelance", note: "Design work");
+        var salary = Income(s, 500, RecurrenceFreq.Monthly, day: 8, start: T);
+        Core.LogVariableIncome(s, fl.Id, 300, T);
+        Assert.Equal(TxSources.Manual, s.Tx.Single(t => t.RecurringId == fl.Id).Source);
+        Assert.DoesNotContain(Core.TodayBriefing(s, T), b => b.TitleKey == BriefingKeys.Posted);
+
+        Core.PostDueRecurring(s, T); // a real auto-post today still shows, alone
+        var posted = Core.TodayBriefing(s, T, "en").Single(b => b.TitleKey == BriefingKeys.Posted);
+        Assert.Equal(new[] { "Salary" }, (List<string>)posted.Params["names"]!);
+        Assert.Equal(salary.Id, s.Tx.Single(t => t.Source == TxSources.Recurring).RecurringId);
+    }
+
+    [Fact]
+    public void OccurrencesBeforeTheStartAreNotExpected()
+    {
+        // CEO demo: salary payday 1 set up on Dec 9 → December expects nothing, January expects 650
+        Clock.Today = D("2026-12-09");
+        var s = Fresh();
+        var sal = Core.ApplySetupIncome(s, 650, 1, "w_bank")!;
+        Assert.Equal(D("2027-01-01"), sal.StartsOn);
+        var dec = Assert.Single(WafraService.IncomeBySource(s, D("2026-12-09")));
+        Assert.Equal((0m, 0m, 0, (DateOnly?)D("2027-01-01")), (dec.Expected, dec.Received, dec.Occurrences, dec.StartsOn));
+        Assert.Equal(0m, WafraService.ExpectedMonthlyIncome(s, D("2026-12-09")));
+        var jan = Assert.Single(WafraService.IncomeBySource(s, D("2027-01-15")));
+        Assert.Equal((650m, 1, (DateOnly?)null), (jan.Expected, jan.Occurrences, jan.StartsOn));
+
+        // still not started → a new payday moves the start
+        Core.ApplySetupIncome(s, 650, 25, "w_bank");
+        Assert.Equal(D("2026-12-25"), sal.StartsOn);
+        Assert.Equal(650m, WafraService.ExpectedMonthlyIncome(s, D("2026-12-09")));
+
+        // biweekly from mid-month counts only its own occurrences; a variable source created after its day is not "due" yet
+        var bw = Income(s, 300, RecurrenceFreq.Biweekly, anchor: D("2026-12-18"), start: D("2026-12-09"));
+        Assert.Equal((300m, 1), WafraService.IncomeBySource(s, D("2026-12-09")).Where(r => r.RecurringId == bw.Id).Select(r => (r.Expected, r.Occurrences)).Single());
+        var fl = Income(s, 400, RecurrenceFreq.Monthly, day: 5, variable: true, cat: "cat_freelance", start: D("2026-12-09"));
+        Assert.Equal(D("2027-01-05"), fl.StartsOn);
+        Assert.Empty(WafraService.VariableIncomeDue(s, D("2026-12-09")));
+        Assert.Equal(0m, WafraService.IncomeBySource(s, D("2026-12-09")).Single(r => r.RecurringId == fl.Id).Expected);
+        Assert.Single(WafraService.VariableIncomeDue(s, D("2027-01-06")));
+
+        // legacy rules (no StartsOn) keep counting the whole month; round-trip keeps the field
+        var back = WafraService.Migrate(WafraJson.DeserializeState(Snap(s)));
+        Assert.Equal(D("2026-12-25"), back.Recurring.Single(r => r.Id == sal.Id).StartsOn);
+        sal.StartsOn = null;
+        Assert.Null(WafraService.IncomeBySource(s, D("2026-12-09")).Single(r => r.RecurringId == sal.Id).StartsOn);
+    }
+
     // ================================================================ safe to spend (CEO day-one scenario)
     private WafraState DayOne()
     {

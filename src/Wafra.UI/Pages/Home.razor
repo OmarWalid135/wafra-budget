@@ -129,7 +129,14 @@ else
         {
             <div class="kv">
                 <span>@x.Name@(x.Variable ? " · " + L["income_variable_tag"] : "")</span>
-                <span><Amt Value="x.Received" Class="pos" />@if (x.Expected > 0){<span class="muted small"> / @L.Money(x.Expected)</span>}</span>
+                @if (App.NotStartedYet(x) is DateOnly startsOn)
+                {
+                    <span class="muted small income-starts">@L.T("income_starts", ("d", L.DateShort(startsOn)))</span>
+                }
+                else
+                {
+                    <span><Amt Value="x.Received" Class="pos" />@if (x.Expected > 0){<span class="muted small"> / @L.Money(x.Expected)</span>}</span>
+                }
             </div>
         }
         <button type="button" class="link-btn" @onclick='() => Nav.NavigateTo("more/income")'>@L["income_manage"]</button>

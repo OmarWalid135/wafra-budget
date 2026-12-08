@@ -18,7 +18,12 @@ public sealed record MonthSummary(DateOnly From, DateOnly To, decimal Income, de
 /// Expected: fixed = Amount × occurrences in the month; variable = Amount (expected per month); unlinked = 0.
 /// </summary>
 public sealed record IncomeSourceRow(string? RecurringId, string Name, string? CatId, string? MemberId, RecurrenceFreq? Freq,
-    bool Variable, decimal Expected, decimal Received, int Occurrences);
+    bool Variable, decimal Expected, decimal Received, int Occurrences)
+{
+    /// <summary>The source's first occurrence when it falls after the month's first day (e.g. a salary set up on Dec 9 with payday 1 →
+    /// 2027-01-01, so the UI can say "starts 1 Jan"); null otherwise. Occurrences before it are not counted as expected.</summary>
+    public DateOnly? StartsOn { get; init; }
+}
 
 /// <summary>Setup wizard income row. CatKey: salary | freelance | rental | business | allowance | side | gift | other, or a category id.
 /// Day: monthly 1–31; weekly/biweekly 0 = Sunday … 6 = Saturday. Variable: Amount = expected per month.</summary>

@@ -283,6 +283,9 @@ public sealed class Recurring : SyncEntity
     public string? LoanId { get; set; }
     /// <summary>Biweekly (required) / weekly (optional): a date the schedule passes through; occurrences are Anchor ± 14·k.</summary>
     public DateOnly? Anchor { get; set; }
+    /// <summary>First scheduled occurrence (set on creation; moved while the rule has not started yet). Occurrences before it are not
+    /// "expected" (IncomeBySource, variable-income checks). null for rules created before v4.</summary>
+    public DateOnly? StartsOn { get; set; }
     /// <summary>Variable/irregular income (freelance…): Amount = expected per month; never auto-posted. On each occurrence the
     /// briefing/notifications ask "did you receive it?" and WafraService.LogVariableIncome records the actual amount.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Variable { get; set; }

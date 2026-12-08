@@ -7,7 +7,7 @@
 @inject UiState Ui
 @inject Loc L
 @inject NavigationManager Nav
-@inject IJSRuntime JS
+@inject WafraJs Js
 
 @if (Ui.TourActive)
 {
@@ -83,10 +83,10 @@
         _measure = false;
         try
         {
-            _js ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Wafra.UI/js/wafra.js");
-            _rect = await _js.InvokeAsync<Rect?>("rectOf", Steps[_i].Selector);
+            _js ??= await Js.GetAsync();
+            _rect = _js is null ? null : await _js.InvokeAsync<Rect?>("rectOf", Steps[_i].Selector);
         }
-        catch (Exception) { _rect = null; }
+        catch (Exception ex) { Js.Report(ex, "rectOf"); _rect = null; }
         StateHasChanged();
     }
 
@@ -127,6 +127,5 @@
     public async ValueTask DisposeAsync()
     {
         Ui.Changed -= OnUi;
-        if (_js is not null) { try { await _js.DisposeAsync(); } catch { /* gone */ } }
     }
 }

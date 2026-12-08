@@ -24,6 +24,11 @@ public sealed partial class AppState
         return Math.Round(r.Amount / n, _loc.Decimals, MidpointRounding.ToZero);
     }
 
+    /// <summary>The start date when a source has not started yet (StartsOn after today, nothing received): show
+    /// "starts 1 Jan" instead of "0 / 650".</summary>
+    public DateOnly? NotStartedYet(IncomeSourceRow row) =>
+        row.StartsOn is DateOnly so && so > Today && row.Received == 0 ? so : null;
+
     private readonly HashSet<string> _incomeSnoozed = new();
 
     /// <summary>"Not yet": hides the check-in for this occurrence until the app restarts (the reminder still fires).</summary>

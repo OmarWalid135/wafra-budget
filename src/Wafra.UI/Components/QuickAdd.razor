@@ -6,7 +6,7 @@
 @inject UiState Ui
 @inject Loc L
 @inject IPlatformServices Platform
-@inject IJSRuntime JS
+@inject WafraJs Js
 
 @if (_open)
 {
@@ -523,10 +523,10 @@
     {
         try
         {
-            _js ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Wafra.UI/js/wafra.js");
-            await _js.InvokeVoidAsync("shake", _display);
+            _js ??= await Js.GetAsync();
+            if (_js is not null) await _js.InvokeVoidAsync("shake", _display);
         }
-        catch { /* optional */ }
+        catch (Exception ex) { Js.Report(ex, "shake"); }
     }
 
     private async Task OnHardwareKey(string key)
@@ -645,6 +645,5 @@
         Ui.HardwareKey -= OnHardwareKey;
         App.Saved -= OnAppSaved;
         if (_open) Ui.SetKeypadOpen(false);
-        if (_js is not null) { try { await _js.DisposeAsync(); } catch { /* gone */ } }
     }
 }

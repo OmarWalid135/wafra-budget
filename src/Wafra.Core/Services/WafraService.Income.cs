@@ -76,10 +76,11 @@ public sealed partial class WafraService
         {
             var got = received.GetValueOrDefault(r.Id);
             if (!r.Active && got == 0) continue;
-            var occ = Occurrences(r, from, to).Count();
-            long exp = !r.Active ? 0 : r.Variable ? Money.ToMinor(r.Amount, c) : Money.ToMinor(r.Amount, c) * occ;
+            var start = r.StartsOn is DateOnly so && so > from ? so : from;
+            var occ = Occurrences(r, start, to).Count();
+            long exp = !r.Active || occ == 0 ? 0 : r.Variable ? Money.ToMinor(r.Amount, c) : Money.ToMinor(r.Amount, c) * occ;
             rows.Add((new IncomeSourceRow(r.Id, SourceName(s, r), r.CatId, r.MemberId, r.Freq, r.Variable, Money.FromMinor(exp, c),
-                Money.FromMinor(got, c), occ), exp));
+                Money.FromMinor(got, c), occ) { StartsOn = r.StartsOn is DateOnly st && st > from ? st : null }, exp));
         }
         var result = rows.OrderByDescending(x => x.Exp).ThenBy(x => x.Row.RecurringId, StringComparer.Ordinal).Select(x => x.Row).ToList();
         result.AddRange(unlinkedOrder.OrderByDescending(k => unlinked[k]).ThenBy(k => k.Item1, StringComparer.Ordinal)
@@ -112,7 +113,8 @@ public sealed partial class WafraService
         var due = new List<(Recurring, DateOnly)>();
         foreach (var r in IncomeSources(s).Where(r => r.Active && r.Variable))
         {
-            var last = Occurrences(r, today.AddDays(-35), today).Select(d => (DateOnly?)d).LastOrDefault();
+            var from = r.StartsOn is DateOnly so && so > today.AddDays(-35) ? so : today.AddDays(-35);
+            var last = Occurrences(r, from, today).Select(d => (DateOnly?)d).LastOrDefault();
             if (last is DateOnly d && !VariableIncomeReceived(s, r, d)) due.Add((r, d));
         }
         return due;

@@ -392,7 +392,7 @@ public sealed partial class WafraService
             ruleCount[rid]++;
         }
         foreach (var t in Live(state.Tx))
-            if (PostedToday(t.RecurringId, t.Date, t.Created)) Posted(t.RecurringId!, string.IsNullOrEmpty(t.Note) ? CategoryName(state, t.CatId, l) : t.Note);
+            if (t.Source != TxSources.Manual && PostedToday(t.RecurringId, t.Date, t.Created)) Posted(t.RecurringId!, string.IsNullOrEmpty(t.Note) ? CategoryName(state, t.CatId, l) : t.Note);
         foreach (var t in Live(state.GoalTx))
             if (PostedToday(t.RecurringId, t.Date, t.Created)) Posted(t.RecurringId!, Find(state.Goals, t.GoalId)?.Name ?? t.Note ?? "");
         if (ruleOrder.Count > 0)

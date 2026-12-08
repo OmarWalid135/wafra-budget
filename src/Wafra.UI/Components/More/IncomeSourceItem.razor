@@ -11,6 +11,7 @@
     if (x.Variable) subs.Add(L["income_variable_tag"]);
     if (App.Members.Count > 1 && !string.IsNullOrEmpty(x.MemberId)) subs.Add(App.MemberName(x.MemberId));
     if (r is { Active: false }) subs.Add(L["income_paused"]);
+    var startsOn = App.NotStartedYet(x);
     var pct = x.Expected > 0 ? Math.Min(100m, x.Received * 100m / x.Expected) : (x.Received > 0 ? 100m : 0m);
 }
 <div class="rec-row income-row @(r is { Active: false } ? "inactive" : "") @(Focused ? "focused" : "")" data-id="@x.RecurringId">
@@ -21,14 +22,21 @@
             <span class="tx-sub">@string.Join(" · ", subs)</span>
         </span>
         <span class="income-amounts">
+            @if (startsOn is DateOnly so)
+            {
+                <span class="tx-sub income-starts">@L.T("income_starts", ("d", L.DateShort(so)))</span>
+            }
+            else
+            {
             <Amt Value="x.Received" Class="tx-amt pos" />
-            @if (x.Expected > 0)
+            }
+            @if (startsOn is null && x.Expected > 0)
             {
                 <span class="tx-sub">@L.T("income_of_expected", ("x", L.Money(x.Expected)))</span>
             }
         </span>
     </button>
-    @if (x.Expected > 0)
+    @if (startsOn is null && x.Expected > 0)
     {
         <Bar Pct="pct" />
     }

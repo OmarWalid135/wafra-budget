@@ -12,7 +12,9 @@
     if (ShowDate) subs.Add(L.DateShort(x.Date));
     if (!isTransfer && App.State.Wallets.Count > 1 && !string.IsNullOrEmpty(x.WalletId)) subs.Add(App.WalletName(x.WalletId));
     if (App.Members.Count > 1 && !string.IsNullOrEmpty(x.MemberId)) subs.Add(App.MemberName(x.MemberId));
-    if (!string.IsNullOrEmpty(x.RecurringId)) subs.Add(L["auto_tag"]);
+    // "Automatic" only for posts made by a recurring rule; a variable-income check-in (Source manual, RecurringId set) or an
+    // SMS capture is not automatic. Data from before v4 has no Source: a RecurringId then means an automatic post.
+    if (x.Source == TxSources.Recurring || (x.Source is null && !string.IsNullOrEmpty(x.RecurringId))) subs.Add(L["auto_tag"]);
 }
 <button type="button" class="tx-row @(isTransfer ? "is-transfer" : "")" @onclick="() => Ui.OpenKeypad(x.Id)">
     <span class="cat-ico" aria-hidden="true">@(isTransfer ? "🔁" : c?.Icon ?? "📦")</span>

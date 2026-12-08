@@ -127,3 +127,12 @@ bdi.num { direction: ltr; }
 .income-row.focused, .income-check.focused { box-shadow: inset 0 0 0 2px var(--primary); border-radius: 12px; }
 .income-check .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .wz-income { margin-block: 8px; }
+
+/* Wizard footer (Back / Skip / Next) stays visible on tall steps (income with several sources), above the home indicator. */
+.setup-wizard .ob-nav {
+  position: sticky; bottom: 0; z-index: 2;
+  margin-inline: calc(-20px - var(--sal)) calc(-20px - var(--sar)); margin-block-end: calc(-24px - var(--sab));
+  padding: 10px calc(20px + var(--sar)) calc(12px + var(--sab)) calc(20px + var(--sal));
+  background: var(--bg);
+  box-shadow: 0 -8px 16px -12px rgb(0 0 0 / .25);
+}

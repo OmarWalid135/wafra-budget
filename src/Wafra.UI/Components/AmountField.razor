@@ -2,7 +2,7 @@
    Value is a plain invariant number string ("1250.5"; "-20" when AllowNegative). Respects the currency's decimals. *@
 @inject Loc L
 @inject IPlatformServices Platform
-@inject IJSRuntime JS
+@inject WafraJs Js
 @implements IAsyncDisposable
 
 @* keydown is handled by wafra.js amountKeys on this wrapper (digits, Arabic digits, '.', '٫', Backspace, Enter, Escape) *@
@@ -59,7 +59,8 @@
         {
             if (firstRender)
             {
-                _js = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Wafra.UI/js/wafra.js");
+                _js = await Js.GetAsync();
+                if (_js is null) return;
                 _ref = DotNetObjectReference.Create(this);
                 await _js.InvokeVoidAsync("amountKeys", _el, _ref);
                 if (_active) _focusPending = true;
@@ -70,7 +71,8 @@
                 await _js.InvokeVoidAsync("focusEl", _btn); // so typed keys reach this field
             }
         }
-        catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException or TaskCanceledException or NotSupportedException) { /* prerender / no JS */ }
+        catch (Exception ex) when (ex is not InvalidOperationException) { Js.Report(ex, "amountKeys"); } // logged once, never silent
+        catch (InvalidOperationException) { /* prerender: no JS yet */ }
     }
 
     /// <summary>Hardware keyboard (from wafra.js): digits open the pad if closed; Enter = Done; Escape = close.</summary>
@@ -99,7 +101,7 @@
 
     public async ValueTask DisposeAsync()
     {
-        try { if (_js is not null) { await _js.InvokeVoidAsync("amountKeysOff", _el); await _js.DisposeAsync(); } }
+        try { if (_js is not null) { await _js.InvokeVoidAsync("amountKeysOff", _el); } }
         catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException or TaskCanceledException or ObjectDisposedException) { }
         _ref?.Dispose();
     }

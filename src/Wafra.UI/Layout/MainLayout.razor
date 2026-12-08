@@ -4,7 +4,7 @@
 @inject Loc L
 @inject UiState Ui
 @inject NavigationManager Nav
-@inject IJSRuntime JS
+@inject WafraJs Js
 
 @* The cascading "lang|currency|revision" key makes every component (WafraComponentBase) re-render after a language /
    currency switch AND after every state change (otherwise parameterless pages and children with unchanged parameters
@@ -122,14 +122,18 @@
         {
             try
             {
-                _js = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Wafra.UI/js/wafra.js");
-                _ref = DotNetObjectReference.Create(this);
-                await _js.InvokeVoidAsync("registerKeys", _ref);
-                await _js.InvokeVoidAsync("registerResume", _ref);
+                _js = await Js.GetAsync();
+                if (_js is not null)
+                {
+                    _ref = DotNetObjectReference.Create(this);
+                    await _js.InvokeVoidAsync("registerKeys", _ref);
+                    await _js.InvokeVoidAsync("registerResume", _ref);
+                }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                _js = null; // JS helpers are optional (keyboard + resume hook only)
+                Js.Report(ex, "registerKeys/registerResume"); // optional helpers, but never fail silently
+                _js = null;
             }
         }
         await SyncJsAsync();
@@ -214,7 +218,7 @@
         Nav.LocationChanged -= OnLocationChanged;
         if (_js is not null)
         {
-            try { await _js.InvokeVoidAsync("unregisterKeys"); await _js.DisposeAsync(); } catch { /* circuit gone */ }
+            try { await _js.InvokeVoidAsync("unregisterKeys"); } catch { /* circuit gone */ } // the module itself is owned by WafraJs
         }
         _ref?.Dispose();
     }

@@ -32,6 +32,7 @@ public static class WafraUIServiceCollectionExtensions
         // v4: hosts register their own INotificationService (MAUI local notifications / web Notification API); default = no-op.
         services.TryAddScoped<INotificationService, NoOpNotificationService>();
         services.TryAddScoped<ISmsCaptureService, NoOpSmsCaptureService>();
+        services.TryAddScoped<WafraJs>();
         services.TryAddScoped<AppState>();
         return services;
     }

@@ -588,7 +588,8 @@ eq(Core.toMinor(dnw.total, C), mm(dnw.wallets) + mm(dnw.assets) + mm(dnw.goals) 
 eq(dnw.assets, Core.round(30 * demo.settings.goldPrices[21] + 60000, C), 'netWorth.assets = gold + apartment');
 eq([dnw.receivables, dnw.payables], [50, 20], 'netWorth receivables/payables');
 var dbr = Core.todayBriefing(demo, TODAY, 'ar');
-ok(dbr.length === 5 && dbr.some(function (b) { return b.kind === 'debt'; }), 'demo briefing has 5 items incl. Ahmad');
+// 'posted' depends on the wall clock (tx.created vs the fixed TODAY), so it's excluded to keep the test date-independent.
+ok(dbr.filter(function (b) { return b.kind !== 'posted'; }).length === 4 && dbr.some(function (b) { return b.kind === 'debt'; }), 'demo briefing has 4 non-posted items incl. Ahmad');
 var dms = Core.monthSummary(demo, '2026-11-15');
 ok(dms.daily.spent > 0 && dms.monthly.spent >= 250 + 180 + 25 && dms.byMember.length === 2, 'demo month: daily/monthly split and both members');
 ok(dms.income === 1130, 'demo month income 650 + 480');

@@ -85,6 +85,7 @@ public sealed partial class WafraService
             NextDate = FirstOccurrence(input.Freq!.Value, day, start, anchor), RemainingCount = CheckCount(input.RemainingCount), Active = true,
             Anchor = anchor, Variable = input.Variable,
         };
+        r.StartsOn = r.NextDate;
         if (kind == RecurringKind.Goal)
         {
             var g = Find(state.Goals, input.GoalId) ?? throw Fail(ErrorCodes.Goal);
@@ -136,7 +137,11 @@ public sealed partial class WafraService
         r.RemainingCount = remaining; r.Type = type; r.CatId = catId; r.MemberId = memberId; r.Anchor = anchor; r.Variable = variable;
         if (active) r.PausedReason = null;
         if (r.RemainingCount == 0) r.Active = false;
-        if (reschedule) r.NextDate = FirstOccurrence(r.Freq, r.Day, today ?? Today, r.Anchor);
+        if (reschedule)
+        {
+            r.NextDate = FirstOccurrence(r.Freq, r.Day, today ?? Today, r.Anchor);
+            if (r.StartsOn is DateOnly so && so > (today ?? Today)) r.StartsOn = r.NextDate; // not started yet → starts on the new schedule
+        }
         Touch(state, r);
         return r;
     }
