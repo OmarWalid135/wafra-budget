@@ -390,11 +390,11 @@ public sealed class Review2Tests : TestBase
         var last = Core.AddRecurring(s, new RecurringInput { Type = TxType.Income, CatId = "cat_allowance", Amount = 200, Freq = RecurrenceFreq.Monthly, Day = 1,
             StartDate = D("2026-12-01"), RemainingCount = 1 }, D("2026-12-01"));
         // its only remaining occurrence (Dec 1) is an unposted backlog → no future payday from this source
-        Assert.Equal(new[] { D("2026-12-01") }, WafraService.PendingOccurrences(last));
+        Assert.Equal(new[] { D("2026-12-01") }, WafraService.PendingOccurrences(s, last));
         Assert.Equal(("month", (DateOnly?)null), (WafraService.SafeToSpend(s, T).Basis, WafraService.SafeToSpend(s, T).NextIncome));
         Core.PostDueRecurring(s, T);
         Assert.False(last.Active);
-        Assert.Empty(WafraService.PendingOccurrences(last));
+        Assert.Empty(WafraService.PendingOccurrences(s, last));
         Assert.Equal("month", WafraService.SafeToSpend(s, T).Basis);
 
         // a finite bill is reserved only for its remaining occurrences

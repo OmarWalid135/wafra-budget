@@ -374,7 +374,7 @@ public sealed partial class WafraService
         var p = ReadPayload(state, json);
         var draft = WafraJson.Clone(state);
         var res = MergeInto(draft, p, household);
-        ReconcileVariableConfirmations(draft, Clock.Now); // W40: one live confirmation per (variable rule, occurrence)
+        ReconcileVariableConfirmations(draft); // W40/W43: one live confirmation per (variable rule, occurrence), deterministic version
         try
         {
             NetWorth(draft);

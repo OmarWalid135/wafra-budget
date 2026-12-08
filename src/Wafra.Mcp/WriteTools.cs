@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.ComponentModel;
 using System.Security.Cryptography;
 using System.Text;
@@ -336,7 +337,7 @@ public sealed class WriteTools(LedgerStore ledger)
         }));
 
     /// <summary>W21: why a record can't be reverted (empty = safe): changed since the MCP's last write of it, gone, dependants, budget edited.</summary>
-    private static IEnumerable<string> Conflicts(WafraState s, McpJournal j, JournalEntry entry, JournalRecord r)
+    private IEnumerable<string> Conflicts(WafraState s, McpJournal j, JournalEntry entry, JournalRecord r)
     {
         var e = LedgerStore.Entity(s, r.Kind, r.Id);
         if (e is null) { yield return $"{r.Kind} {r.Id} no longer exists in the ledger"; yield break; }
@@ -344,9 +345,12 @@ public sealed class WriteTools(LedgerStore ledger)
         if (r.Kind == "categoryBudget" && entry.Set is decimal set && ((Category)e).Budget != set)
             yield return $"category {r.Id} budget is now {Money.Format(((Category)e).Budget, WafraService.Cur(s))}, not the {Money.Format(set, WafraService.Cur(s))} the MCP set";
         // W21: full sync version (UpdatedAt, DeviceId), for budgets too (changed away and back is still a later user decision).
-        // Records journaled before review 3 have no device: compare UpdatedAt only for those.
         var known = LedgerStore.LastKnownVersion(j, r.Kind, r.Id) ?? r;
-        if (e.UpdatedAt.UtcTicks != known.Version || (!string.IsNullOrEmpty(known.Device) && !string.Equals(e.DeviceId ?? "", known.Device, StringComparison.Ordinal)))
+        if (string.IsNullOrEmpty(known.Device))
+        {
+            foreach (var c in LegacyConflicts(s, entry, r, e, known)) yield return c;
+        }
+        else if (e.UpdatedAt.UtcTicks != known.Version || !string.Equals(e.DeviceId ?? "", known.Device, StringComparison.Ordinal))
             yield return $"{r.Kind} {r.Id} was edited after the MCP wrote it (last change {IsoDate.Stamp(e.UpdatedAt)} by device {Dev(e)})";
         if (r.Kind == "debt")
             foreach (var p in WafraService.Live(s.DebtPayments).Where(p => p.DebtId == r.Id))
@@ -371,6 +375,70 @@ public sealed class WriteTools(LedgerStore ledger)
 
     private static bool IsAll(string? amount) => Resolve.Norm(amount) is "all" or "full" or "كامل" or "كل" or "الكل";
     private static bool IsZero(string? amount) => Money.NormalizeDigits(amount ?? "").Trim() is "0" or "0.0" or "0.00" or "0.000";
+
+    // ---------------------------------------------------------------- W21 (review 5): versions recorded before device tracking
+
+    private const string Predates = "predates device tracking (written by an earlier Wafra.Mcp version); reverse it by hand in the app";
+
+    /// <summary>
+    /// A version recorded without a device (pre-review-3 journal) can't rule out an equal-timestamp edit by another device, so automatic
+    /// undo is allowed only when the record is provably untouched: same UpdatedAt ticks, DeviceId = this MCP's own device, AND every
+    /// stored field equal to what the MCP wrote (taken from the op's original result, kept in the journal). Anything else, including a
+    /// result no longer stored, refuses.
+    /// </summary>
+    private IEnumerable<string> LegacyConflicts(WafraState s, JournalEntry entry, JournalRecord r, SyncEntity e, JournalRecord known)
+    {
+        if (e.UpdatedAt.UtcTicks != known.Version || !string.Equals(e.DeviceId ?? "", ledger.DeviceId, StringComparison.Ordinal))
+        {
+            yield return $"{r.Kind} {r.Id} {Predates} (it was changed since: last change {IsoDate.Stamp(e.UpdatedAt)} by device {Dev(e)})";
+            yield break;
+        }
+        var written = entry.Result is JsonElement res && res.TryGetProperty("data", out var data)
+            && data.TryGetProperty(r.Kind == "categoryBudget" ? "category" : "created", out var w) && w.ValueKind == JsonValueKind.Object ? w : (JsonElement?)null;
+        if (written is null)
+        {
+            yield return $"{r.Kind} {r.Id} {Predates} (the values the MCP wrote are no longer stored, so it can't be proven unchanged)";
+            yield break;
+        }
+        var now = Output.ToElement(Projection(s, r.Kind, e));
+        var diff = RecordFields(r.Kind).Where(k => Raw(written.Value, k) != Raw(now, k)).ToList();
+        if (diff.Count > 0)
+            yield return $"{r.Kind} {r.Id} {Predates} (differs from what the MCP wrote: {string.Join(", ", diff)})";
+    }
+
+    /// <summary>Semantic value of a field (string contents, exact decimal, literal), independent of JSON escaping.</summary>
+    private static string Raw(JsonElement o, string key)
+    {
+        if (!o.TryGetProperty(key, out var v) || v.ValueKind == JsonValueKind.Null) return "null";
+        return v.ValueKind switch
+        {
+            JsonValueKind.String => "s:" + v.GetString(),
+            JsonValueKind.Number => "n:" + (v.TryGetDecimal(out var d) ? Money.Normalize(d).ToString(System.Globalization.CultureInfo.InvariantCulture) : v.GetRawText()),
+            _ => v.GetRawText(),
+        };
+    }
+
+    /// <summary>The record's own stored fields, under the key names the write tools used in their results (display names and derived values excluded).</summary>
+    private static string[] RecordFields(string kind) => kind switch
+    {
+        "tx" => new[] { "id", "date", "type", "amount", "categoryId", "walletId", "toWalletId", "memberId", "note", "recurringId" },
+        "goalTx" => new[] { "id", "goalId", "amount", "date", "walletId", "note" },
+        "debt" => new[] { "id", "person", "direction", "amount", "date", "dueDate", "closed", "walletId", "note" },
+        "debtPayment" => new[] { "id", "debtId", "amount", "date", "walletId" },
+        "categoryBudget" => new[] { "id", "nameEn", "nameAr", "icon", "type", "kind", "monthlyBudget", "archived" },
+        _ => new[] { "id" },
+    };
+
+    /// <summary>The same projections the write tools returned (so stored and current values serialize identically).</summary>
+    private object Projection(WafraState s, string kind, SyncEntity e) => e switch
+    {
+        Tx t => Views.Tx(s, t, ledger.Lang(s)),
+        GoalTx g => new { id = g.Id, goalId = g.GoalId, amount = g.Amount, date = g.Date, walletId = g.WalletId, note = string.IsNullOrEmpty(g.Note) ? null : g.Note },
+        Debt d => Views.Debt(s, d, ledger.Today),
+        DebtPayment p => new { id = p.Id, debtId = p.DebtId, amount = p.Amount, date = p.Date, walletId = p.WalletId },
+        Category c => Views.Category(c),
+        _ => new { id = e.Id },
+    };
 
     private static string Dev(SyncEntity e) => string.IsNullOrEmpty(e.DeviceId) ? "unknown" : e.DeviceId;
 

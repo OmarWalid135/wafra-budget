@@ -306,7 +306,8 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
                 ["op"] = op, ["tool"] = "add_expense", ["ts"] = ts, ["requestId"] = requestId,
                 ["fingerprint"] = WriteTools.LegacyFingerprint("add_expense", new string?[] { "3.5", "coffee", null, null, null, note }),
                 ["records"] = new JsonArray(rec.DeepClone()), ["touched"] = new JsonArray(rec.DeepClone()),
-                ["result"] = new JsonObject { ["summary"] = "Recorded expense 3.500 JOD for Coffee.", ["data"] = new JsonObject { ["op"] = op, ["created"] = new JsonObject { ["id"] = tx.Id } } },
+                ["result"] = new JsonObject { ["summary"] = "Recorded expense 3.500 JOD for Coffee.", ["data"] = new JsonObject { ["op"] = op,
+                    ["created"] = JsonNode.Parse(Output.ToJson(Views.Tx(state, tx, "en"))) } },
             }),
         };
         var file = JsonNode.Parse(core.ExportJson(state))!.AsObject();
@@ -370,6 +371,87 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
         var r = w.UndoLastWrite();
         Assert.True(r.IsError);
         Assert.Contains("edited after the MCP wrote it", Output.Text(r));
+        Assert.Equal(40m, WafraService.GetCategory(Ledger(false).Load(), "cat_coffee")!.Budget);
+    }
+
+    // ------------------------------------------------------------------ review 5 (W21, legacy versions without a device)
+
+    /// <summary>Rewrites one record in the ledger file directly (keeps UpdatedAt unless told otherwise): an equal-timestamp sync edit.</summary>
+    private void Tamper(Action<WafraState> change)
+    {
+        var root = JsonNode.Parse(File.ReadAllText(_path))!.AsObject();
+        var state = WafraJson.DeserializeState(root["state"]!.ToJsonString())!;
+        change(state);
+        root["state"] = JsonNode.Parse(WafraJson.SerializeState(state));
+        File.WriteAllText(_path, root.ToJsonString());
+    }
+
+    [Fact]
+    public void W21_Legacy_EqualTimestampEditByAnotherDevice_IsRefused()
+    {
+        var (op, txId) = WritePriorFormatLedger("legacy-2", "Legacy coffee");
+        Tamper(s => { var t = s.Tx.Single(x => x.Id == txId); t.DeviceId = "phone-1"; t.Note = "phone won the tie"; });
+        var r = new WriteTools(Ledger()).UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("predates device tracking", Output.Text(r));
+        Assert.Contains("reverse it by hand", Output.Text(r));
+        Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, txId)!.Deleted);
+    }
+
+    [Fact]
+    public void W21_Legacy_OwnDeviceSameTicksButDifferentField_IsRefused()
+    {
+        var (_, txId) = WritePriorFormatLedger("legacy-3", "Legacy coffee");
+        Tamper(s => s.Tx.Single(x => x.Id == txId).Amount = 4.5m); // same ticks, same (own) device, changed amount
+        var r = new WriteTools(Ledger()).UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("differs from what the MCP wrote: amount", Output.Text(r));
+    }
+
+    [Fact]
+    public void W21_Legacy_ResultNoLongerStored_IsRefused()
+    {
+        WritePriorFormatLedger("legacy-4", "Legacy coffee");
+        var root = JsonNode.Parse(File.ReadAllText(_path))!.AsObject();
+        root[LedgerStore.JournalKey]!["entries"]![0]!.AsObject().Remove("result");
+        File.WriteAllText(_path, root.ToJsonString());
+        var r = new WriteTools(Ledger()).UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("no longer stored", Output.Text(r));
+    }
+
+    [Fact]
+    public void W21_Legacy_BudgetWithEqualTimestampOtherDevice_IsRefused()
+    {
+        var core = new WafraService(_clock);
+        var root = JsonNode.Parse(File.ReadAllText(_path))!.AsObject();
+        var state = WafraJson.DeserializeState(root["state"]!.ToJsonString())!;
+        state.Settings.DeviceId = "mcp-test";
+        var c = core.SetBudget(state, "cat_coffee", 40m);
+        var rec = new JsonObject { ["kind"] = "categoryBudget", ["id"] = c.Id, ["version"] = c.UpdatedAt.UtcTicks };
+        var file = JsonNode.Parse(core.ExportJson(state))!.AsObject();
+        file[LedgerStore.JournalKey] = new JsonObject
+        {
+            ["version"] = 1,
+            ["entries"] = new JsonArray(new JsonObject
+            {
+                ["op"] = "aa11", ["tool"] = "set_budget", ["ts"] = IsoDate.Stamp(_clock.Now), ["fingerprint"] = "x",
+                ["records"] = new JsonArray(rec.DeepClone()), ["touched"] = new JsonArray(rec.DeepClone()), ["prev"] = 0, ["set"] = 40,
+                ["result"] = new JsonObject { ["summary"] = "s", ["data"] = new JsonObject { ["category"] = JsonNode.Parse(Output.ToJson(Views.Category(c))) } },
+            }),
+        };
+        File.WriteAllText(_path, file.ToJsonString());
+
+        // untouched legacy budget: provably the MCP's own write → undo allowed
+        var probe = Path.Combine(_dir, "copy.json");
+        File.Copy(_path, probe);
+        Data(new WriteTools(new LedgerStore(new WafraMcpOptions { LedgerPath = probe, AllowWrite = true, Lang = "en", Clock = _clock, DeviceId = "mcp-test" })).UndoLastWrite());
+
+        // phone set 55 and back to 40 in the same tick → device differs → refused
+        Tamper(s => s.Categories.Single(x => x.Id == "cat_coffee").DeviceId = "phone-1");
+        var r = new WriteTools(Ledger()).UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("predates device tracking", Output.Text(r));
         Assert.Equal(40m, WafraService.GetCategory(Ledger(false).Load(), "cat_coffee")!.Budget);
     }
 }

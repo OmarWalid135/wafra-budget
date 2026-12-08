@@ -374,7 +374,9 @@ public sealed partial class WafraService
             if (string.IsNullOrEmpty(r.WalletId)) r.WalletId = cashId;
         }
         MigrateLegacyCheckIns(state);
-        ReconcileVariableConfirmations(state, DateTimeOffset.UtcNow); // W40 (single-ledger safety)
+        // W40 single-ledger safety — only for a ledger being loaded, never for an incoming backup/merge payload (W43: the payload's
+        // original versions must meet the local ones first; MergeChecked reconciles the merged result)
+        if (addDefaults) ReconcileVariableConfirmations(state);
         state.Version = StateVersion;
         return state;
     }

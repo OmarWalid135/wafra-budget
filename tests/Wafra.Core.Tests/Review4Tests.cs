@@ -20,6 +20,11 @@ public sealed class Review4Tests : TestBase
         var r = Core.AddRecurring(a, new RecurringInput { Type = TxType.Expense, CatId = "cat_loan", Amount = 20, Freq = RecurrenceFreq.Weekly, Day = 2,
             StartDate = D("2026-12-01"), RemainingCount = 5, WalletId = "w_bank" }, D("2026-12-01"));
         Core.PostDueRecurring(a, D("2026-12-01"));
+        // W42 fixture: payday Dec 30, 1000 in the bank on Dec 1, no budgets (cashflow basis)
+        Core.AddRecurring(a, new RecurringInput { Type = TxType.Income, CatId = "cat_salary", Amount = 700, Freq = RecurrenceFreq.Monthly, Day = 30,
+            StartDate = D("2026-12-01"), WalletId = "w_bank" }, D("2026-12-01"));
+        Inc(a, "cat_salary", 1000, "2026-12-01", "w_bank");
+        foreach (var c in a.Categories) c.Budget = 0;
         var b = WafraJson.DeserializeState(Snap(a));
         b.Settings.DeviceId = "device-b";
         var coreB = new WafraService(Clock, TestVerifier);
@@ -36,11 +41,16 @@ public sealed class Review4Tests : TestBase
         var m = WafraService.Find(target.Recurring, r.Id)!;
         Assert.Equal((D("2026-12-08"), (int?)3, "car"), (m.NextDate, m.RemainingCount, m.Note)); // the 15th charged once by the merge
 
+        // W42: on Dec 7 (before catch-up) the reserve is 8th + 15th (posted, future-dated, not in the balance yet) + 22nd + 29th = 80
+        var info = WafraService.SafeToSpend(target, D("2026-12-07"));
+        Assert.Equal(("cashflow", D("2026-12-30"), 23, 980m, 80m), (info.Basis, info.NextIncome!.Value, info.Days, info.Spendable, info.UpcomingBills));
+        Assert.Equal(39.130m, info.Amount); // (980 − 80) / 23, floored to the fils
+
         if (reopenBetween) target = RoundTrip(target);
         core.CatchUpRecurring(target, D("2026-12-16"));          // posts the 8th, passes the existing 15th for free
         if (reopenBetween) target = RoundTrip(target);
         core.CatchUpRecurring(target, D("2027-01-31"));
-        if (reopenBetween) { target = RoundTrip(target); Assert.False(core.CatchUpRecurring(target, D("2027-03-01")).StateChanged); }
+        if (reopenBetween) { target = RoundTrip(target); Assert.False(core.CatchUpRecurring(target, D("2027-01-31")).StateChanged); }
 
         var dates = target.Tx.Where(t => t.RecurringId == r.Id && !t.Deleted).Select(t => t.Date.ToIso()).OrderBy(x => x);
         Assert.Equal(new[] { "2026-12-01", "2026-12-08", "2026-12-15", "2026-12-22", "2026-12-29" }, dates);
@@ -118,5 +128,48 @@ public sealed class Review4Tests : TestBase
         Assert.Equal(new[] { "rec_" + fl.Id + "_2026-12-09", "tx_l1", "tx_l2" },
             WafraService.Live(up.Tx).Select(t => t.Id).OrderBy(x => x, StringComparer.Ordinal));
         Assert.Equal(Snap(up), Snap(RoundTrip(up))); // idempotent
+    }
+
+    // ================================================================ W43 (review 5)
+    [Fact]
+    public void W43_ReimportingTheSameBackupDoesNotUndoALaterLocalCorrection()
+    {
+        // the backup: a canonical receipt (10:10) plus a NEWER legacy duplicate (10:30) for the same occurrence, unreconciled
+        var x = Fresh();
+        x.Settings.DeviceId = "device-old";
+        var fl = Core.AddRecurring(x, new RecurringInput { Type = TxType.Income, CatId = "cat_freelance", Amount = 400, Freq = RecurrenceFreq.Monthly, Day = 9,
+            Variable = true, StartDate = D("2026-11-01"), WalletId = "w_bank" }, D("2026-11-01"));
+        var canon = Core.LogVariableIncome(x, fl.Id, D("2026-12-09"), 400m, D("2026-12-10"));
+        DateTimeOffset At(int min) => new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero).AddMinutes(min);
+        canon.UpdatedAt = At(10);
+        x.Tx.Add(new Tx { Id = "tx_legacy", Type = TxType.Income, Amount = 380, CatId = "cat_freelance", WalletId = "w_bank", Date = D("2026-12-09"),
+            Occurrence = D("2026-12-09"), RecurringId = fl.Id, Source = TxSources.Manual, MemberId = x.Settings.CurrentMemberId, UpdatedAt = At(30), DeviceId = "device-old" });
+        var backup = Core.ExportJson(x);
+
+        var local = Fresh();
+        var baseBalance = WafraService.WalletBalance(local, "w_bank");
+        Core.ImportJson(local, backup);
+        var id = WafraService.OccurrenceId(fl.Id, D("2026-12-09"));
+        var kept = Assert.Single(WafraService.Live(local.Tx), t => t.RecurringId == fl.Id);
+        Assert.Equal((id, 380m), (kept.Id, kept.Amount));                     // the newer legacy receipt's amount, on the canonical id
+        Assert.Equal((At(30).AddTicks(1), WafraService.ReconcileDeviceId), (kept.UpdatedAt, kept.DeviceId)); // derived, not the wall clock
+
+        // the user corrects the amount locally, then imports the same untouched backup again the next day
+        Core.LogVariableIncome(local, fl.Id, D("2026-12-09"), 390m, D("2026-12-10"));
+        Clock.Today = Clock.Today.AddDays(1); Clock.Now = Clock.Now.AddDays(1);
+        Core.ImportJson(local, backup);
+        var after = Assert.Single(WafraService.Live(local.Tx), t => t.RecurringId == fl.Id);
+        Assert.Equal((id, 390m), (after.Id, after.Amount));                   // the correction survives
+        Assert.Equal(baseBalance + 390m, WafraService.WalletBalance(local, "w_bank"));
+
+        // importing / merging the same document again is a no-op
+        var snap = Snap(local);
+        Core.ImportJson(local, backup);
+        Core.MergeHousehold(local, backup);
+        Assert.Equal(snap, Snap(local));
+        // and two devices resolving the same backup independently produce identical records
+        var other = Fresh(); Core.ImportJson(other, backup);
+        var o = Assert.Single(WafraService.Live(other.Tx), t => t.RecurringId == fl.Id);
+        Assert.Equal((At(30).AddTicks(1), 380m), (o.UpdatedAt, o.Amount));
     }
 }
