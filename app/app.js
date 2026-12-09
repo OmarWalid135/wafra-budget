@@ -13,7 +13,7 @@
   var I18N = window.I18N || {};
   var KEY = 'wafra.v1';
   var CURRENCIES = (Core && Core.CURRENCIES) || ['JOD', 'USD', 'EGP', 'SAR', 'AED'];
-  var GOAL_ICONS = ['🎯', '💻', '🚗', '🏠', '🕋', '✈️', '💍', '🎓', '🛟', '📱'];
+  var GOAL_ICONS = ['🎯', '💻', '🚗', '🏠', '🕋', '✈️', '💍', '🎓', '☂️', '📱'];
   var WALLET_ICONS = { cash: '💵', bank: '🏦', ewallet: '📱', card: '💳' };
   var ASSET_ICONS = { gold: '🪙', property: '🏠', vehicle: '🚗', other: '💎' };
   var KARATS = [24, 21, 18];

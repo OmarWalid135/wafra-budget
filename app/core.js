@@ -1382,7 +1382,7 @@
     var created = localNoonStamp(from);
     [['demo_goal_laptop', L('Laptop', 'لابتوب'), '💻', 600, addMonths(today, 2), null],
      ['demo_goal_hajj', L('Hajj / Umrah fund', 'صندوق الحج والعمرة'), '🕋', 3500, addMonths(today, 24), null],
-     ['demo_goal_emergency', L('Emergency fund', 'صندوق الطوارئ'), '🛟', 2000, null, 50]
+     ['demo_goal_emergency', L('Emergency fund', 'صندوق الطوارئ'), '☂️', 2000, null, 50]
     ].forEach(function (g) {
       if (findById(state.goals, g[0])) return;
       var goal = { id: g[0], name: g[1], icon: g[2], target: round(g[3], c), created: created, archived: false, walletId: 'w_bank' };

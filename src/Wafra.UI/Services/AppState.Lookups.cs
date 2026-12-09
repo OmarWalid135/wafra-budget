@@ -6,7 +6,7 @@ namespace Wafra.UI.Services;
 public sealed partial class AppState
 {
     public static IReadOnlyList<string> Currencies => WafraService.Currencies;
-    public static readonly string[] GoalIcons = ["🎯", "💻", "🚗", "🏠", "🕋", "✈️", "💍", "🎓", "🛟", "📱"];
+    public static readonly string[] GoalIcons = ["🎯", "💻", "🚗", "🏠", "🕋", "✈️", "💍", "🎓", "☂️", "📱"];
     public static readonly int[] Karats = [24, 21, 18];
 
     /// <summary>JS string for an enum value ('ewallet', 'property', 'daily', ...) = the i18n key suffix.</summary>

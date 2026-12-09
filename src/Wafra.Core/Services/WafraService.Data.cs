@@ -652,7 +652,7 @@ public sealed partial class WafraService
         {
             ("demo_goal_laptop", L("Laptop", "لابتوب"), "💻", 600, t0.AddMonths(2), null),
             ("demo_goal_hajj", L("Hajj / Umrah fund", "صندوق الحج والعمرة"), "🕋", 3500, t0.AddMonths(24), null),
-            ("demo_goal_emergency", L("Emergency fund", "صندوق الطوارئ"), "🛟", 2000, null, 50),
+            ("demo_goal_emergency", L("Emergency fund", "صندوق الطوارئ"), "☂️", 2000, null, 50),
         })
         {
             if (FindAny(state.Goals, id) is not null) continue;
