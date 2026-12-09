@@ -8,7 +8,10 @@ namespace Wafra.Web.Services;
 /// <summary>
 /// <see cref="IWafraStore"/> on the browser's localStorage (key <c>wafra.net.v1</c>), via JS interop
 /// (wwwroot/js/wafra-web.js). Stores the same state JSON as the MAUI SQLite store and the backup file, wrapped
-/// in a small envelope with a revision number: <c>{"wafraStore":1,"rev":N,"savedAt":"…","state":{…}}</c>.
+/// in a small envelope with a revision number and the ledger generation (W70):
+/// <c>{"wafraStore":1,"rev":N,"gen":"…","savedAt":"…","state":{…}}</c>. Envelopes written before W70 have no "gen" and read
+/// as <see cref="StoreGeneration.Legacy"/>; the CAS requires revision AND generation to match, so a stale tab holding a
+/// snapshot of a deleted ledger is refused even when the new ledger's revision equals its own.
 ///
 /// <para><b>W02/W31 multi-tab safety.</b> Every save is a compare-and-swap on <c>rev</c> inside a cross-tab lock
 /// (Web Locks API, localStorage-lease fallback), against the revision the caller's snapshot was loaded at
@@ -30,6 +33,8 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
 {
     public const string StorageKey = "wafra.net.v1";
     public const string UnsavedKey = StorageKey + ".unsaved";
+    /// <summary>W71: "Delete all data in progress" marker (see <see cref="WebDeviceDataPurge"/>); kept by leftover cleanup.</summary>
+    public const string PurgeMarkerKey = "wafra.purge.pending";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private DotNetObjectReference<LocalStorageWafraStore>? _selfRef;
@@ -75,7 +80,7 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
             if (state is null) throw Block("Stored Wafra data is empty.");
 
             _blockedReason = null;
-            return new StoreSnapshot(state, ToSnapshotRevision(read.Rev));
+            return new StoreSnapshot(state, ToSnapshotRevision(read.Rev), StoreGeneration.Normalize(read.Gen));
         }
         finally
         {
@@ -83,10 +88,11 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
         }
     }
 
-    public async Task<long> SaveAsync(WafraState s, long expectedRevision)
+    public async Task<long> SaveAsync(WafraState s, long expectedRevision, string generation)
     {
         ArgumentNullException.ThrowIfNull(s);
         ArgumentOutOfRangeException.ThrowIfNegative(expectedRevision);
+        if (!StoreGeneration.IsValid(generation)) throw new ArgumentException("Invalid ledger generation.", nameof(generation));
         var json = WafraJson.SerializeState(s); // before any I/O: a serialization bug can never half-write
 
         long newRevision;
@@ -98,7 +104,7 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
 
             var module = await js.ModuleAsync();
             long? jsExpected = expectedRevision == 0 ? null : expectedRevision - 1;
-            var result = await module.InvokeAsync<CasResult>("storageCas", StorageKey, jsExpected, json);
+            var result = await module.InvokeAsync<CasResult>("storageCas", StorageKey, jsExpected, generation, json);
             switch (result.Status)
             {
                 case "ok":
@@ -176,18 +182,71 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
     /// </summary>
     public async Task PurgeAllAsync()
     {
+        await DeleteLedgerAsync();
+        await DeleteLeftoversAsync(keepMarker: false);
+    }
+
+    /// <summary>W71 step 1 of Delete all data: removes the ledger key only (first destructive step; throws if it failed,
+    /// in which case nothing was removed). The next save is a first-run save.</summary>
+    public async Task DeleteLedgerAsync()
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var module = await js.ModuleAsync();
+            var err = await module.InvokeAsync<string>("storageRemove", StorageKey);
+            if (!string.IsNullOrEmpty(err)) throw new IOException($"Could not delete the ledger ({err}); nothing was deleted.");
+            _blockedReason = null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>W71 resume: removes the stored ledger unless it is the fresh one (<paramref name="keepGeneration"/>).
+    /// An unreadable value is removed too. Returns true if a ledger was removed.</summary>
+    public async Task<bool> DeleteLedgerUnlessGenerationAsync(string keepGeneration)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var module = await js.ModuleAsync();
+            var read = await module.InvokeAsync<ReadResult>("storageRead", StorageKey);
+            if (read.Status == "missing") return false;
+            if (read.Status == "ok" && StoreGeneration.Normalize(read.Gen) == keepGeneration) return false;
+            var err = await module.InvokeAsync<string>("storageRemove", StorageKey);
+            if (!string.IsNullOrEmpty(err)) throw new IOException($"Could not delete the old ledger ({err}).");
+            _blockedReason = null;
+            return true;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// W71 cleanup step (idempotent): removes every Wafra key EXCEPT the ledger (which may already be the fresh one) and,
+    /// unless <paramref name="keepMarker"/> is false, the purge marker: unsaved stash, recovery copies, reminder schedule,
+    /// lease keys. Tries every key, then throws if storage cannot be listed or any key could not be removed.
+    /// </summary>
+    public async Task DeleteLeftoversAsync(bool keepMarker = true)
+    {
         await _gate.WaitAsync();
         try
         {
             var module = await js.ModuleAsync();
             var keys = await module.InvokeAsync<string[]?>("storageKeys")
                        ?? throw new IOException("Browser storage could not be listed; nothing was deleted.");
+            var failed = new List<string>();
             foreach (var key in keys.Where(IsWafraKey))
             {
+                if (key == StorageKey || (keepMarker && key == PurgeMarkerKey)) continue;
                 var err = await module.InvokeAsync<string>("storageRemove", key);
-                if (!string.IsNullOrEmpty(err)) throw new IOException($"Could not delete {key} ({err}).");
+                if (!string.IsNullOrEmpty(err)) failed.Add($"{key} ({err})");
             }
-            _blockedReason = null;
+            if (failed.Count > 0) throw new IOException("Could not delete " + string.Join(", ", failed) + ".");
         }
         finally
         {
@@ -255,6 +314,8 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
         public string Status { get; set; } = "";
         public string? Value { get; set; }
         public long? Rev { get; set; }
+        /// <summary>W70: envelope "gen" (null = legacy envelope or pre-envelope value).</summary>
+        public string? Gen { get; set; }
         public string? Error { get; set; }
     }
 

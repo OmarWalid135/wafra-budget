@@ -34,7 +34,7 @@ SUMMARY whose lines are chosen by what the running build does (`HostPrivacyProfi
 - **Optional desktop AI connector (Wafra MCP):** if you install it and connect it to an AI assistant, that assistant reads the ledger file you point it to and handles it under its provider's terms. It runs on your computer and talks to the assistant only through local input and output. Wafra itself sends nothing.
 
 ### Web version
-- Like any website, the site's host sees ordinary request information when your browser loads Wafra's files: your IP address, the time and which app files load. Your entries are never part of those requests: links that open Wafra from a reminder carry only the screen to open, after the "#" of the address, which browsers do not send to the host.
+- Like any website, the site's host sees ordinary request information when your browser loads Wafra's files: your IP address, the time and which app files load. Your entries are never part of those requests: links that open Wafra from a reminder carry only the destination screen and, when needed, a record ID, entry type or occurrence date, after the "#" of the address, which browsers do not send to the host.
 - The web version shows no ads and loads nothing from other websites.
 
 ### Ads (Android and iPhone app)
@@ -43,7 +43,7 @@ SUMMARY whose lines are chosen by what the running build does (`HostPrivacyProfi
 - Consent: Google's consent tool (UMP) asks where the law requires it (for example in the EEA, the UK and Switzerland). To review the choices available to you, open More → Settings → Privacy & ads. On iPhone you can also change the tracking permission in the system Settings.
 
 ### Notifications
-- Reminders are scheduled on your device by its system (or, on the web, by your browser while Wafra is open). No server is involved.
+- Reminders depend on where you use Wafra. Android and iPhone app: the phone's own system schedules and shows them. Web version: your browser shows them only while Wafra is open (a reminder that came due while it was closed is shown once when you open it again). Desktop app: no reminders. No server is involved.
 - App versions that include news announcements use Google Firebase Cloud Messaging. When your phone allows notifications and at least one reminder is on, the app registers a device token and subscribes to the announcement topic for your language. Turning reminders off starts unsubscribing and deleting that token; if you are offline, this finishes later, once the app runs online again. No financial data is sent.
 
 ### Third parties
@@ -52,7 +52,7 @@ SUMMARY whose lines are chosen by what the running build does (`HostPrivacyProfi
 - **The web host**, for the web version only: ordinary request information, as described above.
 
 ### Deleting your data
-- More → Settings → Delete all data erases everything Wafra stored on the device or in the browser: your ledger, its recovery copies, unsaved drafts, temporary share files and scheduled reminders. If news announcements were on, it also removes the Firebase registration (later, if you are offline).
+- More → Settings → Delete all data erases the data Wafra stored on this device or in this browser: your ledger, its recovery copies, unsaved drafts, temporary share files and scheduled reminders. If the deletion is interrupted after it started, Wafra tells you and finishes it the next time it starts; if it cannot start, nothing is deleted and Wafra tells you. If news announcements were on, it also removes the Firebase registration (later, if you are offline).
 - It does not touch files you exported or shared, or your device's own or cloud backups.
 - Uninstalling the Android or iPhone app, or clearing the site's data in your browser, also erases Wafra's data from the device.
 - There is no account, so there is nothing else to delete. Data received by Google is governed by Google; use the choices above and Google's own controls.
@@ -84,7 +84,7 @@ If this policy changes, the new version is published in the app, on the store pa
 - **موصّل الذكاء الاصطناعي الاختياري على الكمبيوتر (Wafra MCP):** إذا نزّلته ووصلته بمساعد ذكاء اصطناعي، المساعد بيقرأ ملف السجل اللي بتحدده وبيتعامل معه حسب شروط مزوّده. بيشتغل على كمبيوترك وبيحكي مع المساعد بس عن طريق الإدخال والإخراج المحلي. وفرة نفسها ما بتبعث إشي.
 
 ### نسخة الويب
-- مثل أي موقع، الاستضافة بتشوف معلومات الطلب العادية لما متصفحك يحمّل ملفات وفرة: عنوان IP، الوقت، وأي ملفات من التطبيق انحمّلت. إدخالاتك ما بتكون أبداً جزء من هالطلبات: الروابط اللي بتفتح وفرة من تذكير بتحمل بس الشاشة المطلوبة، بعد علامة "#" بالعنوان، واللي المتصفحات ما بتبعثها للاستضافة.
+- مثل أي موقع، الاستضافة بتشوف معلومات الطلب العادية لما متصفحك يحمّل ملفات وفرة: عنوان IP، الوقت، وأي ملفات من التطبيق انحمّلت. إدخالاتك ما بتكون أبداً جزء من هالطلبات: الروابط اللي بتفتح وفرة من تذكير بتحمل بس الشاشة المطلوبة، ولما يلزم، رقم تعريف السجل أو نوع الإدخال أو تاريخ الاستحقاق، بعد علامة "#" بالعنوان، واللي المتصفحات ما بتبعثها للاستضافة.
 - نسخة الويب ما فيها إعلانات، وما بتحمّل إشي من مواقع ثانية.
 
 ### الإعلانات (تطبيق أندرويد والآيفون)
@@ -93,7 +93,7 @@ If this policy changes, the new version is published in the app, on the store pa
 - الموافقة: أداة الموافقة من Google ‏(UMP) بتسألك وين ما القانون بيطلب (مثلاً بالمنطقة الاقتصادية الأوروبية وبريطانيا وسويسرا). لتراجع الاختيارات المتاحة إلك، افتح المزيد ← الإعدادات ← الخصوصية والإعلانات. وعلى الآيفون بتقدر كمان تغيّر إذن التتبّع من إعدادات النظام.
 
 ### الإشعارات
-- التذكيرات بيجدولها نظام جهازك (أو، على الويب، متصفحك وقت ما تكون وفرة مفتوحة). ما في أي سيرفر بالموضوع.
+- التذكيرات بتعتمد على وين بتستخدم وفرة. تطبيق أندرويد والآيفون: نظام التلفون نفسه بيجدولها وبيعرضها. نسخة الويب: متصفحك بيعرضها بس وقت ما تكون وفرة مفتوحة (التذكير اللي إجا وقته وهي مسكّرة بينعرض مرة وحدة لما تفتحها). تطبيق الكمبيوتر: ما في تذكيرات. ما في أي سيرفر بالموضوع.
 - نسخ التطبيق اللي فيها إعلانات الأخبار بتستخدم Google Firebase Cloud Messaging. لما تلفونك يسمح بالإشعارات ويكون في تذكير واحد على الأقل شغّال، التطبيق بيسجّل رمز الجهاز وبيشترك بموضوع الإعلانات تبع لغتك. إطفاء التذكيرات بيبلّش يلغي الاشتراك ويحذف الرمز؛ إذا كنت بدون إنترنت، بيكمل بعدين لما يشتغل التطبيق وهو متصل. ما بينبعث أي بيانات مالية.
 
 ### الأطراف الثالثة
@@ -102,7 +102,7 @@ If this policy changes, the new version is published in the app, on the store pa
 - **استضافة الموقع**، لنسخة الويب بس: معلومات الطلب العادية، مثل ما انشرح فوق.
 
 ### حذف بياناتك
-- المزيد ← الإعدادات ← حذف كل البيانات بيمسح كل إشي خزّنته وفرة على الجهاز أو بالمتصفح: سجلّك، ونسخ الاسترجاع تبعه، والمسودات غير المحفوظة، وملفات المشاركة المؤقتة، والتذكيرات المجدولة. وإذا كانت إعلانات الأخبار شغّالة، كمان بيشيل التسجيل عند Firebase (بعدين، إذا كنت بدون إنترنت).
+- المزيد ← الإعدادات ← حذف كل البيانات بيمسح البيانات اللي خزّنتها وفرة على هذا الجهاز أو بهذا المتصفح: سجلّك، ونسخ الاسترجاع تبعه، والمسودات غير المحفوظة، وملفات المشاركة المؤقتة، والتذكيرات المجدولة. إذا انقطع الحذف بعد ما بلّش، وفرة بتخبرك وبتكمّله أول ما تشتغل المرة الجاية؛ وإذا ما قدر يبلّش، ما بينحذف إشي ووفرة بتخبرك. وإذا كانت إعلانات الأخبار شغّالة، كمان بيشيل التسجيل عند Firebase (بعدين، إذا كنت بدون إنترنت).
 - ما بيلمس الملفات اللي صدّرتها أو شاركتها، ولا النسخ الاحتياطي تبع جهازك أو السحابة.
 - حذف تطبيق أندرويد أو الآيفون، أو مسح بيانات الموقع من متصفحك، كمان بيمسح بيانات وفرة من الجهاز.
 - ما في حساب، فما في إشي ثاني لتحذفه. البيانات اللي بتستلمها Google بتخضع لسياسة Google؛ استخدم الاختيارات فوق وأدوات Google نفسها.
@@ -131,7 +131,18 @@ Every network path each host can take, checked in code on 2026-12-09. Proof test
 | **app/** (JS prototype) | Only the offline service worker's same-origin fetch; no third-party origin except the `wa.me` link (checked by test). | browser load; user |
 
 **Delete all data (W64)** purges, before writing the fresh ledger: Web = every `wafra.*` / `wafra-store:*` localStorage key
-(ledger, `.unsaved`, `.corrupt.*`, `wafra.notif.v1`) + reminder timers + shown reminders (`WebDeviceDataPurge`);
-App = `wafra.db3` + `-wal`/`-shm`/`-journal` + `wafra.db3.corrupt-*`, `Cache/share/`, `sms-allowlist.json`, all
+(ledger, `.unsaved`, `.corrupt.*`, `wafra.notif.v1`) + reminder timers (all open tabs) + shown reminders (`WebDeviceDataPurge`);
+App = `wafra.db3` + `-wal`/`-shm`/`-journal` + `wafra.db3.corrupt-*`, `Cache/share/`, `sms-allowlist.json(.tmp)`, all
 scheduled/shown local notifications, FCM unsubscribe + token delete (`MauiDeviceDataPurge`). Not touched: exported or
 shared files, OS/cloud backups. Tests: `tests/Wafra.Host.Tests/DeleteAllDataPurgeTests.cs`, `PrivacyClaimTests`.
+
+**Review 15 (W70-W73).** Every ledger has a generation ID next to its revision (SQLite `generation` column, web envelope
+`"gen"`; ledgers stored earlier read as `legacy`); a new ledger gets a new one and every save must match generation AND
+revision, so a stale tab or headless SMS writer can never save a deleted ledger back. The purge runs in the order of
+`StagedDeviceDataPurge`: a "deletion in progress" marker (`wafra-purge.pending` file / `wafra.purge.pending` key) is
+written first, then the ledger is deleted, then every other copy; a failed cleanup step keeps the marker, the UI shows the
+fresh ledger and says the cleanup finishes on the next start, and AppState resumes it before loading. Web reminders: a
+BroadcastChannel message makes other open tabs drop their timers and plain notifications, timers re-check the ledger
+generation before showing, and a notification that cannot be closed fails the cleanup (reported, retried). SMS: the
+allowlist cache and its `.tmp` are deleted under the writer's lock. Tests: `tests/Wafra.Host.Tests/Review15Tests.cs`,
+`DeleteAllDataTests` (UI tests), `tests/wafra-web.test.mjs`.

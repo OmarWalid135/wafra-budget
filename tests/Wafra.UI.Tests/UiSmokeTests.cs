@@ -37,15 +37,18 @@ public sealed class FailingStore : IWafraStore
     {
         if (LoadGate is { } g) { LoadGate = null; await g.Task; }
         var cur = LastSaved ?? _initial;
-        return cur is null ? null : new StoreSnapshot(WafraJson.Clone(cur), Rev);
+        return cur is null ? null : new StoreSnapshot(WafraJson.Clone(cur), Rev, Gen);
     }
     public WafraState? LastSaved;
-    public Task<long> SaveAsync(WafraState s, long expectedRevision)
+    /// <summary>W70: stored ledger generation.</summary>
+    public string Gen = StoreGeneration.Legacy;
+    public Task<long> SaveAsync(WafraState s, long expectedRevision, string gen)
     {
         if (Conflict) throw new StoreConflictException("other tab");
         if (Fail) throw new IOException("disk full");
         if (expectedRevision != Rev) throw new StoreConflictException($"expected {expectedRevision}, stored {Rev}");
-        LastSaved = s; Saves++;
+        if (Rev != 0 && gen != Gen) throw new StoreConflictException($"generation {gen} != stored {Gen}");
+        LastSaved = s; Saves++; Gen = gen;
         return Task.FromResult(++Rev);
     }
     /// <summary>Another writer saves (bumps the revision).</summary>

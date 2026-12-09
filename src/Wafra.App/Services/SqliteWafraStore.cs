@@ -31,6 +31,10 @@ namespace Wafra.App.Services;
 /// so a reload by one caller can never make another caller's stale snapshot pass the check. Revision 0 means "no row".
 /// Rows written before review 2 (rev 0 or NULL) read as revision 1. sqlite-net serializes every transaction on one
 /// locked connection per database file, so read-compare-write is atomic for every writer in the process.</para>
+/// <para><b>W70: generation.</b> The row also carries a <c>generation</c> (see <see cref="StoreGeneration"/>), set by the
+/// first-run save of a ledger. Every save must name the generation of the snapshot it was built from; a snapshot of a deleted
+/// ledger (a stale UI or a headless SMS writer that loaded before Delete all data) is refused even when its revision number
+/// happens to equal the new ledger's. Rows written before W70 (NULL generation) read as <see cref="StoreGeneration.Legacy"/>.</para>
 /// </summary>
 public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDisposable
 {
@@ -101,7 +105,7 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
             if (state is null) throw Block("Stored Wafra data is empty.");
 
             _blockedReason = null;
-            return new StoreSnapshot(state, Normalize(true, row.Rev));
+            return new StoreSnapshot(state, Normalize(true, row.Rev), StoreGeneration.Normalize(row.Generation));
         }
         finally
         {
@@ -109,10 +113,11 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
         }
     }
 
-    public async Task<long> SaveAsync(WafraState s, long expectedRevision)
+    public async Task<long> SaveAsync(WafraState s, long expectedRevision, string generation)
     {
         ArgumentNullException.ThrowIfNull(s);
         ArgumentOutOfRangeException.ThrowIfNegative(expectedRevision);
+        if (!StoreGeneration.IsValid(generation)) throw new ArgumentException("Invalid ledger generation.", nameof(generation));
         // Serialize before touching the DB so a serialization bug can never produce a partial write.
         var json = WafraJson.SerializeState(s);
         var row = new StateRow
@@ -121,6 +126,7 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
             Version = s.Version,
             Json = json,
             UpdatedAtUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+            Generation = generation,
         };
 
         await _gate.WaitAsync().ConfigureAwait(false);
@@ -131,11 +137,13 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
             var db = await GetDbAsync().ConfigureAwait(false);
             await db.RunInTransactionAsync(conn =>
             {
-                // W18/W31: compare-and-swap on the persisted revision, inside the same transaction as the write.
+                // W18/W31/W70: compare-and-swap on the persisted revision AND generation, in the same transaction as the write.
                 var exists = conn.ExecuteScalar<int>("SELECT COUNT(*) FROM wafra_state WHERE id = ?", RowId) > 0;
                 var current = Normalize(exists, exists ? conn.ExecuteScalar<long>("SELECT IFNULL(rev, 0) FROM wafra_state WHERE id = ?", RowId) : 0L);
                 if (current != expectedRevision)
                     throw new StoreConflictException("The data was changed by another writer (for example a bank SMS capture); reload.");
+                if (exists && StoreGeneration.Normalize(conn.ExecuteScalar<string?>("SELECT generation FROM wafra_state WHERE id = ?", RowId)) != generation)
+                    throw new StoreConflictException("This change belongs to a ledger that was deleted or replaced; reload.");
                 row.Rev = current + 1;
                 conn.InsertOrReplace(row);
             }).ConfigureAwait(false);
@@ -187,35 +195,104 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
     /// W64 "Delete all data": closes the database and DELETES the database file, its WAL/SHM journals and every recovery
     /// copy Wafra kept (<c>wafra.db3.corrupt-*</c>, see <see cref="ResetAsync"/>). Deleting the files (rather than
     /// overwriting the row) also leaves no old pages behind. The next save is a first-run save (revision 0).
-    /// Throws if a file could not be deleted.
+    /// Throws if a file could not be deleted. (= <see cref="DeleteLedgerFileAsync"/> + <see cref="DeleteLeftoversAsync"/>.)
     /// </summary>
     public async Task PurgeAllAsync()
+    {
+        await DeleteLedgerFileAsync().ConfigureAwait(false);
+        await DeleteLeftoversAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// W71 step 1 of Delete all data: closes the database and deletes the ledger file itself. This is the first destructive
+    /// step: if it throws, nothing was deleted. After it, the store is empty (the next save is a first-run save) even if
+    /// journals are left over: a new database is never opened next to an orphan journal (see <see cref="GetDbAsync"/>).
+    /// </summary>
+    public async Task DeleteLedgerFileAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_db is not null)
-            {
-                await _db.CloseAsync().ConfigureAwait(false);
-                _db = null;
-            }
-            var dir = Path.GetDirectoryName(_dbPath)!;
-            var name = Path.GetFileName(_dbPath);
-            if (Directory.Exists(dir))
-            {
-                foreach (var f in Directory.EnumerateFiles(dir, name + "*").ToList())
-                {
-                    var n = Path.GetFileName(f);
-                    if (n == name || n == name + "-wal" || n == name + "-shm" || n == name + "-journal"
-                        || n.StartsWith(name + ".corrupt-", StringComparison.Ordinal))
-                        File.Delete(f);
-                }
-            }
+            await CloseAsync().ConfigureAwait(false);
+            if (File.Exists(_dbPath)) File.Delete(_dbPath);
             _blockedReason = null;
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// W71 resume: deletes the stored ledger unless it is the fresh one (<paramref name="keepGeneration"/>), i.e. finishes
+    /// a Delete all data that was interrupted before the old ledger file was removed. An unreadable ledger is deleted too
+    /// (the user asked for it to go). Returns true if a ledger was deleted.
+    /// </summary>
+    public async Task<bool> DeleteLedgerUnlessGenerationAsync(string keepGeneration)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!File.Exists(_dbPath)) return false;
+            string? stored = null;
+            var readable = true;
+            try
+            {
+                var db = await GetDbAsync().ConfigureAwait(false);
+                var row = await db.FindAsync<StateRow>(RowId).ConfigureAwait(false);
+                if (row is null) return false;
+                stored = StoreGeneration.Normalize(row.Generation);
+            }
+            catch (Exception ex) when (ex is SQLiteException or IOException or UnauthorizedAccessException) { readable = false; }
+            if (readable && stored == keepGeneration) return false;
+            await CloseAsync().ConfigureAwait(false);
+            File.Delete(_dbPath);
+            _blockedReason = null;
+            return true;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// W71 cleanup step (idempotent, safe to repeat on every start while a purge is pending): deletes every recovery copy
+    /// (<c>wafra.db3.corrupt-*</c>) and, only when the ledger file itself is gone, its orphan WAL/SHM/journal files.
+    /// The journals of a live (fresh) ledger are never touched. Tries every file, then throws if any could not be deleted.
+    /// </summary>
+    public async Task DeleteLeftoversAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var dir = Path.GetDirectoryName(_dbPath)!;
+            var name = Path.GetFileName(_dbPath);
+            if (!Directory.Exists(dir)) return;
+            var mainExists = File.Exists(_dbPath);
+            List<Exception>? errors = null;
+            foreach (var f in Directory.EnumerateFiles(dir, name + "*").ToList())
+            {
+                var n = Path.GetFileName(f);
+                var orphanJournal = !mainExists && (n == name + "-wal" || n == name + "-shm" || n == name + "-journal");
+                if (!orphanJournal && !n.StartsWith(name + ".corrupt-", StringComparison.Ordinal)) continue;
+                try { File.Delete(f); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { (errors ??= []).Add(ex); }
+            }
+            if (errors is not null) throw new IOException($"{errors.Count} ledger leftover file(s) could not be deleted.", errors[0]);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (_db is not null)
+        {
+            await _db.CloseAsync().ConfigureAwait(false);
+            _db = null;
         }
     }
 
@@ -230,6 +307,13 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
         if (_db is not null) return _db;
 
         Directory.CreateDirectory(Path.GetDirectoryName(_dbPath)!);
+        if (!File.Exists(_dbPath))
+        {
+            // W71: a Delete all data that removed the ledger but not its journals must never let SQLite replay the OLD
+            // ledger's WAL/journal into a new database file: delete orphans first (throws, so nothing is opened, if it can't).
+            foreach (var suffix in new[] { "-wal", "-shm", "-journal" })
+                if (File.Exists(_dbPath + suffix)) File.Delete(_dbPath + suffix);
+        }
         var db = new SQLiteAsyncConnection(_dbPath,
             SQLiteOpenFlags.ReadWrite | SQLiteOpenFlags.Create | SQLiteOpenFlags.FullMutex,
             storeDateTimeAsTicks: true);
@@ -279,5 +363,10 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
         /// <summary>W18: incremented by every save (0/NULL for rows written before review 2: read as 1; column added by CreateTable).</summary>
         [Column("rev")]
         public long Rev { get; set; }
+
+        /// <summary>W70: ledger generation (NULL for rows written before review 15: read as <see cref="StoreGeneration.Legacy"/>;
+        /// column added by CreateTable).</summary>
+        [Column("generation")]
+        public string? Generation { get; set; }
     }
 }

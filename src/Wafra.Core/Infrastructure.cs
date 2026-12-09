@@ -31,8 +31,31 @@ public static class ErrorCodes
         WithdrawExceeds, Wallet, Member, Debt, Overpay, Asset, Loan, Expr, Backup, Currency, NewerVersion, Reminder, Capture, MergeVersion };
 }
 
-/// <summary>A loaded ledger bound to the store revision it was read at (W31). Revision 0 = no stored state.</summary>
-public sealed record StoreSnapshot(WafraState State, long Revision);
+/// <summary>A loaded ledger bound to the store revision it was read at (W31) and the generation of the ledger (W70).
+/// Revision 0 = no stored state.</summary>
+public sealed record StoreSnapshot(WafraState State, long Revision, string Generation = StoreGeneration.Legacy);
+
+/// <summary>
+/// W70: every ledger has a generation ID, stored next to its revision. A new one is minted for every new ledger (first run,
+/// Delete all data, Recovery "start fresh" / restore), so revision numbers that restart at 1 after a reset can never let a
+/// snapshot of the OLD ledger pass the compare-and-swap of the NEW one. Ledgers stored before review 15 carry no generation:
+/// they load as <see cref="Legacy"/> (and are saved with it explicitly from then on), so existing data keeps working.
+/// </summary>
+public static class StoreGeneration
+{
+    /// <summary>Generation of a ledger stored before W70 (no generation field/column).</summary>
+    public const string Legacy = "legacy";
+
+    /// <summary>A fresh random generation ID (32 hex chars).</summary>
+    public static string New() => Guid.NewGuid().ToString("N");
+
+    /// <summary>Stored value → generation (missing/empty = <see cref="Legacy"/>).</summary>
+    public static string Normalize(string? stored) => string.IsNullOrEmpty(stored) ? Legacy : stored;
+
+    /// <summary>Only [A-Za-z0-9_-], 1..64 chars (it is embedded in the web envelope without escaping).</summary>
+    public static bool IsValid(string? g) =>
+        !string.IsNullOrEmpty(g) && g.Length <= 64 && g.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+}
 
 /// <summary>
 /// Persistence port, implemented per host (SQLite in MAUI, localStorage in Blazor WASM). W31: the expected revision travels with
@@ -40,14 +63,17 @@ public sealed record StoreSnapshot(WafraState State, long Revision);
 /// </summary>
 public interface IWafraStore
 {
-    /// <summary>The stored ledger and its revision; null = nothing stored. Throws InvalidDataException for unreadable data.</summary>
+    /// <summary>The stored ledger, its revision and generation; null = nothing stored. Throws InvalidDataException for unreadable data.</summary>
     Task<StoreSnapshot?> LoadAsync();
 
     /// <summary>
-    /// Compare-and-swap: writes only if the stored revision == <paramref name="expectedRevision"/> (0 = nothing may be stored yet),
-    /// else throws StoreConflictException. Returns the new revision (&gt; expectedRevision). StoreReadOnlyException when blocked.
+    /// Compare-and-swap on revision AND generation (W70). <paramref name="expectedRevision"/> 0 = nothing may be stored yet:
+    /// the new ledger is created with <paramref name="generation"/>. Otherwise writes only if the stored revision ==
+    /// <paramref name="expectedRevision"/> and the stored generation == <paramref name="generation"/>, else throws
+    /// StoreConflictException (a snapshot of a deleted/replaced ledger is always refused). Returns the new revision
+    /// (&gt; expectedRevision). StoreReadOnlyException when blocked.
     /// </summary>
-    Task<long> SaveAsync(WafraState s, long expectedRevision);
+    Task<long> SaveAsync(WafraState s, long expectedRevision, string generation);
 }
 
 /// <summary>Time source (inject a fake in tests).</summary>

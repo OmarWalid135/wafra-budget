@@ -19,6 +19,9 @@ internal static class LocStringsExtra
         // W05
         ["currency_locked"] = "The currency is locked because you already have entries. Changing it would relabel your history and change its decimals. To use another currency, export a backup and start fresh.",
         // W09
+        // W71: Delete all data that could not start vs. one that deleted the data but must finish some cleanup later
+        ["reset_unchanged"] = "Couldn’t delete your data. Nothing was deleted or changed; try again.",
+        ["reset_partial"] = "Your data was deleted. Some leftover cleanup couldn’t finish yet; Wafra will finish it the next time it starts.",
     };
 
     internal static readonly IReadOnlyDictionary<string, string> Ar = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -30,5 +33,7 @@ internal static class LocStringsExtra
         ["store_conflict"] = "انحدّثت البيانات من تبويب ثاني. اضغط «إعادة تحميل» لتشوف آخر نسخة.",
         ["err_retry_stale"] = "بياناتك تغيّرت من وقتها، فألغينا إعادة المحاولة. كرّر العملية لو سمحت.",
         ["currency_locked"] = "العملة مقفلة لأنه عندك حركات مسجّلة. تغييرها بيغيّر تسمية سجلّك وعدد الخانات العشرية. لتستخدم عملة ثانية، صدّر نسخة احتياطية وابدأ من جديد.",
+        ["reset_unchanged"] = "ما قدرنا نحذف بياناتك. ما انحذف ولا تغيّر أي إشي؛ جرّب مرة ثانية.",
+        ["reset_partial"] = "انحذفت بياناتك. في شوية تنظيف ما خلص لسّا؛ وفرة رح تكمّله أول ما تشتغل المرة الجاية.",
     };
 }

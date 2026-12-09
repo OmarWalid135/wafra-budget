@@ -13,7 +13,7 @@
 - **Optional desktop AI connector (Wafra MCP):** if you install it and connect it to an AI assistant, that assistant reads the ledger file you point it to and handles it under its provider's terms. It runs on your computer and talks to the assistant only through local input and output. Wafra itself sends nothing.
 
 ### Web version
-- Like any website, the site's host sees ordinary request information when your browser loads Wafra's files: your IP address, the time and which app files load. Your entries are never part of those requests: links that open Wafra from a reminder carry only the screen to open, after the "#" of the address, which browsers do not send to the host.
+- Like any website, the site's host sees ordinary request information when your browser loads Wafra's files: your IP address, the time and which app files load. Your entries are never part of those requests: links that open Wafra from a reminder carry only the destination screen and, when needed, a record ID, entry type or occurrence date, after the "#" of the address, which browsers do not send to the host.
 - The web version shows no ads and loads nothing from other websites.
 
 ### Ads (Android and iPhone app)
@@ -22,7 +22,7 @@
 - Consent: Google's consent tool (UMP) asks where the law requires it (for example in the EEA, the UK and Switzerland). To review the choices available to you, open More → Settings → Privacy & ads. On iPhone you can also change the tracking permission in the system Settings.
 
 ### Notifications
-- Reminders are scheduled on your device by its system (or, on the web, by your browser while Wafra is open). No server is involved.
+- Reminders depend on where you use Wafra. Android and iPhone app: the phone's own system schedules and shows them. Web version: your browser shows them only while Wafra is open (a reminder that came due while it was closed is shown once when you open it again). Desktop app: no reminders. No server is involved.
 - App versions that include news announcements use Google Firebase Cloud Messaging. When your phone allows notifications and at least one reminder is on, the app registers a device token and subscribes to the announcement topic for your language. Turning reminders off starts unsubscribing and deleting that token; if you are offline, this finishes later, once the app runs online again. No financial data is sent.
 
 ### Third parties
@@ -31,7 +31,7 @@
 - **The web host**, for the web version only: ordinary request information, as described above.
 
 ### Deleting your data
-- More → Settings → Delete all data erases everything Wafra stored on the device or in the browser: your ledger, its recovery copies, unsaved drafts, temporary share files and scheduled reminders. If news announcements were on, it also removes the Firebase registration (later, if you are offline).
+- More → Settings → Delete all data erases the data Wafra stored on this device or in this browser: your ledger, its recovery copies, unsaved drafts, temporary share files and scheduled reminders. If the deletion is interrupted after it started, Wafra tells you and finishes it the next time it starts; if it cannot start, nothing is deleted and Wafra tells you. If news announcements were on, it also removes the Firebase registration (later, if you are offline).
 - It does not touch files you exported or shared, or your device's own or cloud backups.
 - Uninstalling the Android or iPhone app, or clearing the site's data in your browser, also erases Wafra's data from the device.
 - There is no account, so there is nothing else to delete. Data received by Google is governed by Google; use the choices above and Google's own controls.

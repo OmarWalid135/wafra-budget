@@ -9,20 +9,15 @@ namespace Wafra.App.Services;
 /// </summary>
 public static class SmsAllowlistCache
 {
-    private static readonly object Gate = new();
-    private static string FilePath => Path.Combine(FileSystem.AppDataDirectory, "sms-allowlist.json");
+    // W73: file access (and its lock) lives in SmsAllowlistFile, shared with Delete all data.
+    private static string Dir => FileSystem.AppDataDirectory;
 
     public static void Write(IReadOnlyList<string> senders)
     {
         try
         {
             var json = JsonSerializer.Serialize(senders.ToArray(), SmsCacheJson.Default.StringArray);
-            lock (Gate)
-            {
-                var tmp = FilePath + ".tmp";
-                File.WriteAllText(tmp, json);
-                File.Move(tmp, FilePath, overwrite: true);
-            }
+            SmsAllowlistFile.Write(Dir, json);
         }
         catch (Exception ex)
         {
@@ -34,12 +29,8 @@ public static class SmsAllowlistCache
     {
         try
         {
-            string json;
-            lock (Gate)
-            {
-                if (!File.Exists(FilePath)) return [];
-                json = File.ReadAllText(FilePath);
-            }
+            var json = SmsAllowlistFile.Read(Dir);
+            if (json is null) return [];
             return [.. JsonSerializer.Deserialize(json, SmsCacheJson.Default.StringArray) ?? []];
         }
         catch

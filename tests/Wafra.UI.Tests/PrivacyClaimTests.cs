@@ -226,6 +226,28 @@ public class PrivacyClaimTests
         Assert.DoesNotContain("any time", src, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>W74: the policy matches what the code does: reminder links (WebLaunchLink: screen + optional record id, entry
+    /// type or occurrence date), reminders per platform (phone OS / browser while open / none on desktop) and an accurate
+    /// Delete all data (this device, resumed when interrupted, exports and OS backups excluded).</summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("ar")]
+    public void PolicyStatesRemindersLinksAndDeletionAccurately(string lang)
+    {
+        var src = PrivacyPolicy.Source(lang);
+        var must = lang == "en"
+            ? new[] { "the destination screen and, when needed, a record ID, entry type or occurrence date",
+                      "the phone's own system schedules and shows them", "your browser shows them only while Wafra is open",
+                      "Desktop app: no reminders", "erases the data Wafra stored on this device or in this browser",
+                      "finishes it the next time it starts", "nothing is deleted", "does not touch files you exported" }
+            : new[] { "رقم تعريف السجل أو نوع الإدخال أو تاريخ الاستحقاق", "نظام التلفون نفسه بيجدولها",
+                      "بس وقت ما تكون وفرة مفتوحة", "تطبيق الكمبيوتر: ما في تذكيرات", "بيمسح البيانات اللي خزّنتها وفرة على هذا الجهاز",
+                      "بتكمّله أول ما تشتغل المرة الجاية", "ما بينحذف إشي", "ما بيلمس الملفات اللي صدّرتها" };
+        Assert.All(must, x => Assert.Contains(x, src));
+        Assert.DoesNotContain(lang == "en" ? "erases everything" : "بيمسح كل إشي", src);
+        Assert.DoesNotContain("carry only the screen to open", src);
+    }
+
     // ---- W65: the web launch path carries no SMS text or amounts, and never in a query ---------------------------
 
     [Theory]
@@ -403,43 +425,78 @@ public class PrivacyScreenTests : TestContext
     }
 }
 
-/// <summary>W64: Delete all data purges the device copies BEFORE writing the fresh ledger as a first-run save.</summary>
+/// <summary>W64/W70/W71: Delete all data purges the device copies BEFORE writing the fresh ledger (new generation) as a
+/// first-run save, in the failure-safe order of StagedDeviceDataPurge, and finishes interrupted purges on the next start.</summary>
 public class DeleteAllDataTests : TestContext
 {
+    /// <summary>A store with the same revision + generation CAS as the real ones.</summary>
     private sealed class PurgeStore : IWafraStore
     {
         public WafraState? Saved;
         public long Rev;
+        public string Gen = StoreGeneration.Legacy;
         public List<string> Log = [];
-        public Task<StoreSnapshot?> LoadAsync() => Task.FromResult(Saved is null ? null : new StoreSnapshot(WafraJson.Clone(Saved), Rev));
-        public Task<long> SaveAsync(WafraState s, long expected)
+        public Task<StoreSnapshot?> LoadAsync() => Task.FromResult(Saved is null ? null : new StoreSnapshot(WafraJson.Clone(Saved), Rev, Gen));
+        public Task<long> SaveAsync(WafraState s, long expected, string gen)
         {
-            if (expected != Rev) throw new StoreConflictException($"expected {expected}, stored {Rev}");
+            if (expected != Rev || (Rev != 0 && gen != Gen)) throw new StoreConflictException($"expected {expected}/{gen}, stored {Rev}/{Gen}");
             Log.Add("save@" + expected);
             Saved = WafraJson.Clone(s);
+            Gen = gen;
             return Task.FromResult(++Rev);
         }
     }
 
-    private sealed class FakePurge(PurgeStore store) : IDeviceDataPurge
+    /// <summary>The real purge order with an in-memory marker and injectable failures.</summary>
+    private sealed class FakePurge(PurgeStore store) : StagedDeviceDataPurge
     {
-        public bool Fail;
-        public Task PurgeAsync()
+        public string? Marker;
+        public bool FailMarker, FailLedger, FailCleanup, FailClear;
+        protected override Task<string?> ReadMarkerAsync() => Task.FromResult(Marker);
+        protected override Task WriteMarkerAsync(string text)
         {
-            if (Fail) throw new IOException("locked");
-            store.Log.Add("purge");
+            if (FailMarker) throw new IOException("marker");
+            store.Log.Add(Marker is null ? "marker" : "marker-progress");
+            Marker = text;
+            return Task.CompletedTask;
+        }
+        protected override Task ClearMarkerAsync()
+        {
+            if (FailClear) throw new IOException("clear");
+            Marker = null;
+            return Task.CompletedTask;
+        }
+        protected override Task DeleteLedgerAsync()
+        {
+            if (FailLedger) throw new IOException("locked");
+            store.Log.Add("ledger");
             store.Saved = null; store.Rev = 0;  // like the real stores: the ledger file/key is gone
+            return Task.CompletedTask;
+        }
+        protected override Task DeleteLedgerUnlessAsync(string keep)
+        {
+            if (store.Saved is not null && store.Gen != keep) { store.Log.Add("resume-ledger"); store.Saved = null; store.Rev = 0; }
+            return Task.CompletedTask;
+        }
+        protected override Task CleanupAsync()
+        {
+            if (FailCleanup) throw new IOException("notifications");
+            store.Log.Add("cleanup");
             return Task.CompletedTask;
         }
     }
 
-    private (AppState app, PurgeStore store, FakePurge purge) Make()
+    private static WafraState Old()
     {
-        var store = new PurgeStore();
         var s = WafraService.DefaultState("en");
         s.Settings.Onboarded = true;
         s.Settings.Members.Add(new Member { Id = "m1", Name = "OLD" });
-        store.Saved = s; store.Rev = 3;
+        return s;
+    }
+
+    private (AppState app, PurgeStore store, FakePurge purge) Make(long rev = 3)
+    {
+        var store = new PurgeStore { Saved = Old(), Rev = rev, Gen = "oldgen" };
         var purge = new FakePurge(store);
         Services.AddSingleton<IWafraStore>(store);
         Services.AddSingleton<IPlatformServices>(new FakePlatform());
@@ -448,25 +505,146 @@ public class DeleteAllDataTests : TestContext
         return (Services.GetRequiredService<AppState>(), store, purge);
     }
 
-    [Fact]
-    public async Task PurgeRunsFirstThenTheFreshLedgerIsAFirstRunSave()
+    /// <summary>Another AppState on the same store/purge: a second tab, the headless SMS writer, or the next app start.</summary>
+    private static (AppState App, ToastService Toasts) Sibling(PurgeStore store, FakePurge purge)
     {
-        var (app, store, _) = Make();
-        await app.InitializeAsync();
-        Assert.Equal(ActResult.Saved, await app.ResetAllAsync());
-        Assert.Equal(["purge", "save@0"], store.Log);
-        Assert.DoesNotContain(store.Saved!.Settings.Members, m => m.Name == "OLD");
-        Assert.DoesNotContain(app.State.Settings.Members, m => m.Name == "OLD");
+        var sc = new ServiceCollection();
+        sc.AddSingleton<IWafraStore>(store);
+        sc.AddSingleton<IPlatformServices>(new FakePlatform());
+        sc.AddSingleton<IDeviceDataPurge>(purge);
+        sc.AddWafraUI();
+        var sp = sc.BuildServiceProvider().CreateScope().ServiceProvider;
+        return (sp.GetRequiredService<AppState>(), sp.GetRequiredService<ToastService>());
     }
 
+    private string LastToast() => Services.GetRequiredService<ToastService>().Items.Last().Message;
+    private string L(string key) => Services.GetRequiredService<Loc>()[key];
+
     [Fact]
-    public async Task AFailedPurgeWritesNothingAndKeepsTheData()
+    public async Task PurgeRunsFirstThenTheFreshLedgerIsAFirstRunSaveOfANewGeneration()
     {
         var (app, store, purge) = Make();
         await app.InitializeAsync();
-        purge.Fail = true;
-        Assert.Equal(ActResult.Rejected, await app.ResetAllAsync());
+        Assert.Equal(new ResetResult(ActResult.Saved, false), await app.ResetAllAsync());
+        Assert.Equal(["marker", "ledger", "marker-progress", "cleanup", "save@0"], store.Log);
+        Assert.Null(purge.Marker);
+        Assert.NotEqual("oldgen", store.Gen);
+        Assert.DoesNotContain(store.Saved!.Settings.Members, m => m.Name == "OLD");
+        Assert.DoesNotContain(app.State.Settings.Members, m => m.Name == "OLD");
+        Assert.Equal(L("reset_done"), LastToast());
+    }
+
+    [Fact]
+    public async Task APurgeThatCannotStartChangesNothingAndSaysSo()
+    {
+        var (app, store, purge) = Make();
+        await app.InitializeAsync();
+        purge.FailMarker = true;
+        Assert.Equal(new ResetResult(ActResult.Rejected, false), await app.ResetAllAsync());
         Assert.Empty(store.Log);
         Assert.Contains(app.State.Settings.Members, m => m.Name == "OLD");
+        Assert.Equal(L("reset_unchanged"), LastToast());
+    }
+
+    [Fact]
+    public async Task AFailedLedgerDeletionRemovesTheMarkerAndKeepsTheData()
+    {
+        var (app, store, purge) = Make();
+        await app.InitializeAsync();
+        purge.FailLedger = true;
+        Assert.Equal(new ResetResult(ActResult.Rejected, false), await app.ResetAllAsync());
+        Assert.Null(purge.Marker);                    // nothing to resume: the next start must NOT delete the ledger
+        Assert.Contains(store.Saved!.Settings.Members, m => m.Name == "OLD");
+        Assert.Contains(app.State.Settings.Members, m => m.Name == "OLD");
+        Assert.Equal(L("reset_unchanged"), LastToast());
+        Assert.False(app.CleanupPending);
+    }
+
+    /// <summary>W71: the ledger is gone but a later step (share files / notifications) fails: the UI must not keep showing
+    /// the deleted ledger, the result and message say "deleted, finishing later", and the next start finishes.</summary>
+    [Fact]
+    public async Task APartialPurgeInstallsTheFreshLedgerAndTheNextStartFinishesTheCleanup()
+    {
+        var (app, store, purge) = Make();
+        await app.InitializeAsync();
+        purge.FailCleanup = true;
+        Assert.Equal(new ResetResult(ActResult.Saved, true), await app.ResetAllAsync());
+        Assert.True(app.CleanupPending);
+        Assert.DoesNotContain(app.State.Settings.Members, m => m.Name == "OLD");
+        Assert.DoesNotContain(store.Saved!.Settings.Members, m => m.Name == "OLD");
+        Assert.Equal(L("reset_partial"), LastToast());
+        Assert.Equal(DataPurgeMarker.Parse(purge.Marker)!, new DataPurgeMarker(store.Gen, LedgerDeleted: true));
+        var fresh = store.Gen;
+
+        // the user adds an entry to the fresh ledger, then the app restarts
+        await app.ActAsync(s => s.Settings.Members.Add(new Member { Id = "m2", Name = "NEW" }));
+        purge.FailCleanup = false;
+        var (next, _) = Sibling(store, purge);
+        await next.InitializeAsync();
+        Assert.Null(purge.Marker);
+        Assert.False(next.CleanupPending);
+        Assert.Equal(fresh, store.Gen);                                       // the fresh ledger was kept...
+        Assert.Contains(next.State.Settings.Members, m => m.Name == "NEW");  // ...with what was added since
+        Assert.DoesNotContain("resume-ledger", store.Log);
+    }
+
+    /// <summary>W71: the app was killed after the marker was written but before the old ledger was deleted: the next start
+    /// deletes it (the user confirmed), then shows a first run.</summary>
+    [Fact]
+    public async Task AnInterruptedPurgeDeletesTheOldLedgerOnTheNextStart()
+    {
+        var (_, store, purge) = Make();
+        purge.Marker = new DataPurgeMarker("freshgen", LedgerDeleted: false).Serialize();
+        var (next, _) = Sibling(store, purge);
+        await next.InitializeAsync();
+        Assert.Contains("resume-ledger", store.Log);
+        Assert.Null(purge.Marker);
+        Assert.DoesNotContain(next.State.Settings.Members, m => m.Name == "OLD");
+        Assert.False(next.State.Settings.Onboarded);
+    }
+
+    [Fact]
+    public async Task AResumeNeverDeletesTheFreshLedger()
+    {
+        var (_, store, purge) = Make();
+        store.Gen = "freshgen";
+        purge.Marker = new DataPurgeMarker("freshgen", LedgerDeleted: false).Serialize();
+        var (next, _) = Sibling(store, purge);
+        await next.InitializeAsync();
+        Assert.DoesNotContain("resume-ledger", store.Log);
+        Assert.Contains(next.State.Settings.Members, m => m.Name == "OLD");
+        Assert.Null(purge.Marker);
+    }
+
+    /// <summary>W70 repro: old ledger at revision 1, Delete all data, fresh ledger saved at revision 1; a stale tab / SMS
+    /// sibling that loaded the OLD ledger (revision 1) saves: refused, the old data does not come back.</summary>
+    [Fact]
+    public async Task AStaleSiblingCannotSaveTheDeletedLedgerOverTheFreshOne()
+    {
+        var (app, store, purge) = Make(rev: 1);
+        await app.InitializeAsync();
+        var (stale, _) = Sibling(store, purge);
+        await stale.InitializeAsync();                                   // holds old ledger, revision 1
+        Assert.Contains(stale.State.Settings.Members, m => m.Name == "OLD");
+
+        Assert.Equal(ActResult.Saved, (await app.ResetAllAsync()).Act);
+        Assert.Equal(1, store.Rev);                                     // fresh ledger: revision 1 again
+
+        Assert.Equal(ActResult.AppliedNotSaved, await stale.ActAsync(s => s.Settings.Currency = s.Settings.Currency));
+        Assert.Equal(SaveFailure.Conflict, stale.LastSaveFailure);
+        Assert.Equal(1, store.Rev);
+        Assert.DoesNotContain(store.Saved!.Settings.Members, m => m.Name == "OLD");
+    }
+
+    /// <summary>W70/W72: a sibling that reloads after the ledger was deleted elsewhere shows a fresh ledger, not the old one.</summary>
+    [Fact]
+    public async Task ASiblingReloadingAfterTheDeletionDropsTheOldData()
+    {
+        var (_, store, purge) = Make();
+        var (other, _) = Sibling(store, purge);
+        await other.InitializeAsync();
+        store.Saved = null; store.Rev = 0;     // deleted by another tab
+        await other.ReloadAsync();
+        Assert.DoesNotContain(other.State.Settings.Members, m => m.Name == "OLD");
     }
 }

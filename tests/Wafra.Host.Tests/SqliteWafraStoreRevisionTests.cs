@@ -30,7 +30,7 @@ public sealed class SqliteWafraStoreRevisionTests : IDisposable
     {
         var store = new SqliteWafraStore(DbPath);
         Assert.Null(await store.LoadAsync());
-        Assert.Equal(1, await store.SaveAsync(NewState(), 0));
+        Assert.Equal(1, await store.SaveAsync(NewState(), 0, "gen1"));
         return store;
     }
 
@@ -41,7 +41,7 @@ public sealed class SqliteWafraStoreRevisionTests : IDisposable
         var snap = (await store.LoadAsync())!;
         Assert.Equal(1, snap.Revision);
         AddMember(snap.State, "A");
-        Assert.Equal(2, await store.SaveAsync(snap.State, snap.Revision));
+        Assert.Equal(2, await store.SaveAsync(snap.State, snap.Revision, snap.Generation));
 
         var again = (await new SqliteWafraStore(DbPath).LoadAsync())!;
         Assert.Equal(2, again.Revision);
@@ -62,13 +62,13 @@ public sealed class SqliteWafraStoreRevisionTests : IDisposable
 
         var headless = (await store.LoadAsync())!;              // SMS receiver, same store instance (singleton)
         AddMember(headless.State, "capture");
-        await store.SaveAsync(headless.State, headless.Revision); // r2
+        await store.SaveAsync(headless.State, headless.Revision, headless.Generation); // r2
 
         var reloadInFlight = await store.LoadAsync();           // reload read the row (r2) ... paused, NOT published
         Assert.Equal(2, reloadInFlight!.Revision);
 
         AddMember(ui.State, "ui-edit");                         // mutation on the old snapshot
-        await Assert.ThrowsAsync<StoreConflictException>(() => store.SaveAsync(ui.State, ui.Revision));
+        await Assert.ThrowsAsync<StoreConflictException>(() => store.SaveAsync(ui.State, ui.Revision, ui.Generation));
 
         var final = (await store.LoadAsync())!;
         Assert.Equal(1, Count(final.State, "capture"));         // the capture survived
@@ -82,14 +82,14 @@ public sealed class SqliteWafraStoreRevisionTests : IDisposable
         var ui = (await store.LoadAsync())!;
         var hs = (await store.LoadAsync())!;
         AddMember(hs.State, "capture");
-        await store.SaveAsync(hs.State, hs.Revision);
+        await store.SaveAsync(hs.State, hs.Revision, hs.Generation);
 
         AddMember(ui.State, "ui-edit");
-        await Assert.ThrowsAsync<StoreConflictException>(() => store.SaveAsync(ui.State, ui.Revision));
+        await Assert.ThrowsAsync<StoreConflictException>(() => store.SaveAsync(ui.State, ui.Revision, ui.Generation));
 
         var reloaded = (await store.LoadAsync())!;
         AddMember(reloaded.State, "ui-edit");
-        await store.SaveAsync(reloaded.State, reloaded.Revision);
+        await store.SaveAsync(reloaded.State, reloaded.Revision, reloaded.Generation);
         var final = (await store.LoadAsync())!;
         Assert.Equal(1, Count(final.State, "capture"));
         Assert.Equal(1, Count(final.State, "ui-edit"));
@@ -102,14 +102,14 @@ public sealed class SqliteWafraStoreRevisionTests : IDisposable
         var hs = (await store.LoadAsync())!;
         var us = (await store.LoadAsync())!;
         AddMember(us.State, "ui-edit");
-        await store.SaveAsync(us.State, us.Revision);
+        await store.SaveAsync(us.State, us.Revision, us.Generation);
 
         AddMember(hs.State, "capture");
-        await Assert.ThrowsAsync<StoreConflictException>(() => store.SaveAsync(hs.State, hs.Revision));
+        await Assert.ThrowsAsync<StoreConflictException>(() => store.SaveAsync(hs.State, hs.Revision, hs.Generation));
 
         var again = (await store.LoadAsync())!;                  // SmsIngestHost replay on fresh state
         AddMember(again.State, "capture");
-        await store.SaveAsync(again.State, again.Revision);
+        await store.SaveAsync(again.State, again.Revision, again.Generation);
 
         var final = (await store.LoadAsync())!;
         Assert.Equal(1, Count(final.State, "capture"));
@@ -123,8 +123,8 @@ public sealed class SqliteWafraStoreRevisionTests : IDisposable
         var b = new SqliteWafraStore(DbPath);
         Assert.Null(await a.LoadAsync());
         Assert.Null(await b.LoadAsync());
-        await a.SaveAsync(NewState(), 0);
-        await Assert.ThrowsAsync<StoreConflictException>(() => b.SaveAsync(NewState(), 0));
+        await a.SaveAsync(NewState(), 0, "gen1");
+        await Assert.ThrowsAsync<StoreConflictException>(() => b.SaveAsync(NewState(), 0, "gen1"));
     }
 
     [Fact]
@@ -141,7 +141,7 @@ public sealed class SqliteWafraStoreRevisionTests : IDisposable
                     var snap = (await store.LoadAsync())!;
                     AddMember(snap.State, name);
                     await Task.Yield();
-                    try { await store.SaveAsync(snap.State, snap.Revision); break; }
+                    try { await store.SaveAsync(snap.State, snap.Revision, snap.Generation); break; }
                     catch (StoreConflictException) { /* reload and replay */ }
                 }
             }
@@ -170,9 +170,9 @@ public sealed class SqliteWafraStoreRevisionTests : IDisposable
         var store = new SqliteWafraStore(DbPath);
         var snap = (await store.LoadAsync())!;
         Assert.Equal(1, snap.Revision);
-        await Assert.ThrowsAsync<StoreConflictException>(() => store.SaveAsync(snap.State, 0)); // a "first run" save must not overwrite it
+        await Assert.ThrowsAsync<StoreConflictException>(() => store.SaveAsync(snap.State, 0, "gen1")); // a "first run" save must not overwrite it
         AddMember(snap.State, "after-upgrade");
-        Assert.Equal(2, await store.SaveAsync(snap.State, snap.Revision));
+        Assert.Equal(2, await store.SaveAsync(snap.State, snap.Revision, snap.Generation));
     }
 
     [Fact]
@@ -181,6 +181,6 @@ public sealed class SqliteWafraStoreRevisionTests : IDisposable
         var store = await SeededAsync();
         await store.ResetAsync();
         Assert.Null(await store.LoadAsync());
-        Assert.Equal(1, await store.SaveAsync(NewState(), 0));
+        Assert.Equal(1, await store.SaveAsync(NewState(), 0, "gen1"));
     }
 }

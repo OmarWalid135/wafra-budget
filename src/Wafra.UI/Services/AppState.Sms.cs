@@ -45,6 +45,7 @@ public sealed partial class AppState
         if (RecoveryError is not null || !State.Settings.Onboarded) return new(true, SmsUnavailable, null);
         WafraState snapshot;
         var baseRev = _rev;
+        var baseGen = _gen; // W70
         try { snapshot = WafraJson.Clone(State); }
         catch (Exception ex) { _logger?.LogWarning("IngestSms snapshot failed: {Type}", ex.GetType().Name); return new(true, SmsUnavailable, null); }
         var version = _version;
@@ -60,7 +61,7 @@ public sealed partial class AppState
         if (res.Changed)
         {
             _version++;
-            if (!await WriteAsync(State, baseRev))
+            if (!await WriteAsync(State, baseRev, baseGen))
             {
                 // roll back: the UI must never show a capture that is not persisted. On a conflict (another writer, e.g. the
                 // UI vs. the headless receiver) reload first, so the host's retry runs on the fresh stored state (W31).

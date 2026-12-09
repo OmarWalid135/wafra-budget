@@ -4,9 +4,15 @@
 // ---------- storage (localStorage) ----------
 // Stored value = an envelope written as a plain string (the state JSON is never parsed/re-serialized in JS,
 // so no number precision can be lost):
-//   {"wafraStore":1,"rev":<n>,"savedAt":"<iso>","state":<state JSON>}
-// "rev" increases by one on every save; saves are compare-and-swap on it (W02), inside a cross-tab lock.
+//   {"wafraStore":1,"rev":<n>,"gen":"<ledger generation>","savedAt":"<iso>","state":<state JSON>}
+// "rev" increases by one on every save; saves are compare-and-swap on rev AND gen (W02/W70), inside a cross-tab lock.
+// "gen" is a new ID for every new ledger (first run, Delete all data, recovery): a tab still holding a snapshot of a deleted
+// ledger can never save it over the new one, even though the new ledger's revisions restart at 1. Envelopes written before
+// W70 have no "gen": they read as LEGACY_GEN.
 const ENVELOPE_RE = /^\{"wafraStore":1,"rev":(\d+),/;
+const GEN_RE = /^\{"wafraStore":1,"rev":\d+,"gen":"([A-Za-z0-9_-]{1,64})",/;
+const GEN_OK = /^[A-Za-z0-9_-]{1,64}$/;
+export const LEGACY_GEN = 'legacy';
 const FORCE = -1; // expectedRev that overwrites whatever is stored (explicit reset/recovery only)
 
 function parseRev(raw) {
@@ -14,6 +20,13 @@ function parseRev(raw) {
   const m = ENVELOPE_RE.exec(raw);
   if (m) return Number(m[1]);
   return 0; // legacy (pre-envelope) value or garbage: the C# side decides whether it is readable
+}
+
+/** W70: the envelope's ledger generation; null = absent key, legacy envelope or pre-envelope value. */
+function parseGen(raw) {
+  if (raw === null || raw === undefined) return null;
+  const m = GEN_RE.exec(raw);
+  return m ? m[1] : null;
 }
 
 /**
@@ -28,7 +41,7 @@ export function storageRead(key) {
     return { status: 'error', error: (e && e.name) || 'Error' };
   }
   if (raw === null) return { status: 'missing' };
-  return { status: 'ok', value: raw, rev: parseRev(raw) };
+  return { status: 'ok', value: raw, rev: parseRev(raw), gen: parseGen(raw) };
 }
 
 /** Plain write (stash copies such as "<key>.unsaved"). Returns '' on success or an error name. */
@@ -84,22 +97,27 @@ async function withLock(name, fn) {
 }
 
 /**
- * W02: compare-and-swap save. expectedRev: the revision this tab loaded/saved last (null = the key was absent;
- * -1 = force overwrite after an explicit reset). Builds the envelope around stateJson without parsing it.
+ * W02/W70: compare-and-swap save. expectedRev: the revision this tab loaded/saved last (null = the key was absent;
+ * -1 = force overwrite after an explicit reset). gen: the generation of the ledger the snapshot belongs to; for an
+ * existing ledger it must equal the stored one (a missing "gen" = LEGACY_GEN), for a first-run save it becomes the new
+ * ledger's generation. Builds the envelope around stateJson without parsing it.
  * Returns { status: 'ok', rev } | { status: 'conflict', rev } | { status: 'error', error }.
  */
-export function storageCas(key, expectedRev, stateJson) {
+export function storageCas(key, expectedRev, gen, stateJson) {
+  if (typeof gen !== 'string' || !GEN_OK.test(gen)) return Promise.resolve({ status: 'error', error: 'BadGeneration' });
   return withLock('wafra-store:' + key, async () => {
     let raw;
     try { raw = window.localStorage.getItem(key); }
     catch (e) { return { status: 'error', error: (e && e.name) || 'Error' }; }
     const current = parseRev(raw);
     if (expectedRev !== FORCE) {
-      const same = (expectedRev === null || expectedRev === undefined) ? current === null : current === expectedRev;
+      const same = (expectedRev === null || expectedRev === undefined)
+        ? current === null
+        : current === expectedRev && (parseGen(raw) || LEGACY_GEN) === gen;
       if (!same) return { status: 'conflict', rev: current };
     }
     const rev = (current === null ? 0 : current) + 1;
-    const value = '{"wafraStore":1,"rev":' + rev + ',"savedAt":"' + new Date().toISOString() + '","state":' + stateJson + '}';
+    const value = '{"wafraStore":1,"rev":' + rev + ',"gen":"' + gen + '","savedAt":"' + new Date().toISOString() + '","state":' + stateJson + '}';
     try { window.localStorage.setItem(key, value); }
     catch (e) { return { status: 'error', error: (e && e.name) || 'Error' }; }
     return { status: 'ok', rev };
@@ -222,9 +240,21 @@ export function openUrl(url) {
 // Honest limits (docs/NOTIFICATIONS.md): no server push. Reminders fire only while a tab / the installed PWA is open
 // (timers for items due in the next 24 h), plus a catch-up on open for reminders that came due while closed.
 const NOTIF_KEY = 'wafra.notif.v1';
+const LEDGER_KEY = 'wafra.net.v1';
 const NOTIF_WINDOW_MS = 24 * 3600 * 1000;
+const RESET_CHANNEL = 'wafra-reset';
 let notifTimers = [];
 let notifRef = null;
+const plainNotifs = new Set(); // W72: reminders shown with `new Notification` (no service worker) in THIS tab
+let resetChannel = null;
+
+/** W72: generation of the stored ledger right now (null = no ledger, e.g. just deleted; legacy envelope = LEGACY_GEN). */
+export function currentLedgerGen() {
+  let raw = null;
+  try { raw = window.localStorage.getItem(LEDGER_KEY); } catch (e) { return null; }
+  if (raw === null) return null;
+  return parseGen(raw) || LEGACY_GEN;
+}
 
 export function notifPermission() {
   if (typeof Notification === 'undefined') return 'unsupported';
@@ -248,7 +278,9 @@ async function notifShow(n) {
   } catch (e) { /* fall back below */ }
   try {
     const plain = new Notification(n.title, opts);
-    plain.onclick = () => { window.focus(); deliverLink(opts.data.link); plain.close(); };
+    plainNotifs.add(plain);
+    plain.onclose = () => plainNotifs.delete(plain);
+    plain.onclick = () => { window.focus(); deliverLink(opts.data.link); plain.close(); plainNotifs.delete(plain); };
     return true;
   } catch (e) { return false; } // e.g. Android Chrome requires the service-worker path
 }
@@ -257,9 +289,32 @@ function deliverLink(link) {
   if (notifRef && typeof link === 'string' && link.startsWith('wafra:')) notifRef.invokeMethodAsync('OnNotificationLink', link).catch(() => { });
 }
 
+/** W72: this tab's own reminder state: every timer stopped, every plain notification it showed closed. Returns errors. */
+function clearLocalReminders() {
+  const errors = [];
+  notifTimers.forEach(clearTimeout);
+  notifTimers = [];
+  for (const n of [...plainNotifs]) {
+    try { n.close(); } catch (e) { errors.push('plain:' + ((e && e.name) || 'Error')); }
+    plainNotifs.delete(n);
+  }
+  return errors;
+}
+
+/** W72: other tabs of this site hear Delete all data on a BroadcastChannel and drop their timers / plain notifications. */
+export function listenForReset() {
+  if (resetChannel || typeof BroadcastChannel !== 'function') return !!resetChannel;
+  try {
+    resetChannel = new BroadcastChannel(RESET_CHANNEL);
+    resetChannel.onmessage = (e) => { if (e && e.data && e.data.type === 'wafra-reset') clearLocalReminders(); };
+    return true;
+  } catch (e) { resetChannel = null; return false; }
+}
+
 /** Called once by WebNotificationService: taps forwarded by the service worker reach .NET. */
 export function notifInit(dotnetRef) {
   notifRef = dotnetRef;
+  listenForReset();
   if ('serviceWorker' in navigator && !window.__wafraSwMsg) {
     window.__wafraSwMsg = true;
     navigator.serviceWorker.addEventListener('message', (e) => {
@@ -275,17 +330,21 @@ function loadNotifState() {
 
 /**
  * items: [{ key, fireAt: 'yyyy-MM-ddTHH:mm:ss' (local), title, body, link }]. Replaces every timer.
+ * W72: the schedule is bound to the ledger generation stored right now; a timer (or a catch-up) whose ledger was deleted or
+ * replaced since (in this tab or another) shows nothing.
  * Returns the number of reminders armed for this session.
  */
 export async function notifSchedule(items) {
+  listenForReset();
   notifTimers.forEach(clearTimeout);
   notifTimers = [];
   const now = Date.now();
+  const gen = currentLedgerGen();
   const prev = loadNotifState();
   const shown = new Set(prev.shown || []);
 
-  // Catch-up on open: reminders that came due while the app was closed (last 24 h, max 3, each once).
-  if (notifPermission() === 'granted') {
+  // Catch-up on open: reminders that came due while the app was closed (last 24 h, max 3, each once), same ledger only.
+  if (notifPermission() === 'granted' && gen !== null && prev.gen === gen) {
     const missed = (prev.items || [])
       .filter(n => !shown.has(n.key))
       .filter(n => { const t = new Date(n.fireAt).getTime(); return t <= now && t > now - NOTIF_WINDOW_MS; })
@@ -298,6 +357,7 @@ export async function notifSchedule(items) {
     const delay = new Date(n.fireAt).getTime() - now;
     if (!(delay > 0) || delay > NOTIF_WINDOW_MS) continue;
     notifTimers.push(setTimeout(async () => {
+      if (gen === null || currentLedgerGen() !== gen) return; // the ledger was deleted/replaced: stay silent
       const st = loadNotifState();
       if ((st.shown || []).includes(n.key)) return;
       if (await notifShow(n)) {
@@ -307,22 +367,37 @@ export async function notifSchedule(items) {
     }, delay));
     armed++;
   }
-  try { localStorage.setItem(NOTIF_KEY, JSON.stringify({ items: items || [], shown: [...shown].slice(-200) })); } catch (e) { }
+  try { localStorage.setItem(NOTIF_KEY, JSON.stringify({ gen, items: items || [], shown: [...shown].slice(-200) })); } catch (e) { }
   return armed;
 }
 
-/** W64 Delete all data: stop every reminder timer, forget the schedule, close shown reminders. */
+/**
+ * W64/W72 Delete all data: stop this tab's timers and close its plain notifications, tell every other open tab to do the
+ * same (BroadcastChannel; their timers also re-check the ledger generation), forget the schedule, and close the reminders
+ * the service worker shows. Returns { ok, errors }: errors (never swallowed) are reported to the purge, which then keeps
+ * its "deletion in progress" marker and retries on the next start.
+ */
 export async function notifClear() {
-  notifTimers.forEach(clearTimeout);
-  notifTimers = [];
-  try { localStorage.removeItem(NOTIF_KEY); } catch (e) { }
+  const errors = clearLocalReminders();
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      const ch = new BroadcastChannel(RESET_CHANNEL);
+      ch.postMessage({ type: 'wafra-reset' });
+      ch.close();
+    }
+  } catch (e) { errors.push('broadcast:' + ((e && e.name) || 'Error')); }
+  try { localStorage.removeItem(NOTIF_KEY); } catch (e) { errors.push('schedule:' + ((e && e.name) || 'Error')); }
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
-      if (reg && reg.getNotifications) (await reg.getNotifications()).forEach(n => n.close());
+      if (reg && reg.getNotifications) {
+        for (const n of await reg.getNotifications()) {
+          try { n.close(); } catch (e) { errors.push('sw-close:' + ((e && e.name) || 'Error')); }
+        }
+      }
     }
-  } catch (e) { }
-  return true;
+  } catch (e) { errors.push('sw:' + ((e && e.name) || 'Error')); }
+  return { ok: errors.length === 0, errors };
 }
 
 export async function notifTest(title, body) {

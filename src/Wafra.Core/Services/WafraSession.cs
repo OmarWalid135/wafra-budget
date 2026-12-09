@@ -14,6 +14,8 @@ public sealed class WafraSession
     public bool Loaded { get; private set; }
     /// <summary>Store revision State was loaded at / last saved as (W31); passed as expectedRevision on every save.</summary>
     public long Revision { get; private set; }
+    /// <summary>W70: generation of the ledger State belongs to (a new one for a new ledger); passed on every save.</summary>
+    public string Generation { get; private set; } = StoreGeneration.New();
     /// <summary>Records auto-posted by the last LoadAsync (for the "posted today" toast).</summary>
     public IReadOnlyList<PostedRecurring> LastPosted { get; private set; } = Array.Empty<PostedRecurring>();
     public event Action? Changed;
@@ -35,7 +37,7 @@ public sealed class WafraSession
         var snap = await _store.LoadAsync().ConfigureAwait(false);
         var isNew = snap is null;
         var state = snap is null ? WafraService.DefaultState(lang) : WafraService.Migrate(snap.State);
-        State = state; Revision = snap?.Revision ?? 0;
+        State = state; Revision = snap?.Revision ?? 0; Generation = snap?.Generation ?? StoreGeneration.New();
         var run = Core.CatchUpRecurring(State);
         LastPosted = run.Posted;
         Loaded = true;
@@ -45,7 +47,7 @@ public sealed class WafraSession
     }
 
     /// <summary>Saves State with Revision as the expected revision (StoreConflictException when the store moved on: reload).</summary>
-    public async Task SaveAsync() => Revision = await _store.SaveAsync(State, Revision).ConfigureAwait(false);
+    public async Task SaveAsync() => Revision = await _store.SaveAsync(State, Revision, Generation).ConfigureAwait(false);
 
     /// <summary>Runs a mutation; on success saves and raises Changed. DomainException propagates (state unchanged for validated ops).</summary>
     public async Task<T> MutateAsync<T>(Func<WafraService, WafraState, T> mutation)
@@ -68,37 +70,49 @@ public sealed class WafraSession
     }
 }
 
-/// <summary>In-memory store (tests, previews): JSON + revision with compare-and-swap under a lock (W31).</summary>
+/// <summary>In-memory store (tests, previews): JSON + revision + generation with compare-and-swap under a lock (W31/W70).</summary>
 public sealed class InMemoryWafraStore : IWafraStore
 {
     private readonly object _gate = new();
     private string? _json;
     private long _rev;
+    private string _gen = StoreGeneration.Legacy;
 
     public InMemoryWafraStore() { }
-    /// <summary>Starts with <paramref name="state"/> stored at revision 1.</summary>
-    public InMemoryWafraStore(WafraState state) { _json = WafraJson.SerializeState(state); _rev = 1; }
+    /// <summary>Starts with <paramref name="state"/> stored at revision 1 (generation <paramref name="generation"/>, default legacy).</summary>
+    public InMemoryWafraStore(WafraState state, string generation = StoreGeneration.Legacy)
+    {
+        _json = WafraJson.SerializeState(state); _rev = 1; _gen = generation;
+    }
 
     /// <summary>Number of successful SaveAsync calls (tests).</summary>
     public int Saves { get; private set; }
     /// <summary>Current stored revision (0 = empty).</summary>
     public long Revision { get { lock (_gate) return _rev; } }
+    /// <summary>Current stored generation (meaningless when empty).</summary>
+    public string Generation { get { lock (_gate) return _gen; } }
 
     public Task<StoreSnapshot?> LoadAsync()
     {
         lock (_gate)
-            return Task.FromResult(_json is null ? null : new StoreSnapshot(WafraJson.DeserializeState(_json)!, _rev));
+            return Task.FromResult(_json is null ? null : new StoreSnapshot(WafraJson.DeserializeState(_json)!, _rev, _gen));
     }
 
-    public Task<long> SaveAsync(WafraState s, long expectedRevision)
+    public Task<long> SaveAsync(WafraState s, long expectedRevision, string generation)
     {
         var json = WafraJson.SerializeState(s);
         lock (_gate)
         {
-            if (expectedRevision != _rev)
-                return Task.FromException<long>(new StoreConflictException($"Stored revision {_rev} != expected {expectedRevision}; reload."));
-            _json = json; _rev++; Saves++;
+            if (expectedRevision != _rev || (_rev != 0 && generation != _gen))
+                return Task.FromException<long>(new StoreConflictException($"Stored revision {_rev}/{_gen} != expected {expectedRevision}/{generation}; reload."));
+            _json = json; _rev++; _gen = generation; Saves++;
             return Task.FromResult(_rev);
         }
+    }
+
+    /// <summary>Removes the stored ledger (like Delete all data): the next save is a first-run save (revision 0).</summary>
+    public void Clear()
+    {
+        lock (_gate) { _json = null; _rev = 0; _gen = StoreGeneration.Legacy; }
     }
 }

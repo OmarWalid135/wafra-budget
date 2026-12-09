@@ -27,9 +27,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Wafra.Core\Wafra.Core.csproj" />
+    <!-- W71: the shared failure-safe purge order (StagedDeviceDataPurge) used by both host purges. -->
+    <ProjectReference Include="..\..\src\Wafra.UI\Wafra.UI.csproj" />
     <Compile Include="..\..\src\Wafra.App\Services\SqliteWafraStore.cs" Link="App\SqliteWafraStore.cs" />
     <Compile Include="..\..\src\Wafra.Web\Services\LocalStorageWafraStore.cs" Link="Web\LocalStorageWafraStore.cs" />
     <Compile Include="..\..\src\Wafra.Web\Services\WafraWebJs.cs" Link="Web\WafraWebJs.cs" />
+    <Compile Include="..\..\src\Wafra.Web\Services\WebDeviceDataPurge.cs" Link="Web\WebDeviceDataPurge.cs" />
+    <Compile Include="..\..\src\Wafra.App\Services\DevicePurgeFiles.cs" Link="App\DevicePurgeFiles.cs" />
   </ItemGroup>
 
 </Project>

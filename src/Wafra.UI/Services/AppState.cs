@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Wafra.Core;
 
 namespace Wafra.UI.Services;
@@ -27,6 +28,10 @@ public sealed partial class AppState : IDisposable
     /// set together with State (same snapshot, inside <see cref="_saveLock"/>), passed to every save as the expected revision,
     /// and replaced by the revision the store returns. Never taken from the store's own bookkeeping.</summary>
     private long _rev;
+    /// <summary>W70: generation of the ledger <see cref="State"/> belongs to; set and passed exactly like <see cref="_rev"/>.
+    /// A new ledger (first run, Delete all data, Recovery) gets a new one, so a snapshot of a deleted ledger can never be
+    /// saved over the new ledger even though revisions restart at 1.</summary>
+    private string _gen = StoreGeneration.New();
     private readonly IDeviceDataPurge? _purge;
     private Task? _initTask;
 
@@ -91,6 +96,13 @@ public sealed partial class AppState : IDisposable
         Today = Core.Clock.Today;
         WafraState? loaded = null;
         long loadedRev = 0;
+        string? loadedGen = null;
+        // W71: finish an interrupted Delete all data BEFORE the ledger is read (never throws).
+        if (_purge is not null)
+        {
+            try { CleanupPending = await _purge.ResumePendingAsync(); }
+            catch (Exception ex) { _logger?.LogWarning("Resuming Delete all data failed: {Type}", ex.GetType().Name); }
+        }
         // W31: load + install State and its revision together, under the save lock
         await _saveLock.WaitAsync();
         try
@@ -100,6 +112,7 @@ public sealed partial class AppState : IDisposable
             var snap = await _store.LoadAsync();
             loaded = snap?.State;
             loadedRev = snap?.Revision ?? 0;
+            loadedGen = snap?.Generation;
         }
         catch (Exception ex)
         {
@@ -112,6 +125,7 @@ public sealed partial class AppState : IDisposable
         {
             State = WafraService.Migrate(loaded ?? WafraService.DefaultState("ar"));
             _rev = loadedRev;
+            _gen = loadedGen ?? StoreGeneration.New();
         }
         catch (DomainException ex) when (ex.Code == ErrorCodes.NewerVersion)
         {
@@ -119,12 +133,14 @@ public sealed partial class AppState : IDisposable
             RecoveryError ??= ErrorCodes.NewerVersion;
             State = WafraService.DefaultState(loaded?.Settings?.Lang == "en" ? "en" : "ar");
             _rev = loadedRev;
+            _gen = loadedGen ?? StoreGeneration.New();
         }
         catch (Exception ex)
         {
             RecoveryError ??= string.IsNullOrEmpty(ex.Message) ? "migrate" : ex.Message;
             State = WafraService.DefaultState("ar");
             _rev = loadedRev;
+            _gen = loadedGen ?? StoreGeneration.New();
         }
         }
         finally { _saveLock.Release(); }
@@ -196,7 +212,7 @@ public sealed partial class AppState : IDisposable
     {
         // the revision is captured with the state object NOW: if a reload swaps both while this waits for the lock, the
         // write is refused as a conflict instead of saving the old object over the newer stored data (W31)
-        if (await WriteAsync(State, _rev)) { Saved?.Invoke(); return true; }
+        if (await WriteAsync(State, _rev, _gen)) { Saved?.Invoke(); return true; }
         if (toastOnFail) ShowSaveError();
         return false;
     }
@@ -235,11 +251,32 @@ public sealed partial class AppState : IDisposable
             StoreSnapshot? snap;
             try { snap = await _store.LoadAsync(); }
             catch (Exception ex) { RecoveryError = string.IsNullOrEmpty(ex.Message) ? "load" : ex.Message; NotifyChanged(); return; }
-            if (snap?.State is not { } loaded) return;
-            try { loaded = WafraService.Migrate(loaded); }
-            catch (DomainException ex) when (ex.Code == ErrorCodes.NewerVersion) { RecoveryError = ErrorCodes.NewerVersion; NotifyChanged(); return; }
-            State = loaded;
-            _rev = snap.Revision;
+            if (snap?.State is not { } loaded)
+            {
+                // W70/W72: the ledger was deleted elsewhere (another tab's Delete all data / recovery). Never keep showing
+                // (or saving) the deleted data: show a fresh, unsaved ledger. Its first save is a first-run save.
+                if (_rev == 0) return;
+                var lang = Lang;
+                var fresh = WafraService.Migrate(WafraService.DefaultState(lang));
+                fresh.Settings.Lang = lang;
+                State = fresh;
+                _rev = 0;
+                _gen = StoreGeneration.New();
+            }
+            else if (CleanupPending && _rev == 0 && snap.Generation != _gen)
+            {
+                // W71: Delete all data is still finishing and the stored ledger is not the fresh one: it is the old
+                // ledger whose deletion is pending (removed on the next start). Never bring it back.
+                return;
+            }
+            else
+            {
+                try { loaded = WafraService.Migrate(loaded); }
+                catch (DomainException ex) when (ex.Code == ErrorCodes.NewerVersion) { RecoveryError = ErrorCodes.NewerVersion; NotifyChanged(); return; }
+                State = loaded;
+                _rev = snap.Revision;
+                _gen = snap.Generation;
+            }
         }
         finally { _saveLock.Release(); }
         _version++;
@@ -254,13 +291,13 @@ public sealed partial class AppState : IDisposable
     /// <summary>Writes <paramref name="s"/> with compare-and-swap on <paramref name="expectedRev"/> (the revision of the
     /// snapshot s was built from). A reload since then (other revision installed) → refused as a conflict without writing;
     /// a store conflict → never retried with the same revision (the caller reloads / shows the conflict UX).</summary>
-    private async Task<bool> WriteAsync(WafraState s, long expectedRev)
+    private async Task<bool> WriteAsync(WafraState s, long expectedRev, string expectedGen)
     {
         await _saveLock.WaitAsync();
         try
         {
-            if (expectedRev != _rev) throw new StoreConflictException("state reloaded since this change was made");
-            _rev = await _store.SaveAsync(s, expectedRev);
+            if (expectedRev != _rev || expectedGen != _gen) throw new StoreConflictException("state reloaded since this change was made");
+            _rev = await _store.SaveAsync(s, expectedRev, expectedGen);
             LastSaveOk = true;
             LastSaveFailure = null;
             return true;
@@ -337,6 +374,7 @@ public sealed partial class AppState : IDisposable
     {
         WafraState draft;
         var baseRev = _rev; // W31: the draft is based on this revision
+        var baseGen = _gen; // W70: ... of this ledger
         try { draft = WafraJson.Clone(State); }
         catch (Exception) { ShowError("err_generic"); return ActResult.Rejected; }
         T result;
@@ -345,23 +383,23 @@ public sealed partial class AppState : IDisposable
         catch (FormatException) { ShowError("err_amount"); return ActResult.Rejected; }
         catch (OverflowException) { ShowError("err_amount"); return ActResult.Rejected; }
         catch (Exception) { ShowError("err_generic"); return ActResult.Rejected; } // the live state is untouched
-        return await CommitDraftAsync(draft, onCommitted is null ? null : () => onCommitted(result), baseRev);
+        return await CommitDraftAsync(draft, onCommitted is null ? null : () => onCommitted(result), baseRev, baseGen);
     }
 
     /// <summary>Saves <paramref name="draft"/>; on success swaps it in and runs <paramref name="onCommitted"/>. On
     /// failure keeps the live state and offers a Retry bound to this draft.</summary>
-    private async Task<ActResult> CommitDraftAsync(WafraState draft, Func<Task>? onCommitted, long? baseRev = null)
+    private async Task<ActResult> CommitDraftAsync(WafraState draft, Func<Task>? onCommitted, long? baseRev = null, string? baseGen = null)
     {
         var baseVersion = _version;
-        if (await TryCommitAsync(draft, onCommitted, baseRev ?? _rev)) return ActResult.Saved;
+        if (await TryCommitAsync(draft, onCommitted, baseRev ?? _rev, baseGen ?? _gen)) return ActResult.Saved;
         ShowDraftSaveError(draft, baseVersion, onCommitted);
         NotifyChanged();
         return ActResult.AppliedNotSaved;
     }
 
-    private async Task<bool> TryCommitAsync(WafraState draft, Func<Task>? onCommitted, long baseRev)
+    private async Task<bool> TryCommitAsync(WafraState draft, Func<Task>? onCommitted, long baseRev, string baseGen)
     {
-        if (!await WriteAsync(draft, baseRev)) return false;
+        if (!await WriteAsync(draft, baseRev, baseGen)) return false;
         State = draft;
         _version++;
         Saved?.Invoke();
@@ -380,7 +418,7 @@ public sealed partial class AppState : IDisposable
         {
             // The draft was built from an older state: committing it now would drop the newer edits.
             if (_version != baseVersion) { ShowError("err_retry_stale"); return; }
-            if (!await TryCommitAsync(draft, onCommitted, _rev)) ShowDraftSaveError(draft, baseVersion, onCommitted);
+            if (!await TryCommitAsync(draft, onCommitted, _rev, _gen)) ShowDraftSaveError(draft, baseVersion, onCommitted);
         }));
     }
 

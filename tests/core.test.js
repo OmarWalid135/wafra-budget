@@ -650,6 +650,17 @@ ok(dms.daily.spent > 0 && dms.monthly.spent >= 250 + 180 + 25 && dms.byMember.le
 ok(dms.income === 1130, 'demo month income 650 + 480');
 ok(!dbr.some(function (b) { return b.kind === 'budget' && Core.getCategory(demo, b.params.catId).kind === 'monthly' && b.params.pct <= 100; }), 'fixed monthly bills at 100% are not budget alerts');
 
+// ------------------------------------------------------------------ Wafra.Web host module (W70/W72)
+group('wafra-web.js');
+try {
+  var webOut = childProcess.execFileSync(process.execPath, [path.join(__dirname, 'wafra-web.test.mjs')], { encoding: 'utf8' });
+  process.stdout.write(webOut);
+  ok(/^OK: \d+ passed, 0 failed/m.test(webOut), 'tests/wafra-web.test.mjs passes');
+} catch (e) {
+  process.stdout.write(String(e.stdout || '')); process.stderr.write(String(e.stderr || ''));
+  ok(false, 'tests/wafra-web.test.mjs failed (exit ' + e.status + ')');
+}
+
 // ------------------------------------------------------------------ done
 console.log((failed ? 'FAILED' : 'OK') + ': ' + passed + ' passed, ' + failed + ' failed');
 if (failed) process.exitCode = 1;

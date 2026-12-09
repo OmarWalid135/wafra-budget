@@ -32,10 +32,10 @@ public sealed class SqlitePurgeTests : IDisposable
         var store = new SqliteWafraStore(DbPath);
         var s = WafraService.DefaultState("en");
         s.Settings.Members.Add(new Member { Id = "m1", Name = "SECRET-NAME" });
-        Assert.Equal(1, await store.SaveAsync(s, 0));
+        Assert.Equal(1, await store.SaveAsync(s, 0, "gen1"));
         // an earlier Recovery "start fresh" left copies next to the ledger
         await store.ResetAsync();
-        Assert.Equal(1, await store.SaveAsync(WafraService.DefaultState("en"), 0));
+        Assert.Equal(1, await store.SaveAsync(WafraService.DefaultState("en"), 0, "gen1"));
         File.WriteAllText(DbPath + ".corrupt-20260101000000", "old ledger copy SECRET-NAME");
         File.WriteAllText(Path.Combine(_dir, "unrelated.txt"), "not Wafra's ledger");
         Assert.Contains(Directory.EnumerateFiles(_dir), f => Path.GetFileName(f).StartsWith(SqliteWafraStore.DatabaseFileName + ".corrupt-"));
@@ -45,7 +45,7 @@ public sealed class SqlitePurgeTests : IDisposable
         var left = Directory.EnumerateFiles(_dir).Select(Path.GetFileName).ToList();
         Assert.Equal(["unrelated.txt"], left);
         Assert.Null(await store.LoadAsync());                                 // nothing stored: first run
-        Assert.Equal(1, await store.SaveAsync(WafraService.DefaultState("en"), 0)); // fresh ledger = first-run save
+        Assert.Equal(1, await store.SaveAsync(WafraService.DefaultState("en"), 0, "gen1")); // fresh ledger = first-run save
         var after = (await store.LoadAsync())!;
         Assert.DoesNotContain(after.State.Settings.Members, m => m.Name == "SECRET-NAME");
         await store.DisposeAsync();
@@ -62,7 +62,7 @@ public sealed class SqlitePurgeTests : IDisposable
         await Assert.ThrowsAnyAsync<Exception>(() => store.LoadAsync());
         await store.PurgeAllAsync();
         Assert.Null(await store.LoadAsync());
-        Assert.Equal(1, await store.SaveAsync(WafraService.DefaultState("en"), 0));
+        Assert.Equal(1, await store.SaveAsync(WafraService.DefaultState("en"), 0, "gen1"));
     }
 }
 
@@ -75,7 +75,7 @@ public sealed class LocalStoragePurgeTests
         var js = new FakeStorageJs();
         var store = new LocalStorageWafraStore(new WafraWebJs(js));
         Assert.Null(await store.LoadAsync());
-        Assert.Equal(1, await store.SaveAsync(WafraService.DefaultState("en"), 0));
+        Assert.Equal(1, await store.SaveAsync(WafraService.DefaultState("en"), 0, "gen1"));
         js.Storage["wafra.net.v1.unsaved"] = "{\"stash\":\"SECRET\"}";
         js.Storage["wafra.net.v1.corrupt.20260101000000"] = "old SECRET";
         js.Storage["wafra.notif.v1"] = "{\"items\":[{\"body\":\"SECRET 25 JOD\"}]}";
@@ -86,7 +86,7 @@ public sealed class LocalStoragePurgeTests
 
         Assert.Equal(["other-app.setting"], js.Storage.Keys.ToList());
         Assert.Null(await store.LoadAsync());                                  // first run
-        Assert.Equal(1, await store.SaveAsync(WafraService.DefaultState("en"), 0)); // fresh ledger, revision 0 expected
+        Assert.Equal(1, await store.SaveAsync(WafraService.DefaultState("en"), 0, "gen1")); // fresh ledger, revision 0 expected
     }
 
     [Theory]
@@ -106,48 +106,66 @@ public sealed class LocalStoragePurgeTests
         var store = new LocalStorageWafraStore(new WafraWebJs(js));
         await Assert.ThrowsAsync<IOException>(() => store.PurgeAllAsync());
     }
+}
 
-    /// <summary>Same contract as wwwroot/js/wafra-web.js (storageRead/Set/Remove/Cas/Keys, watch/persist).</summary>
-    private sealed class FakeStorageJs : IJSRuntime, IJSObjectReference
+/// <summary>Same contract as wwwroot/js/wafra-web.js (storageRead/Set/Remove/Cas/Keys, watch/persist, notifClear).</summary>
+internal sealed class FakeStorageJs : IJSRuntime, IJSObjectReference
+{
+    public readonly Dictionary<string, string> Storage = new(StringComparer.Ordinal);
+    public bool Unlistable;
+    /// <summary>Errors notifClear reports (W72: never swallowed); empty = ok.</summary>
+    public string[] NotifClearErrors = [];
+    public int NotifClears;
+    /// <summary>Keys whose removal fails (QuotaExceeded-like error name returned).</summary>
+    public readonly HashSet<string> FailRemove = new(StringComparer.Ordinal);
+    public bool FailSet;
+
+    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, default, args);
+
+    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
     {
-        public readonly Dictionary<string, string> Storage = new(StringComparer.Ordinal);
-        public bool Unlistable;
-
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, default, args);
-
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
+        object? result = identifier switch
         {
-            object? result = identifier switch
-            {
-                "import" => this,
-                "storageRead" => Read((string)args![0]!),
-                "storageSet" => Set((string)args![0]!, (string)args[1]!),
-                "storageRemove" => Remove((string)args![0]!),
-                "storageKeys" => Unlistable ? null : Storage.Keys.ToArray(),
-                "storageCas" => Cas((string)args![0]!, args[1] is null ? null : Convert.ToInt64(args[1]), (string)args[2]!),
-                "persistStorage" => true,
-                _ => default(TValue),
-            };
-            return ValueTask.FromResult((TValue)result!);
-        }
-
-        private LocalStorageWafraStore.ReadResult Read(string key) =>
-            Storage.TryGetValue(key, out var v)
-                ? new() { Status = "ok", Value = v, Rev = JsonNode.Parse(v)?["rev"]?.GetValue<long>() ?? 0 }
-                : new() { Status = "missing" };
-
-        private string Set(string key, string value) { Storage[key] = value; return ""; }
-        private string Remove(string key) { Storage.Remove(key); return ""; }
-
-        private LocalStorageWafraStore.CasResult Cas(string key, long? expected, string stateJson)
-        {
-            long? cur = Storage.TryGetValue(key, out var v) ? JsonNode.Parse(v)?["rev"]?.GetValue<long>() ?? 0 : null;
-            if (cur != expected) return new() { Status = "conflict" };
-            var rev = (cur ?? -1) + 1;
-            Storage[key] = JsonSerializer.Serialize(new { wafraStore = 1, rev, state = JsonNode.Parse(stateJson) });
-            return new() { Status = "ok", Rev = rev };
-        }
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+            "import" => this,
+            "storageRead" => Read((string)args![0]!),
+            "storageSet" => Set((string)args![0]!, (string)args[1]!),
+            "storageRemove" => Remove((string)args![0]!),
+            "storageKeys" => Unlistable ? null : Storage.Keys.ToArray(),
+            "storageCas" => Cas((string)args![0]!, args[1] is null ? null : Convert.ToInt64(args[1]), (string)args[2]!, (string)args[3]!),
+            "persistStorage" => true,
+            "notifClear" => NotifClear(),
+            _ => default(TValue),
+        };
+        return ValueTask.FromResult((TValue)result!);
     }
+
+    private static string? GenOf(string v) => JsonNode.Parse(v)?["gen"]?.GetValue<string>();
+
+    private LocalStorageWafraStore.ReadResult Read(string key) =>
+        Storage.TryGetValue(key, out var v)
+            ? new() { Status = "ok", Value = v, Rev = v.StartsWith("{\"wafraStore\"", StringComparison.Ordinal) ? JsonNode.Parse(v)?["rev"]?.GetValue<long>() ?? 0 : 0,
+                      Gen = v.StartsWith("{\"wafraStore\"", StringComparison.Ordinal) ? GenOf(v) : null }
+            : new() { Status = "missing" };
+
+    private string Set(string key, string value) { if (FailSet) return "QuotaExceededError"; Storage[key] = value; return ""; }
+    private string Remove(string key) { if (FailRemove.Contains(key)) return "SecurityError"; Storage.Remove(key); return ""; }
+
+    private LocalStorageWafraStore.CasResult Cas(string key, long? expected, string gen, string stateJson)
+    {
+        long? cur = Storage.TryGetValue(key, out var v) ? JsonNode.Parse(v)?["rev"]?.GetValue<long>() ?? 0 : null;
+        var same = expected is null ? cur is null : cur == expected && (GenOf(v!) ?? StoreGeneration.Legacy) == gen;
+        if (!same) return new() { Status = "conflict" };
+        var rev = (cur ?? -1) + 1;
+        Storage[key] = JsonSerializer.Serialize(new { wafraStore = 1, rev, gen, state = JsonNode.Parse(stateJson) });
+        return new() { Status = "ok", Rev = rev };
+    }
+
+    private WebDeviceDataPurge.NotifClearResult NotifClear()
+    {
+        NotifClears++;
+        Storage.Remove("wafra.notif.v1");
+        return new() { Ok = NotifClearErrors.Length == 0, Errors = NotifClearErrors };
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

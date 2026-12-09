@@ -489,3 +489,18 @@ Test: `Review8Tests.Restore_EqualStampAlwaysTakesTheBackupCopy_HouseholdUsesTheC
     - `PrivacyClaimTests` adds the policy/docs match (EN, AR), the policy content checks for W63/W64/W65/W66/W68/W69 (no "any time"), the `WebLaunchLink` refusals (sms text, amounts, capture, traversal, foreign schemes) and accepted reminder links, fragment-not-query, and a source check of both service workers and `WebNotificationService`.
     - `PrivacyScreenTests` covers Web, Phone, Phone+FCM and Desktop in EN and AR.
     - `DeleteAllDataTests` checks that the purge runs before the first-run save and that a failed purge writes nothing.
+
+## Review 15 (ChatGPT, commit 3f8369c)
+
+**Verdicts:** W63, W65, W66, W69 fixed; W67 and W68 fixed for the summary/disclosure; W64 partially fixed (stale writers, partial failure, web reminders, SMS temp file → W70–W73). JS suite 295/0 (reviewer-run); C# by source inspection.
+**Release verdicts:** Play closed test GO (controlled); sideload SMS GO (controlled); real-ledger household pilot conditional GO (don't rely on Delete all data for offboarding until W70–W71); write-enabled MCP GO; first public release with ads HOLD.
+
+| ID | Sev | Owner | Finding | Fix direction | Status |
+|---|---|---|---|---|---|
+| W70 | high | Core/UI/App/Web | Reset reused revision numbers: a stale tab or SMS sibling holding a pre-reset snapshot at rev 1 could save the deleted ledger back over the fresh one (reproduced on the web store) | Ledger generation ID checked with the revision on every save | Fixed: `gen` in SQLite column and web envelope; `SaveAsync(state, rev, gen)`; legacy data loads as `legacy`; new generation on first run / Delete all data / recovery reset |
+| W71 | high | UI/App | SQLite deleted first; a later cleanup failure returned Rejected while the UI kept showing the deleted ledger | Persisted "deletion in progress" marker, resume on start, distinguish partial from unchanged | Fixed: `StagedDeviceDataPurge` (marker → delete ledger → cleanup → clear marker), `ResumePendingAsync` on start, `ResetResult(Act, CleanupPending)`, `reset_unchanged` / `reset_partial` EN+AR |
+| W72 | medium | Web | Reminder cleanup cleared only the calling tab's timers; plain notifications untracked; SW close errors swallowed | Broadcast reset, generation check before showing, track notifications, report errors | Fixed: BroadcastChannel `wafra-reset`, timers check stored generation, plain notifications tracked, `notifClear` returns `{ok, errors}` |
+| W73 | low | App | `sms-allowlist.json.tmp` survived purge | Delete both under the writer's lock | Fixed: `SmsAllowlistFile` |
+| W74 | low | docs/UI | Policy: reminder links carry more than "the screen"; "reminders scheduled on your device" though desktop has none; "erases everything" | Precise wording EN+AR | Fixed: link contents named; phone/web/desktop reminders; Delete all data wording incl. interrupted/unstarted cases |
+
+**Tests:** Core 338, UI 113, Host 33, Mcp 70, JS 296 (incl. new `tests/wafra-web.test.mjs`, 29 checks with a real Node BroadcastChannel). Not tested: `MauiDeviceDataPurge` on a device; the web JS in a real browser.
