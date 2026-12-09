@@ -45,6 +45,9 @@ public sealed class JournalRecord
     public string Id { get; set; } = "";
     public long Version { get; set; }
     public string Device { get; set; } = "";
+    /// <summary>W52: WafraService.ContentHash of the record after the write (Core's third LWW key since W45). null in entries
+    /// written before review 8.</summary>
+    public string? Hash { get; set; }
 }
 
 /// <summary>W36: compact record of an accepted requestId (kept much longer than full journal entries).</summary>
@@ -419,7 +422,14 @@ public sealed class LedgerStore
     private static JournalRecord Rec(WafraState s, string kind, string id)
     {
         var e = Entity(s, kind, id);
-        return new() { Kind = kind, Id = id, Version = e?.UpdatedAt.UtcTicks ?? 0, Device = e?.DeviceId ?? "" };
+        return new() { Kind = kind, Id = id, Version = e?.UpdatedAt.UtcTicks ?? 0, Device = e?.DeviceId ?? "", Hash = e is null ? null : StoredHash(e) };
+    }
+
+    /// <summary>ContentHash of the record as it will be stored and re-read (round-tripped through the ledger's JSON contract).</summary>
+    public static string StoredHash(SyncEntity e)
+    {
+        var copy = (SyncEntity)JsonSerializer.Deserialize(JsonSerializer.Serialize(e, e.GetType(), WafraJson.Options), e.GetType(), WafraJson.Options)!;
+        return WafraService.ContentHash(copy);
     }
 
     /// <summary>The newest post-write version (UpdatedAt ticks, DeviceId) the MCP recorded for a record (null = never touched).</summary>

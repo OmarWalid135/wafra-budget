@@ -202,13 +202,15 @@ budget this month, safe-to-spend, goal progress or debt outstanding.
   twice**. Pass a new `requestId` to deliberately record a second identical entry.
 - **Undo:** `undo_last_write` reverts the newest MCP write that hasn't been undone yet. It soft-deletes the created transaction,
   transfer, goal deposit, debt or repayment (a repayment undo also reopens the debt), or restores the previous budget. It **refuses,
-  and changes nothing**, when the data changed after the MCP wrote it, compared by the full sync version (UpdatedAt and DeviceId): the record was edited or deleted (for example in the app, then
-  merged back), a debt has any repayment, a budget is no longer the amount the MCP set, or a goal would go below 0. The error lists
+  and changes nothing**, when the data changed after the MCP wrote it, compared by the full sync version Core's merge uses (UpdatedAt, DeviceId, and the record's content hash): the record was edited or deleted (for example in the app, then
+  merged back), or a merge replaced its content under the same timestamp and device, a debt has any repayment, a budget is no longer the amount the MCP set, or a goal would go below 0. The error lists
   the conflicting records and the device that changed them. Undo never touches records created in the app.
   Records written by an earlier Wafra.Mcp version (before device tracking) are undone automatically only if they are provably
   untouched: same timestamp, this MCP's own device, and **every persisted field** equal to what the MCP wrote. That is
   rebuilt by replaying the original operation; only the creation stamp is checked against the operation's time window. Otherwise undo answers "this change
   predates device tracking; reverse it by hand".
+  Records journaled with a device but before content hashes were recorded go through the same rebuild comparison (same timestamp,
+  the recorded device, every persisted field equal); otherwise undo answers "predates content-hash tracking; reverse it by hand".
 - **Validation:** every change goes through `WafraService`, with the same rules and error codes as the app, including free-plan limits.
   For example, a 4th open debt returns `[err_pro_required]`.
 - A ledger written by a **newer** Wafra version is refused (`err_newer_version`) and never overwritten.
@@ -235,7 +237,7 @@ household's data without a PC, tied to the planned cloud household sync.
 - `Wafra.Mcp.Remote`: ASP.NET Core with `ModelContextProtocol.AspNetCore` (Streamable HTTP transport). It reuses the same tool classes:
   the tools depend on a ledger abstraction, so only `LedgerStore` is swapped for a sync-backed store.
 - Storage is the household sync backend from SPEC v4 (Lambda + DynamoDB always-free tier, or the owner's server): per-record
-  last-write-wins with the same `UpdatedAt`/`DeviceId` rules, so MCP writes merge exactly like a phone's.
+  last-write-wins with the same `UpdatedAt`/`DeviceId`/content-hash rules, so MCP writes merge exactly like a phone's.
 - Each MCP session acts as its own device (`mcp-remote-<client>`), so changes stay attributable and can be revoked.
 
 **Security and consent**

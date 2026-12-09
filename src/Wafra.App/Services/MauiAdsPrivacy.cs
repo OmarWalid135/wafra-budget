@@ -14,6 +14,10 @@ namespace Wafra.App.Services;
 /// <item>On every app activation (<see cref="OnAppActivated"/>, wired in MauiProgram): if this process has not completed
 /// UMP yet (or the last attempt failed), it requests consent info and shows the form when required. No ad is requested
 /// before UMP allows it (the banner handler checks CanRequestAds).</item>
+/// <item>Startup and Settings → "Privacy &amp; ads" are serialized by one gate (<c>_flow</c>): Settings waits for the
+/// startup request/form to finish before opening the privacy options form, the startup request does not start while
+/// that form is open, and every dismissal / error is attributed to the flow that opened the form, so only startup's own
+/// dismissal completes startup (W48, review 8).</item>
 /// <item>The session counts as complete only on a real outcome of THIS request: consent info updated asynchronously with
 /// no form required, or the form dismissed. The plugin's early "info updated" event (raised synchronously when consent
 /// stored by an earlier session already allows ads) does NOT count; a failed update or form error lets the next
@@ -29,11 +33,17 @@ namespace Wafra.App.Services;
 public sealed class MauiAdsPrivacy : IAdsPrivacy
 {
     private const int Idle = 0, Requesting = 1, Complete = 2;
+    // W48 (review 8): which flow owns the consent request / form that is open now. Startup and Settings share the
+    // plugin's dismissal events, so every event is attributed to its owner, and only one flow runs at a time.
+    private const int NoFlow = 0, StartupFlow = 1, OptionsFlow = 2;
 
     private readonly IAdConsentService _consent;
     private readonly ILogger<MauiAdsPrivacy> _log;
     private int _state = Idle;
+    private int _flow = NoFlow;
     private bool _inRequestCall;
+    private TaskCompletionSource _startupSettled = Settled();
+    private TaskCompletionSource? _optionsDone;
 #if IOS
     private bool _attDetermined;
     private int _attInFlight;
@@ -45,8 +55,8 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
         _log = log;
         _consent.OnConsentInfoUpdated += (_, _) => OnInfoUpdated();
         _consent.OnConsentFormDismissed += (_, _) => OnFormDismissed();
-        _consent.OnConsentInfoFailedToUpdate += (_, e) => OnFailed("update", e?.Message);
-        _consent.OnConsentFormError += (_, e) => OnFailed("form", e?.Message);
+        _consent.OnConsentInfoFailedToUpdate += (_, e) => OnFormOrUpdateFailed("update", e?.Message);
+        _consent.OnConsentFormError += (_, e) => OnFormOrUpdateFailed("form", e?.Message);
     }
 
     public bool IsSupported => true;
@@ -57,7 +67,7 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
     /// <summary>Raised once, on the main thread, when this session's UMP flow has finished.</summary>
     public event Action? SessionConsentCompleted;
 
-    /// <summary>Raised on the main thread when consent may have changed later in the session (privacy options form).</summary>
+    /// <summary>Raised on the main thread when consent may have changed outside the startup flow (privacy options form).</summary>
     public event Action? ConsentChanged;
 
     /// <summary>UMP's CanRequestAds (stored consent from an earlier session counts). Never throws.</summary>
@@ -70,8 +80,11 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
     /// <summary>App became active (Android OnResume, iOS OnActivated). Main thread.</summary>
     public void OnAppActivated()
     {
-        if (Interlocked.CompareExchange(ref _state, Requesting, Idle) == Idle)
+        // Start (or retry) the session request only when no form of either flow is open.
+        if (Volatile.Read(ref _state) == Idle && Interlocked.CompareExchange(ref _flow, StartupFlow, NoFlow) == NoFlow)
         {
+            Volatile.Write(ref _startupSettled, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            Volatile.Write(ref _state, Requesting);
             _inRequestCall = true;
             try
             {
@@ -80,7 +93,7 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
             catch (Exception ex)
             {
                 _log.LogWarning("UMP request failed: {Type}", ex.GetType().Name);
-                Volatile.Write(ref _state, Idle); // retry on the next activation
+                EndStartup(complete: false); // retry on the next activation
             }
             finally
             {
@@ -96,15 +109,29 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
         catch (Exception ex) { _log.LogWarning("UMP status failed: {Type}", ex.GetType().Name); return Task.FromResult(false); }
     }
 
+    /// <summary>
+    /// Settings → Privacy &amp; ads. Serialized with the startup flow: while the startup consent request/form is in
+    /// progress this waits for it to finish (up to 5 min, then returns without opening), and only then opens the
+    /// privacy options form, owned by <see cref="OptionsFlow"/>, so its dismissal can never complete startup.
+    /// </summary>
     public async Task ShowPrivacyOptionsAsync()
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Dismissed(object? s, EventArgs e) => done.TrySetResult();
-        void Failed(object? s, Plugin.AdMob.IConsentError e) => done.TrySetResult();
-        _consent.OnConsentFormDismissed += Dismissed;
-        _consent.OnConsentFormError += Failed;
+        var owned = false;
         try
         {
+            for (var attempt = 0; attempt < 3 && !owned; attempt++)
+            {
+                if (Volatile.Read(ref _flow) == StartupFlow)
+                    await Volatile.Read(ref _startupSettled).Task.WaitAsync(TimeSpan.FromMinutes(5));
+                owned = Interlocked.CompareExchange(ref _flow, OptionsFlow, NoFlow) == NoFlow;
+            }
+            if (!owned)
+            {
+                _log.LogInformation("Privacy options not opened: another consent flow is still running.");
+                return;
+            }
+            Volatile.Write(ref _optionsDone, done);
             await MainThread.InvokeOnMainThreadAsync(_consent.ShowPrivacyOptionsForm);
             await done.Task.WaitAsync(TimeSpan.FromMinutes(10));
         }
@@ -114,29 +141,67 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
         }
         finally
         {
-            _consent.OnConsentFormDismissed -= Dismissed;
-            _consent.OnConsentFormError -= Failed;
+            if (owned)
+            {
+                Interlocked.CompareExchange(ref _optionsDone, null, done);
+                Interlocked.CompareExchange(ref _flow, NoFlow, OptionsFlow);
+            }
         }
     }
 
     private void OnInfoUpdated()
     {
         if (_inRequestCall) return; // synchronous "stored consent allows ads" event: the request has not finished yet
-        if (Volatile.Read(ref _state) == Requesting) MarkComplete();
-        else if (Volatile.Read(ref _state) == Complete) MainThread.BeginInvokeOnMainThread(() => ConsentChanged?.Invoke());
+        if (Volatile.Read(ref _flow) == StartupFlow)
+        {
+            if (Volatile.Read(ref _state) == Requesting) EndStartup(complete: true);
+            return;
+        }
+        // Privacy options (or anything else outside startup): consent may have changed.
+        MainThread.BeginInvokeOnMainThread(() => ConsentChanged?.Invoke());
     }
 
     private void OnFormDismissed()
     {
-        if (Volatile.Read(ref _state) == Requesting) MarkComplete();
-        // When Complete this was the privacy options form; the "info updated" event that follows raises ConsentChanged.
+        switch (Volatile.Read(ref _flow))
+        {
+            case StartupFlow:
+                if (Volatile.Read(ref _state) == Requesting) EndStartup(complete: true);
+                break;
+            case OptionsFlow:
+                Volatile.Read(ref _optionsDone)?.TrySetResult(); // the "info updated" that follows raises ConsentChanged
+                break;
+        }
     }
 
-    private void OnFailed(string what, string? message)
+    private void OnFormOrUpdateFailed(string what, string? message)
     {
         _log.LogInformation("UMP {What} failed: {Message}", what, message);
-        // Only the session request is retried; a failing privacy options form leaves the completed session alone.
-        Interlocked.CompareExchange(ref _state, Idle, Requesting);
+        switch (Volatile.Read(ref _flow))
+        {
+            case StartupFlow:
+                if (Volatile.Read(ref _state) == Requesting) EndStartup(complete: false); // retried on the next activation
+                break;
+            case OptionsFlow:
+                Volatile.Read(ref _optionsDone)?.TrySetResult();
+                break;
+        }
+    }
+
+    /// <summary>Ends the startup flow: Complete, or back to Idle for a retry. Releases the gate for Settings.</summary>
+    private void EndStartup(bool complete)
+    {
+        if (complete) MarkComplete();
+        else Interlocked.CompareExchange(ref _state, Idle, Requesting);
+        Interlocked.CompareExchange(ref _flow, NoFlow, StartupFlow);
+        Volatile.Read(ref _startupSettled).TrySetResult();
+    }
+
+    private static TaskCompletionSource Settled()
+    {
+        var t = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        t.SetResult();
+        return t;
     }
 
     private void MarkComplete()

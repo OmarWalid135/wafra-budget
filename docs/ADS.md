@@ -38,8 +38,10 @@ choices. That is disclosed below.
       happens on an empty labelled area. If UMP does not allow ads, there is no space all session.
     - Delayed fill shows the empty labelled slot until the ad draws inside it. No fill / errors keep the same slot and
       retry after 1, 2, 4… minutes (max 15).
-    - If consent is withdrawn mid-session (privacy options), the banner is removed but the space stays until the
-      next app start, which then does not reserve it.
+    - If consent is withdrawn mid-session (privacy options), or this session's consent result disallows ads after
+      the slot was reserved from cached consent, the banner is removed and any scheduled retry is cancelled, but the
+      space stays until the next app start, which then does not reserve it. Eligibility is re-checked right before
+      every banner creation and retry.
     - Example, small phone (320 × 568 dp): banner 50 dp, slot 65 dp + the bottom safe-area inset, reserved from the
       first frame (returning user) or once after the consent form (first run); delayed fill and no-fill change
       nothing.
@@ -48,7 +50,8 @@ choices. That is disclosed below.
 - **Consent** (single owner: `MauiAdsPrivacy`; the plugin's automatic consent request is off):
   1. On app activation `MauiAdsPrivacy` runs **Google UMP** for this session. If the user's region requires it (EEA,
      UK, Switzerland, regulated US states), the consent message is shown before any ad request. A failed request is
-     retried on the next activation.
+     retried on the next activation. Settings → Privacy & ads is serialized with it: it waits for the startup flow to
+     finish before opening the privacy options form, and each form dismissal is attributed to the flow that opened it.
   2. No ad is requested until UMP reports that ads may be requested (consent check ON).
   3. After that, the Google SDK applies the user's choices through the TCF/GPP signals: if personalization was
      declined, only limited/non-personalized ads are served.
@@ -76,7 +79,9 @@ choices. That is disclosed below.
 - The app id and the banner id are chosen **as a pair** per platform (W51): production only when **both** are present
   and well-formed (`ca-app-pub-<16 digits>~<10 digits>` and `ca-app-pub-<16 digits>/<10 digits>`), otherwise **both**
   fall back to Google's test pair, so a mixed test/production pair cannot be built. `AdMobIds.IsTest` reflects the pair
-  in use.
+  in use. Google's public **sample** publisher id `ca-app-pub-3940256099942544` is never accepted as production, even
+  when passed explicitly: a normal Release gets the test pair with `IsTest=true`, a public build fails. CI step "AdMob
+  ID gate self-test" checks exactly that on every run.
   - Ordinary Release build: the fallback prints warning `WAFRA_ADS` (the app never crashes for a missing
     `APPLICATION_ID` / `GADApplicationIdentifier`, but earns nothing).
   - **Store build:** `-p:WafraPublicRelease=true` makes the same case a build **error** `WAFRA_ADS` (and requires

@@ -543,4 +543,62 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
             Assert.Contains(JsonNamingPolicy.CamelCase.ConvertName(prop.Name), DiffFields(Output.Text(r)));
         }
     }
+
+    // ------------------------------------------------------------------ review 8 (W52: content hash, Core's third LWW key)
+
+    /// <summary>Removes the post-write content hash from every journaled version (a journal written before review 8).</summary>
+    private void StripJournalHashes()
+    {
+        var root = JsonNode.Parse(File.ReadAllText(_path))!.AsObject();
+        foreach (var e in root[LedgerStore.JournalKey]!["entries"]!.AsArray())
+            foreach (var list in new[] { "records", "touched" })
+                foreach (var rec in e![list]!.AsArray()) rec!.AsObject().Remove("hash");
+        File.WriteAllText(_path, root.ToJsonString());
+    }
+
+    [Fact]
+    public void W52_MergeWithSameIdTicksDevice_ButDifferentAmount_IsNotUndone()
+    {
+        var w = new WriteTools(Ledger());
+        var id = Data(w.AddExpense("5", "coffee", note: "w52")).GetProperty("created").GetProperty("id").GetString()!;
+        Assert.NotNull(Ledger(false).LoadAll().Journal.Entries.Last().Records.Single().Hash);
+        // a merge (Core W45: higher ContentHash wins on an exact (UpdatedAt, DeviceId) tie) replaced the content under the same version
+        Tamper(s => s.Tx.Single(x => x.Id == id).Amount = 7m);
+        var r = w.UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("different content than the MCP wrote", Output.Text(r));
+        var tx = WafraService.FindAny(Ledger(false).Load().Tx, id)!;
+        Assert.False(tx.Deleted);
+        Assert.Equal(7m, tx.Amount);
+    }
+
+    [Fact]
+    public void W52_UntouchedRecord_UndoWorks()
+    {
+        var w = new WriteTools(Ledger());
+        var id = Data(w.AddExpense("5", "coffee", note: "w52 ok")).GetProperty("created").GetProperty("id").GetString()!;
+        Data(w.UndoLastWrite());
+        Assert.True(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
+    }
+
+    [Fact]
+    public void W52_PreHashEntry_GoesThroughTheRebuildComparison()
+    {
+        var w = new WriteTools(Ledger());
+        // untouched pre-hash entry → rebuild matches → undo allowed
+        var ok = Data(w.AddExpense("5", "coffee", note: "prehash ok")).GetProperty("created").GetProperty("id").GetString()!;
+        StripJournalHashes();
+        Data(w.UndoLastWrite());
+        Assert.True(WafraService.FindAny(Ledger(false).Load().Tx, ok)!.Deleted);
+
+        // pre-hash entry whose content changed under the same id/ticks/device → rebuild differs → refused, naming the field
+        var id = Data(w.AddExpense("5", "coffee", note: "prehash changed")).GetProperty("created").GetProperty("id").GetString()!;
+        StripJournalHashes();
+        Tamper(s => s.Tx.Single(x => x.Id == id).Amount = 7m);
+        var r = w.UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("predates content-hash tracking", Output.Text(r));
+        Assert.Contains("amount", DiffFields(Output.Text(r)));
+        Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
+    }
 }

@@ -26,8 +26,10 @@ namespace Wafra.App.Services;
 /// <item>Delayed fill: the reserved slot shows the "Ad" label on the neutral background until the ad draws inside it.
 /// No fill / error: the same empty reserved slot stays; a new banner is tried after a back-off (1, 2, 4… min, max 15).
 /// Neither changes any height.</item>
-/// <item>Consent withdrawn mid-session (privacy options): the banner is removed and nothing more is requested, but the
-/// space stays until the next app start, where it is not reserved (the one safe moment to remove it).</item>
+/// <item>Consent withdrawn mid-session (privacy options), or this session's UMP result disallows ads after the slot was
+/// reserved from cached consent (W53): the banner is removed, any scheduled retry / delayed first request is cancelled
+/// and nothing more is requested, but the space stays until the next app start, where it is not reserved (the one safe
+/// moment to remove it). Eligibility is also re-checked right before every banner creation and retry.</item>
 /// </list>
 /// </summary>
 public sealed class AdBannerController(MauiAdsPrivacy privacy, ILogger<AdBannerController> log)
@@ -49,20 +51,26 @@ public sealed class AdBannerController(MauiAdsPrivacy privacy, ILogger<AdBannerC
         label.Text = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar" ? "إعلان" : "Ad";
         privacy.ConsentChanged += OnConsentChanged;
 
+        // W53: the session result is always re-checked, also when the slot was reserved from CACHED consent.
+        if (!privacy.IsSessionConsentComplete) privacy.SessionConsentCompleted += OnSessionConsentCompleted;
+
         if (privacy.CanRequestAds())
         {
             Reserve(late: false); // in the first layout: the slot never appears or changes later
-        }
-        else if (!privacy.IsSessionConsentComplete)
-        {
-            privacy.SessionConsentCompleted += OnSessionConsentCompleted;
         }
     }
 
     private void OnSessionConsentCompleted()
     {
         privacy.SessionConsentCompleted -= OnSessionConsentCompleted;
-        if (!_reserved && privacy.CanRequestAds()) Reserve(late: true);
+        if (!_reserved)
+        {
+            if (privacy.CanRequestAds()) Reserve(late: true);
+        }
+        else
+        {
+            SyncEligibility(); // reserved from cached consent: this session's answer may now disallow ads
+        }
     }
 
     private void Reserve(bool late)
@@ -80,12 +88,17 @@ public sealed class AdBannerController(MauiAdsPrivacy privacy, ILogger<AdBannerC
     private void OnConsentChanged()
     {
         if (!_reserved) return; // never add the slot mid-session; the next app start decides
-        if (!privacy.CanRequestAds())
-        {
-            _stopped = true;
-            _retry?.Cancel();
-            if (_host is not null) _host.Content = null; // space stays (no mid-session collapse)
-        }
+        SyncEligibility();
+    }
+
+    /// <summary>
+    /// Applies the current eligibility to a reserved slot. Not eligible: clear the banner and cancel any scheduled
+    /// retry / delayed first request, but keep the slot and its height for this session (no layout jump; the next app
+    /// start does not reserve it). Eligible again: resume.
+    /// </summary>
+    private void SyncEligibility()
+    {
+        if (!privacy.CanRequestAds()) StopAds();
         else if (_stopped)
         {
             _stopped = false;
@@ -94,9 +107,19 @@ public sealed class AdBannerController(MauiAdsPrivacy privacy, ILogger<AdBannerC
         }
     }
 
+    private void StopAds()
+    {
+        _stopped = true;
+        _retry?.Cancel();
+        if (_host is not null) _host.Content = null; // space stays (no mid-session collapse)
+        log.LogInformation("Ads no longer allowed this session: banner cleared, retries cancelled, space kept.");
+    }
+
     private void CreateBanner()
     {
         if (_host is null || _stopped) return;
+        // W53: re-checked immediately before every creation (first request, delayed first request, each retry).
+        if (!privacy.CanRequestAds()) { StopAds(); return; }
         var banner = new BannerAd
         {
             AdSize = AdSize.SmartBanner, // anchored adaptive: full safe-area width, the height reserved above
@@ -109,6 +132,7 @@ public sealed class AdBannerController(MauiAdsPrivacy privacy, ILogger<AdBannerC
         banner.OnAdFailedToLoad += (_, e) => MainThread.BeginInvokeOnMainThread(() =>
         {
             log.LogInformation("Ad failed to load: {Message}", e?.Message);
+            if (_stopped) return;
             ScheduleBanner(TimeSpan.FromMinutes(Math.Min(15, Math.Pow(2, Math.Min(_failures++, 4)))));
         });
         _host.Content = banner;

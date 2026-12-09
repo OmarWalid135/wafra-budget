@@ -161,6 +161,23 @@ jobs:
             echo "FIREBASE_ANDROID_JSON_B64 not set: building with FCM disabled."
           fi
 
+      # W51 self-test of the AdMob ID gate (target only, seconds): Google's SAMPLE ids must never count as production.
+      # (1) a public build with the literal sample ids fails; (2) a normal Release with them gets the test pair, IsTest=true;
+      # (3) a public build with a well-formed non-sample pair passes with IsTest=false. Uses fake ids, no secrets.
+      - name: AdMob ID gate self-test
+        run: |
+          set -uo pipefail
+          P=src/Wafra.App/Wafra.App.csproj
+          O="-t:WafraAdMobIds -nologo -v:m -p:TargetFramework=net10.0-android -p:Configuration=Release -p:IntermediateOutputPath=$RUNNER_TEMP/admobgate/"
+          SA='ca-app-pub-3940256099942544~3347511713'; SB='ca-app-pub-3940256099942544/6300978111'
+          if dotnet msbuild $P $O -p:WafraPublicRelease=true -p:AdMobAndroidAppId=$SA -p:AdMobAndroidBannerId=$SB; then
+            echo "::error::public build accepted Google's sample ids"; exit 1; fi
+          T=$(dotnet msbuild $P -p:TargetFramework=net10.0-android -p:Configuration=Release -p:AdMobAndroidAppId=$SA -p:AdMobAndroidBannerId=$SB -getProperty:_AdIsTest)
+          [ "$T" = "true" ] || { echo "::error::sample ids must give IsTest=true (got '$T')"; exit 1; }
+          dotnet msbuild $P $O -p:WafraPublicRelease=true -p:AdMobAndroidAppId='ca-app-pub-1234567890123456~1234567890' -p:AdMobAndroidBannerId='ca-app-pub-1234567890123456/1234567890' || { echo "::error::valid pair rejected"; exit 1; }
+          grep -q "IsTest = false" "$RUNNER_TEMP/admobgate/WafraAdMobIds.g.cs" || { echo "::error::valid pair not IsTest=false"; exit 1; }
+          echo "AdMob ID gate OK."
+
       # Release + APK format: trimmed, assemblies embedded (runs standalone when sideloaded),
       # signed with the debug key because no keystore is supplied. versionCode = run number.
       # W30: two variants. Play (default WafraSms=false: no SMS permission) and the direct/sideload APK with

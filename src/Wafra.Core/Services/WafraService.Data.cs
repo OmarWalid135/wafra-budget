@@ -310,40 +310,111 @@ public sealed partial class WafraService
         return string.CompareOrdinal(ContentHash(a), ContentHash(b));
     }
 
-    /// <summary>W45: stable content hash of a record — lowercase hex SHA-256 of its canonical JSON (the record's stored JSON
-    /// with object keys sorted ordinally at every level, compact). Identical content → identical hash on every platform.</summary>
-    public static string ContentHash(SyncEntity e)
+    /// <summary>
+    /// Merge order. Household merge (two live ledgers converging): full CompareVersion, including the W45 content tie-break.
+    /// Restore (ImportJson of a backup): only the stamp (UpdatedAt, DeviceId), so an equal stamp keeps its documented meaning
+    /// "the backup's copy wins": e.g. unversioned JS-prototype records (MinValue, "") must restore their own content, not
+    /// whichever copy has the higher hash.
+    /// </summary>
+    private static int MergeCompare(SyncEntity incoming, SyncEntity mine, bool household)
     {
-        var node = JsonSerializer.SerializeToNode(e, e.GetType(), WafraJson.Options);
-        var sb = new StringBuilder();
-        WriteCanonical(node, sb);
-        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+        if (household) return CompareVersion(incoming, mine);
+        var c = incoming.UpdatedAt.CompareTo(mine.UpdatedAt);
+        return c != 0 ? c : string.CompareOrdinal(incoming.DeviceId ?? "", mine.DeviceId ?? "");
     }
 
-    private static void WriteCanonical(System.Text.Json.Nodes.JsonNode? n, StringBuilder sb)
+    /// <summary>
+    /// W45 / review-8: stable content hash of a record — lowercase hex SHA-256 of <see cref="ContentCanonicalJson"/> (UTF-8).
+    /// Two devices must compute the same hash for the same content whatever their culture, .NET version or build, so the
+    /// canonical form depends only on the JSON VALUES, never on serializer formatting:
+    /// <list type="bullet">
+    /// <item>object keys sorted ordinally at every level; compact (no whitespace);</item>
+    /// <item>numbers parsed invariantly and normalized (3.50 → 3.5, 1.0 → 1, -0 → 0); only digits, '-', '.' are emitted;</item>
+    /// <item>strings escaped by this method, not by a runtime encoder: only '"', '\' and U+0000–U+001F (as \u00xx, lowercase);
+    /// every other character (Arabic, emoji, '&lt;', '+', ...) is written raw;</item>
+    /// <item>properties with a default value (null, false, 0, "", [], or an object of only defaults) are omitted, so a newer
+    /// build that adds a property does not change the hash of records that don't use it (old and new builds agree);</item>
+    /// <item>the version fields updatedAt and deviceId are excluded (the hash only breaks ties where both are equal).</item>
+    /// </list>
+    /// Enum names are pinned with JsonStringEnumMemberName, dates are invariant 'yyyy-MM-dd'. Pinned by a literal-hash test.
+    /// </summary>
+    public static string ContentHash(SyncEntity e) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(ContentCanonicalJson(e))));
+
+    /// <summary>The canonical JSON that <see cref="ContentHash"/> hashes (see there for the rules).</summary>
+    public static string ContentCanonicalJson(SyncEntity e)
     {
-        switch (n)
+        using var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(e, e.GetType(), WafraJson.Options));
+        var sb = new StringBuilder();
+        WriteCanonical(doc.RootElement, sb, topLevel: true);
+        return sb.ToString();
+    }
+
+    private static readonly string[] VersionKeys = { "updatedAt", "deviceId" };
+
+    private static void WriteCanonical(JsonElement v, StringBuilder sb, bool topLevel = false)
+    {
+        switch (v.ValueKind)
         {
-            case null: sb.Append("null"); break;
-            case System.Text.Json.Nodes.JsonObject o:
+            case JsonValueKind.Object:
                 sb.Append('{');
                 var first = true;
-                foreach (var kv in o.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                foreach (var p in v.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
                 {
+                    if (IsDefaultValue(p.Value) || (topLevel && VersionKeys.Contains(p.Name))) continue;
                     if (!first) sb.Append(',');
                     first = false;
-                    sb.Append(JsonSerializer.Serialize(kv.Key, WafraJsonContext.Default.String)).Append(':');
-                    WriteCanonical(kv.Value, sb);
+                    WriteCanonicalString(p.Name, sb);
+                    sb.Append(':');
+                    WriteCanonical(p.Value, sb);
                 }
                 sb.Append('}');
                 break;
-            case System.Text.Json.Nodes.JsonArray arr:
+            case JsonValueKind.Array:
                 sb.Append('[');
-                for (var i = 0; i < arr.Count; i++) { if (i > 0) sb.Append(','); WriteCanonical(arr[i], sb); }
+                var i = 0;
+                foreach (var x in v.EnumerateArray()) { if (i++ > 0) sb.Append(','); WriteCanonical(x, sb); }
                 sb.Append(']');
                 break;
-            default: sb.Append(n.ToJsonString(WafraJson.Options)); break;
+            case JsonValueKind.String: WriteCanonicalString(v.GetString()!, sb); break;
+            case JsonValueKind.Number: sb.Append(CanonicalNumber(v.GetRawText())); break;
+            case JsonValueKind.True: sb.Append("true"); break;
+            case JsonValueKind.False: sb.Append("false"); break;
+            default: sb.Append("null"); break;
         }
+    }
+
+    private static bool IsDefaultValue(JsonElement v) => v.ValueKind switch
+    {
+        JsonValueKind.Null or JsonValueKind.Undefined or JsonValueKind.False => true,
+        JsonValueKind.Number => CanonicalNumber(v.GetRawText()) == "0",
+        JsonValueKind.String => v.GetString()!.Length == 0,
+        JsonValueKind.Array => v.GetArrayLength() == 0,
+        JsonValueKind.Object => v.EnumerateObject().All(p => IsDefaultValue(p.Value)),
+        _ => false,
+    };
+
+    /// <summary>Invariant, scale-free decimal text: "3.50" → "3.5", "1.0" → "1", "-0.00" → "0", "1e2" → "100".</summary>
+    private static string CanonicalNumber(string raw)
+    {
+        if (!decimal.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d))
+            return raw.ToLowerInvariant(); // outside decimal range: not produced by any Wafra entity
+        if (d == 0m) return "0";
+        d /= 1.0000000000000000000000000000m; // drops trailing zeros (normalizes the decimal scale)
+        return d.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static void WriteCanonicalString(string s, StringBuilder sb)
+    {
+        sb.Append('"');
+        foreach (var ch in s)
+        {
+            if (ch == '"') sb.Append("\\\"");
+            else if (ch == '\\') sb.Append("\\\\");
+            else if (ch < 0x20) sb.Append("\\u").Append(((int)ch).ToString("x4", System.Globalization.CultureInfo.InvariantCulture));
+            else sb.Append(ch);
+        }
+        sb.Append('"');
     }
 
     private static void MergeList<T>(List<T> local, List<T> incoming, bool household, ref int added, ref int updated) where T : SyncEntity
@@ -353,7 +424,7 @@ public sealed partial class WafraService
             var i = local.FindIndex(x => x.Id == item.Id);
             if (i < 0) { local.Add(item); added++; continue; }
             var mine = local[i];
-            var cmp = CompareVersion(item, mine);
+            var cmp = MergeCompare(item, mine, household);
             if (household ? cmp <= 0 : cmp < 0) continue;
             local[i] = item; updated++; // recurring cursors are reconciled after the merge (W22: ReconcileRecurringCursors)
         }
@@ -371,7 +442,7 @@ public sealed partial class WafraService
         foreach (var r in src.Recurring)
         {
             var mine = FindAny(state.Recurring, r.Id);
-            var cmp = mine is null ? 1 : CompareVersion(r, mine);
+            var cmp = mine is null ? 1 : MergeCompare(r, mine, household);
             winnerSide[r.Id] = (household ? cmp > 0 : cmp >= 0) ? incomingPosts[r.Id] : localPosts[r.Id];
         }
         MergeList(state.Categories, src.Categories, household, ref added, ref updated);
@@ -393,7 +464,7 @@ public sealed partial class WafraService
         {
             var mine = FindAny(ls.Members, m.Id);
             if (mine is null) { ls.Members.Add(new Member { Id = m.Id, Name = m.Name, UpdatedAt = m.UpdatedAt, DeviceId = m.DeviceId, Deleted = m.Deleted }); continue; }
-            var cmp = CompareVersion(m, mine);
+            var cmp = MergeCompare(m, mine, household);
             if (household ? cmp <= 0 : cmp < 0) continue;
             mine.Name = m.Name; mine.UpdatedAt = m.UpdatedAt; mine.DeviceId = m.DeviceId; mine.Deleted = m.Deleted;
         }
