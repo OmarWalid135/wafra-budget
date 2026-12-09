@@ -1749,7 +1749,7 @@
   }
   function renderRecovery() {
     obShell([
-      h('div', { class: 'ob-logo', 'aria-hidden': 'true', text: '🛟' }),
+      h('div', { class: 'ob-logo', 'aria-hidden': 'true', text: '🔄' }),
       h('h1', { class: 'ob-title', text: t('recovery_title') }),
       h('p', { class: 'ob-sub', text: t('recovery_body') }),
       recovery.key ? h('p', { class: 'muted small', dir: 'ltr', text: recovery.key }) : h('p', { class: 'muted small', text: t('recovery_no_copy') }),
