@@ -26,10 +26,10 @@ public sealed class Review8Tests : TestBase
     // The literal values below are the cross-platform contract: any change here makes old and new builds pick different
     // winners for equal-version conflicts (W45). Do not update them without a migration plan.
     private const string PinnedCanonical =
-        "{\"amount\":3.5,\"catId\":\"cat_freelance\",\"date\":\"2026-12-10\",\"id\":\"rec_r1_2026-12-09\",\"memberId\":\"m_me\","
+        "{\"amount\":3.5,\"catId\":\"cat_freelance\",\"date\":\"2026-12-10\",\"deleted\":false,\"id\":\"rec_r1_2026-12-09\",\"memberId\":\"m_me\","
         + "\"note\":\"دفعة \\\"تصميم\\\" <logo> & co\\\\ 💚\\u000a\",\"occurrence\":\"2026-12-09\",\"recurringId\":\"r1\","
         + "\"source\":\"manual\",\"type\":\"income\",\"walletId\":\"w_bank\"}";
-    private const string PinnedHash = "9bace74b181694b36819775142b82857e9396d3c73afef1003f1fe8b3ab33995"; // also computed independently with Node crypto
+    private const string PinnedHash = "333d84236c59aa6f5b5f1a6bc5a82ad9628623562ce6ef6624684c1eec90b9a7"; // W54 re-pin; also computed independently with Node crypto
 
     [Fact]
     public void ContentHash_IsPinnedToALiteralValue()
@@ -68,10 +68,11 @@ public sealed class Review8Tests : TestBase
         var other = Sample(); other.UpdatedAt = other.UpdatedAt.ToOffset(TimeSpan.FromHours(3)).AddTicks(1); other.DeviceId = "dev-x";
         Assert.Equal(PinnedHash, WafraService.ContentHash(other));
 
-        // default-valued properties are omitted: explicit null/""/false equals "absent" (a newer build adding a property
-        // with a default value keeps the hashes of existing records unchanged)
-        var d = Sample(); d.ToWalletId = null; d.CaptureId = null; d.Created = ""; d.Deleted = false;
+        // W54: only null/absent is omitted; explicit null equals absent, but "" (and 0/false) is content
+        var d = Sample(); d.ToWalletId = null; d.CaptureId = null; d.Created = null;
         Assert.Equal(PinnedHash, WafraService.ContentHash(d));
+        var empty = Sample(); empty.Created = "";
+        Assert.NotEqual(PinnedHash, WafraService.ContentHash(empty));
         var tomb = Sample(); tomb.Deleted = true;
         Assert.NotEqual(PinnedHash, WafraService.ContentHash(tomb));
 

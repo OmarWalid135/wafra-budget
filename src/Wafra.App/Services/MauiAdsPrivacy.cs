@@ -44,6 +44,10 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
     private bool _inRequestCall;
     private TaskCompletionSource _startupSettled = Settled();
     private TaskCompletionSource? _optionsDone;
+    private bool _optionsCallerGaveUp;
+#if ANDROID
+    private WeakReference<Android.App.Activity>? _optionsActivity;
+#endif
 #if IOS
     private bool _attDetermined;
     private int _attInFlight;
@@ -80,6 +84,7 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
     /// <summary>App became active (Android OnResume, iOS OnActivated). Main thread.</summary>
     public void OnAppActivated()
     {
+        ReleaseOrphanedOptionsGate(); // W48 guard: a Settings form that never reported and is provably gone
         // Start (or retry) the session request only when no form of either flow is open.
         if (Volatile.Read(ref _state) == Idle && Interlocked.CompareExchange(ref _flow, StartupFlow, NoFlow) == NoFlow)
         {
@@ -113,6 +118,11 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
     /// Settings → Privacy &amp; ads. Serialized with the startup flow: while the startup consent request/form is in
     /// progress this waits for it to finish (up to 5 min, then returns without opening), and only then opens the
     /// privacy options form, owned by <see cref="OptionsFlow"/>, so its dismissal can never complete startup.
+    /// <para>W48 (review 9): the gate stays owned by Settings until the NATIVE form terminates (its own dismissal or
+    /// error event), not until this caller stops waiting. The caller may time out (10 min) and return; the gate is then
+    /// still held, startup cannot take it, and the late dismissal is still credited to Settings. Only if the plugin never
+    /// reports is the gate recovered, by <see cref="ReleaseOrphanedOptionsGate"/> on a later activation, and only when no
+    /// form can still be presented.</para>
     /// </summary>
     public async Task ShowPrivacyOptionsAsync()
     {
@@ -128,25 +138,93 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
             }
             if (!owned)
             {
-                _log.LogInformation("Privacy options not opened: another consent flow is still running.");
+                _log.LogInformation("Privacy options not opened: another consent flow (or a form) is still open.");
                 return;
             }
             Volatile.Write(ref _optionsDone, done);
-            await MainThread.InvokeOnMainThreadAsync(_consent.ShowPrivacyOptionsForm);
-            await done.Task.WaitAsync(TimeSpan.FromMinutes(10));
+            _optionsCallerGaveUp = false;
+            try
+            {
+                await MainThread.InvokeOnMainThreadAsync(() =>
+                {
+#if ANDROID
+                    _optionsActivity = Platform.CurrentActivity is { } act ? new WeakReference<Android.App.Activity>(act) : null;
+#endif
+                    _consent.ShowPrivacyOptionsForm();
+                });
+            }
+            catch
+            {
+                ReleaseOptionsGate(); // the form never opened
+                throw;
+            }
+            try
+            {
+                await done.Task.WaitAsync(TimeSpan.FromMinutes(10));
+            }
+            catch (TimeoutException)
+            {
+                // The caller stops waiting; the form may still be on screen, so the gate stays owned by Settings.
+                _optionsCallerGaveUp = true;
+                _log.LogInformation("Privacy options: no dismissal after 10 min; Settings keeps the consent gate until the form reports.");
+            }
         }
         catch (Exception ex)
         {
             _log.LogWarning("UMP privacy options failed: {Type}", ex.GetType().Name); // never throws to the UI
         }
-        finally
+    }
+
+    /// <summary>Settings' form terminated (dismissed or error): releases the gate. Main thread.</summary>
+    private void ReleaseOptionsGate()
+    {
+        Volatile.Read(ref _optionsDone)?.TrySetResult();
+        Volatile.Write(ref _optionsDone, null);
+        _optionsCallerGaveUp = false;
+#if ANDROID
+        _optionsActivity = null;
+#endif
+        Interlocked.CompareExchange(ref _flow, NoFlow, OptionsFlow);
+    }
+
+    /// <summary>
+    /// Guard for a plugin that never reports the end of the Settings form: on activation, if Settings still owns the
+    /// gate, its caller already gave up waiting, and no form can still be presented, the gate is released. Detection:
+    /// iOS: no view controller is presented over the key window's root (the UMP form is a presented view controller);
+    /// Android: the activity that showed the form (the UMP form is a dialog inside it) is gone, finishing or no longer
+    /// the current one. If it cannot be proven that no form is on screen, the gate stays owned. A process restart
+    /// starts with a free gate anyway (in-memory state).
+    /// </summary>
+    private void ReleaseOrphanedOptionsGate()
+    {
+        if (Volatile.Read(ref _flow) != OptionsFlow || !_optionsCallerGaveUp) return;
+        try
         {
-            if (owned)
-            {
-                Interlocked.CompareExchange(ref _optionsDone, null, done);
-                Interlocked.CompareExchange(ref _flow, NoFlow, OptionsFlow);
-            }
+            if (IsConsentFormPossiblyPresented()) return;
+            _log.LogInformation("Privacy options form no longer presented and never reported: releasing the consent gate.");
+            ReleaseOptionsGate();
         }
+        catch (Exception ex)
+        {
+            _log.LogWarning("Consent gate check failed: {Type}", ex.GetType().Name); // keep the gate
+        }
+    }
+
+    private bool IsConsentFormPossiblyPresented()
+    {
+#if IOS
+        var root = UIKit.UIApplication.SharedApplication.ConnectedScenes
+            .OfType<UIKit.UIWindowScene>()
+            .SelectMany(sc => sc.Windows)
+            .FirstOrDefault(w => w.IsKeyWindow)?.RootViewController;
+        return root?.PresentedViewController is not null;
+#elif ANDROID
+        if (_optionsActivity is null || !_optionsActivity.TryGetTarget(out var shown)) return false;
+        if (shown.IsDestroyed || shown.IsFinishing) return false;
+        return ReferenceEquals(shown, Platform.CurrentActivity);
+#else
+        return true;
+#endif
     }
 
     private void OnInfoUpdated()
@@ -169,7 +247,7 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
                 if (Volatile.Read(ref _state) == Requesting) EndStartup(complete: true);
                 break;
             case OptionsFlow:
-                Volatile.Read(ref _optionsDone)?.TrySetResult(); // the "info updated" that follows raises ConsentChanged
+                ReleaseOptionsGate(); // the form's own dismissal; the "info updated" that follows raises ConsentChanged
                 break;
         }
     }
@@ -183,7 +261,7 @@ public sealed class MauiAdsPrivacy : IAdsPrivacy
                 if (Volatile.Read(ref _state) == Requesting) EndStartup(complete: false); // retried on the next activation
                 break;
             case OptionsFlow:
-                Volatile.Read(ref _optionsDone)?.TrySetResult();
+                ReleaseOptionsGate(); // the form's own error
                 break;
         }
     }

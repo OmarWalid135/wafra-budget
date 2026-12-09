@@ -243,7 +243,7 @@ The JS suite ran in the reviewer's environment: 261/261.
 - keys sorted ordinally, compact;
 - numbers parsed invariantly and normalized (`3.50` → `3.5`, `-0` → `0`);
 - strings escaped by Core: only `"`, `\` and U+0000–U+001F (as `\u00xx`); Arabic, emoji and `<`/`&`/`+` are written raw;
-- default-valued properties omitted (null, false, 0, "", [], all-default objects);
+- default-valued properties omitted (null, false, 0, "", [], all-default objects) (superseded by W54, Review 9: only null/absent is omitted; 0, false and "" are kept, and the literal hash was re-pinned);
 - the version fields `updatedAt`/`deviceId` excluded.
 
 Tests in `Review8Tests`:
@@ -256,3 +256,56 @@ Tests in `Review8Tests`:
 - restore: the stamp only, so an equal stamp keeps the backup's copy.
 
 Test: `Review8Tests.Restore_EqualStampAlwaysTakesTheBackupCopy_HouseholdUsesTheContentHash`. `CompareVersion` itself is unchanged and remains what the W52 undo check should use.
+
+## Review 9: ChatGPT re-review, commit f7a8885 (2026-12-09)
+
+**Verdicts on earlier findings:**
+
+| ID | Verdict |
+|---|---|
+| W48 | Partial at f7a8885 (Host); see the W48 row below for the review-9 fix |
+| W51 | Fixed |
+| W52 | Fixed |
+| W53 | Fixed |
+| Restore equal-stamp tie (review-8 Core follow-up) | Fixed |
+| ContentHash stability (review-8 Core follow-up) | Partial: see W54 |
+
+**Findings:**
+
+| ID | Sev | Owner | Finding | Fix direction | Status |
+|---|---|---|---|---|---|
+| W48 | medium | Host | The Settings timeout released gate ownership while its native form could still be open, so a late dismissal could be credited to a later flow | Ownership lasts until the native form ends; guard for a plugin that never reports | Fixed (review-9): Settings keeps the consent gate until the privacy-options form's own dismissal or error event (ReleaseOptionsGate). The 10-minute caller timeout only stops the await; the gate stays with Settings, startup can't take it, and the late dismissal is still credited to Settings. If the form never opens, the gate is released at once. Guard ReleaseOrphanedOptionsGate on each activation releases it only if the caller gave up and no form can be presented (iOS: nothing presented over the key window's root; Android: the showing activity is destroyed, finishing or not current). A restart starts with a free gate. Android and iOS compile 0/0; no device run |
+| W54 | high | Core | `ContentCanonicalJson` omitted both null and numeric 0 (and false / ""). For `Recurring.RemainingCount`, null = repeat forever and 0 = stop, and import accepts both: two otherwise identical active rules with equal stamps hashed equal, each household kept its local copy, and at the next due date one posted the bill while the other deactivated | (1) Never canonicalize different meanings the same: keep 0, false and "", omit only absent/null. (2) Forward compatibility by rule and test: a property added after hash schema v1 must be absent on a fresh record; a reflection test pins the v1 property list. (3) Audit every entity for null-vs-default collisions. (4) Re-pin the literal hash and verify it independently. (5) MCP journal hashes follow (it calls `WafraService.ContentHash`) | Fixed (review-9), pending re-review. See the notes below |
+
+**W54 fix notes (Core):**
+- **Canonical form.** Only null/absent properties are omitted; 0, false, "", [] and {} are kept.
+- **Round-trip normalization.** The record is first normalized by one JSON round trip through its own type. A value that the importing side replaces by an initializer (`Note` null → "", `Loan.CatId` null → "cat_loan") then hashes the same on the exporting and the importing device. Without this, keeping "" would split their hashes.
+- **Hash schema v1.** `Review9Tests.HashSchemaV1_PropertyListIsPinned` pins the JSON property list of all 14 entity types, plus the base fields id/updatedAt/deviceId/deleted.
+  - It fails if a v1 property is removed or renamed.
+  - It fails if a new property appears in the JSON of a freshly constructed record. A new property must be nullable with a null default, or `[JsonIgnore(Condition = WhenWritingDefault)]` like `Recurring.Variable`.
+  - New entity types are checked the same way.
+- **Re-pin.** The literal test now pins `"deleted":false` in the canonical text, with SHA-256 `333d8423…ec90b9a7`, recomputed independently with Node crypto.
+- **Tests.**
+  - `W54_RemainingCountNullVsZero_HashDifferently_AndHouseholdsConvergeBothWays`: equal stamps give different hashes; after a two-way exchange both sides converge on RemainingCount, Active and NextDate; a further exchange is a no-op; at the next due date both post the same number of bills, with equal balances, and they stay converged after the next exchange.
+  - `W54_NullAndTypeDefaultNeverCanonicalizeTheSame` covers every collision in the audit.
+- **Results.** Core 327, MCP 59, JS 261.
+
+**Null-vs-default audit (every SyncEntity).** Only nullable properties can collide; for non-nullable ones, absent and the default read back identically.
+
+| Property | null means | default means | Collided before W54 |
+|---|---|---|---|
+| Recurring.RemainingCount (int?) | repeat forever | 0: stop / deactivate | yes (the W54 case) |
+| Recurring.PausedReason (string?) | not paused by the system (`is null` checks in Plans/Money) | "": paused without a reason | yes |
+| PendingCapture.Balance (decimal?) | balance unknown (SMS had none) | 0: balance is zero | yes |
+| Asset.PurchaseValue (decimal?) | unknown purchase price | 0: got it for free (gain = full value) | yes |
+| Asset.Value (decimal?) | not given (gold: computed from grams × price) | 0: worth nothing | yes |
+| Asset.Grams / Asset.Karat (decimal? / int?) | not a gold asset / not given | 0 | yes (0 is invalid for gold, so mostly theoretical) |
+| Goal.AutoMonthly (decimal?) | no automatic deposit | 0: treated as none by AddGoal, but stored distinctly | yes (same meaning today) |
+| Recurring.Type (TxType?) | goal recurring (no tx type) | "expense" | no (enums are strings) |
+| Category.Kind (CategoryKind?) | not migrated yet | "daily" | no (enums are strings) |
+| Optional dates: Tx.Occurrence, Goal.Deadline, Debt.DueDate, Recurring.Anchor/StartsOn, Asset.Date | none | no default value (non-null dates are strings) | no |
+| Optional ids and texts: CatId/ToWalletId/WalletId/MemberId/GoalId/LoanId/RecurringId/CaptureId/TxId/RuleId/SuggestedCatId/Reference/SenderRef/Merchant/CardLast4/Icon/Created/Source/Lender/Phone/Sender/Note | none | "" | yes in form, but "" and null mean the same for these (Note/Phone/Lender/Loan.CatId are restored by the round-trip normalization) |
+| Non-nullable decimals and ints (Category.Budget 0 = no budget, Wallet.OpeningBalance 0, Recurring.Day 0 = Sunday, amounts) | n/a | absent ≡ 0 after a round trip | no |
+| Non-nullable bools (Deleted, Archived, Closed, Active = true default, SmsSender.Enabled = true default, Recurring.Variable) | n/a | absent ≡ default after a round trip | no |
+
+**Rule for future builds.** Any new field with a meaningful null must stay nullable with a null default. Its non-null values, including 0, false and "", are always hashed.

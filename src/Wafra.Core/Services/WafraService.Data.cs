@@ -332,8 +332,15 @@ public sealed partial class WafraService
     /// <item>numbers parsed invariantly and normalized (3.50 → 3.5, 1.0 → 1, -0 → 0); only digits, '-', '.' are emitted;</item>
     /// <item>strings escaped by this method, not by a runtime encoder: only '"', '\' and U+0000–U+001F (as \u00xx, lowercase);
     /// every other character (Arabic, emoji, '&lt;', '+', ...) is written raw;</item>
-    /// <item>properties with a default value (null, false, 0, "", [], or an object of only defaults) are omitted, so a newer
-    /// build that adds a property does not change the hash of records that don't use it (old and new builds agree);</item>
+    /// <item>W54: only ABSENT/null properties are omitted; 0, false, "", [] and {} are kept, because null and the type default
+    /// can mean different things (Recurring.RemainingCount null = forever, 0 = stop; PendingCapture.Balance null = unknown,
+    /// 0 = zero; Asset.PurchaseValue null = unknown, 0 = free);</item>
+    /// <item>the record is first normalized by one JSON round trip through its own type, so a value that the reading side
+    /// replaces by an initializer (e.g. Note null → "", Loan.CatId null → "cat_loan") hashes the same on the exporting and the
+    /// importing device;</item>
+    /// <item>forward compatibility (hash schema v1): a property added later must be absent from the JSON of a freshly
+    /// constructed record (nullable with a null default, or JsonIgnore WhenWritingDefault), so records that don't use it keep
+    /// their hash on old and new builds. Enforced by Review9Tests.HashSchemaV1_PropertyListIsPinned;</item>
     /// <item>the version fields updatedAt and deviceId are excluded (the hash only breaks ties where both are equal).</item>
     /// </list>
     /// Enum names are pinned with JsonStringEnumMemberName, dates are invariant 'yyyy-MM-dd'. Pinned by a literal-hash test.
@@ -344,7 +351,9 @@ public sealed partial class WafraService
     /// <summary>The canonical JSON that <see cref="ContentHash"/> hashes (see there for the rules).</summary>
     public static string ContentCanonicalJson(SyncEntity e)
     {
-        using var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(e, e.GetType(), WafraJson.Options));
+        var type = e.GetType();
+        var normalized = JsonSerializer.Deserialize(JsonSerializer.SerializeToUtf8Bytes(e, type, WafraJson.Options), type, WafraJson.Options)!;
+        using var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(normalized, type, WafraJson.Options));
         var sb = new StringBuilder();
         WriteCanonical(doc.RootElement, sb, topLevel: true);
         return sb.ToString();
@@ -361,7 +370,7 @@ public sealed partial class WafraService
                 var first = true;
                 foreach (var p in v.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
                 {
-                    if (IsDefaultValue(p.Value) || (topLevel && VersionKeys.Contains(p.Name))) continue;
+                    if (p.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined || (topLevel && VersionKeys.Contains(p.Name))) continue;
                     if (!first) sb.Append(',');
                     first = false;
                     WriteCanonicalString(p.Name, sb);
@@ -383,16 +392,6 @@ public sealed partial class WafraService
             default: sb.Append("null"); break;
         }
     }
-
-    private static bool IsDefaultValue(JsonElement v) => v.ValueKind switch
-    {
-        JsonValueKind.Null or JsonValueKind.Undefined or JsonValueKind.False => true,
-        JsonValueKind.Number => CanonicalNumber(v.GetRawText()) == "0",
-        JsonValueKind.String => v.GetString()!.Length == 0,
-        JsonValueKind.Array => v.GetArrayLength() == 0,
-        JsonValueKind.Object => v.EnumerateObject().All(p => IsDefaultValue(p.Value)),
-        _ => false,
-    };
 
     /// <summary>Invariant, scale-free decimal text: "3.50" → "3.5", "1.0" → "1", "-0.00" → "0", "1e2" → "100".</summary>
     private static string CanonicalNumber(string raw)
