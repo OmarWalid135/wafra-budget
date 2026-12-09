@@ -11,7 +11,6 @@ public sealed partial class WafraService
     /// <summary>Lent = they owe me; Borrowed = I owe them.</summary>
     public Debt AddDebt(WafraState state, DebtInput input)
     {
-        if (OpenDebts(state).Count() >= Limits.FreeDebts && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         var person = CleanText(input.Person);
         if (person.Length == 0 || input.Direction is not (DebtDirection.Lent or DebtDirection.Borrowed)) throw Fail(ErrorCodes.Debt);
         var amount = Amount(state, input.Amount);
@@ -161,10 +160,9 @@ public sealed partial class WafraService
         return a;
     }
 
-    /// <summary>Pro feature (Limits.FreeAssets = 0). Kind required; gold needs Grams + Karat (24/21/18), others Value.</summary>
+    /// <summary>Kind required; gold needs Grams + Karat (24/21/18), others Value.</summary>
     public Asset AddAsset(WafraState state, AssetInput input)
     {
-        if (Live(state.Assets).Count() >= Limits.FreeAssets && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         if (input.Kind is null) throw Fail(ErrorCodes.Asset);
         var a = AssetFields(state, input, new Asset { Id = Uid(), Note = "", Date = Today });
         a.Date = input.Date ?? Today;
@@ -222,11 +220,10 @@ public sealed partial class WafraService
     // ================================================================ installment loans
     /// <summary>
     /// Creates the loan + a monthly recurring (category cat_loan, anchor day = StartDate's day, RemainingCount).
-    /// Installments dated before today are assumed paid outside Wafra unless PaidInstallments is given. Counts toward the recurring limit.
+    /// Installments dated before today are assumed paid outside Wafra unless PaidInstallments is given.
     /// </summary>
     public Loan AddInstallmentLoan(WafraState state, LoanInput input, DateOnly? today = null)
     {
-        RecurringLimitCheck(state);
         var name = CleanText(input.Name);
         var total = input.TotalMonths;
         if (name.Length == 0 || total < 1 || total > 600 || input.StartDate is null) throw Fail(ErrorCodes.Loan);
@@ -254,7 +251,7 @@ public sealed partial class WafraService
         {
             Type = TxType.Expense, CatId = "cat_loan", Amount = pay, Freq = RecurrenceFreq.Monthly, Day = anchor, StartDate = first,
             WalletId = walletId, Note = name, RemainingCount = total - paid, LoanId = loanId,
-        }, t0, skipLimit: true);
+        }, t0);
         var loan = new Loan
         {
             Id = loanId, Name = name, Lender = CleanText(input.Lender), MonthlyPayment = pay, TotalMonths = total, StartDate = start,
@@ -413,8 +410,8 @@ public sealed partial class WafraService
         return sorted.OrderBy(i => i.Severity).ThenBy(i => i.Date).ToList();
     }
 
-    // ================================================================ pro (W12: signed entitlements)
-    /// <summary>FNV-1a 32-bit over UTF-16 code units (kept for the deterministic demo seed; no longer used for Pro).</summary>
+    // ================================================================ hashing
+    /// <summary>FNV-1a 32-bit over UTF-16 code units (deterministic ids: demo seed, notification ids).</summary>
     public static uint Fnv1a(string str)
     {
         uint h = 0x811c9dc5;
@@ -422,32 +419,4 @@ public sealed partial class WafraService
         return h;
     }
 
-    /// <summary>Code-based Pro only (ignores the host override; limits use the instance <see cref="HasPro"/>).
-    /// True only when Settings.ProCode was accepted by the IEntitlementVerifier in this session
-    /// (ActivateProAsync or VerifyProAsync). A code typed into storage by hand is never Pro.</summary>
-    public static bool IsPro(WafraState? state) =>
-        state?.Settings is { } s && !string.IsNullOrEmpty(s.ProCode) && s.VerifiedProCode == s.ProCode;
-
-    /// <summary>Parses + verifies a signed code; on success stores it and unlocks Pro. Invalid/unsigned → err_pro_code.</summary>
-    public async Task<bool> ActivateProAsync(WafraState state, string? code)
-    {
-        if (!ProCode.TryParse(code, out var p) || _verifier is null || !await _verifier.VerifyAsync(p!.Payload, p.Signature).ConfigureAwait(false))
-            throw Fail(ErrorCodes.ProCode);
-        state.Settings.ProCode = p.Code;
-        state.Settings.VerifiedProCode = p.Code;
-        return true;
-    }
-
-    /// <summary>Re-verifies the stored code (call after loading; WafraSession.LoadAsync does). Returns IsPro.</summary>
-    public async Task<bool> VerifyProAsync(WafraState state)
-    {
-        state.Settings.VerifiedProCode = null;
-        if (!ProCode.TryParse(state.Settings.ProCode, out var p) || _verifier is null) return false;
-        if (await _verifier.VerifyAsync(p!.Payload, p.Signature).ConfigureAwait(false)) { state.Settings.ProCode = p.Code; state.Settings.VerifiedProCode = p.Code; }
-        return IsPro(state);
-    }
-
-    [Obsolete("W12: Pro codes are signed entitlements now. Use await core.ActivateProAsync(state, code).")]
-    public static bool ActivatePro(WafraState state, string? code) =>
-        throw new NotSupportedException("Use WafraService.ActivateProAsync (signed entitlements).");
 }

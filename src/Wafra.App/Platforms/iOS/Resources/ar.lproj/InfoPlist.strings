@@ -1,0 +1,2 @@
+/* App Tracking Transparency prompt (shown after the Google UMP consent flow). */
+"NSUserTrackingUsageDescription" = "وفرة مجاني بفضل الإعلانات. السماح بذلك يتيح لـ Google عرض إعلانات أكثر ملاءمة لك. بيانات ميزانيتك لا تُشارك مع أي أحد.";

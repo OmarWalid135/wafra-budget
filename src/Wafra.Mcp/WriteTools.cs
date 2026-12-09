@@ -472,7 +472,7 @@ public sealed class WriteTools(LedgerStore ledger)
         {
             var clone = WafraJson.Clone(s);
             clone.Settings.DeviceId = ledger.DeviceId;
-            var core = new WafraService(ledger.Core.Clock, null, () => true);
+            var core = new WafraService(ledger.Core.Clock);
             switch (r.Kind)
             {
                 case "tx":

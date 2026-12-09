@@ -13,12 +13,10 @@ public sealed partial class WafraService
     /// <summary>
     /// Backup envelope {app:'wafra', version:2, exported, state} as indented JSON (same format as JS exportJSON).
     /// includeDeleted = true keeps tombstones (needed for household sync); pass false for a file meant for the JS prototype.
-    /// W12: the Pro code is never exported (backups/household files must not carry entitlements).
     /// </summary>
     public string ExportJson(WafraState state, bool includeDeleted = true)
     {
         var s = WafraJson.Clone(state);
-        s.Settings.ProCode = "";
         if (!includeDeleted)
         {
             s.Settings.Members.RemoveAll(x => x.Deleted);
@@ -360,7 +358,6 @@ public sealed partial class WafraService
         {
             ls.GoldPrices = p.GoldPrices.Clone(); ls.GoldPricesUpdated = gu;
         }
-        // W12: a backup/household file never grants Pro (the incoming ProCode is ignored; exports don't carry it).
         if (p.AdoptCurrency) ls.Currency = p.SrcCur;
         return new ImportResult(added, updated);
     }
@@ -401,13 +398,13 @@ public sealed partial class WafraService
     /// overflow-checked arithmetic; any problem → err_backup (Detail e.g. "tx[5] duplicate id") and state is untouched.
     /// Merge by id: incoming wins unless older by UpdatedAt (recurring rules never rewind NextDate). Members merged, newer
     /// gold prices adopted. Currency: a different currency is adopted only by an empty ledger (CanChangeCurrency), else
-    /// err_currency. Never grants Pro. A newer schema → err_newer_version.
+    /// err_currency. A newer schema → err_newer_version.
     /// </summary>
     public ImportResult ImportJson(WafraState state, string json) => MergeChecked(state, json, household: false);
 
     /// <summary>
     /// Household sync: same validation as ImportJson, then per-record last-write-wins (UpdatedAt, tie → DeviceId ordinal;
-    /// exact tie keeps the local copy). Tombstones propagate. Never grants Pro. Idempotent.
+    /// exact tie keeps the local copy). Tombstones propagate. Idempotent.
     /// </summary>
     public ImportResult MergeHousehold(WafraState state, string json) => MergeChecked(state, json, household: true);
 
@@ -458,7 +455,7 @@ public sealed partial class WafraService
 
     /// <summary>
     /// Demo for a married couple in Amman (Omar &amp; Sara), from the 1st of the month two months back to today.
-    /// Deterministic demo_* ids (same ids and amounts as the JS prototype; loading twice adds nothing). Bypasses Pro limits.
+    /// Deterministic demo_* ids (same ids and amounts as the JS prototype; loading twice adds nothing).
     /// Returns counts added per collection.
     /// </summary>
     public Dictionary<string, int> LoadDemo(WafraState state, DateOnly? today = null)

@@ -2,6 +2,8 @@
 @inject UiState Ui
 @inject Loc L
 @inject NavigationManager Nav
+@inject IAdsPrivacy AdsPrivacy
+@inject IAdHost Ads
 
 <SectionHead Title="@L["language"]" />
 <div class="card">
@@ -45,16 +47,33 @@
     <p class="muted small">@L["backup_help"]</p>
     <button type="button" class="btn primary block" disabled="@_busy" @onclick="ExportAsync">@L["export_json"]</button>
     <button type="button" class="btn ghost block file-btn" disabled="@_busy" @onclick="ImportAsync">@L["import_json"]</button>
-    @if (App.Entitlements.CanRedeemCodes)
-    {
-        <p class="muted small">@L["restore_pro_note"]</p>
-    }
     <div class="btn-row">
-        <button type="button" class="btn ghost" disabled="@_busy" @onclick="() => CsvAsync(true)">@L["csv_month"]@if (!App.IsPro){<span class="badge pro">PRO</span>}</button>
-        <button type="button" class="btn ghost" disabled="@_busy" @onclick="() => CsvAsync(false)">@L["csv_all"]@if (!App.IsPro){<span class="badge pro">PRO</span>}</button>
+        <button type="button" class="btn ghost" disabled="@_busy" @onclick="() => CsvAsync(true)">@L["csv_month"]</button>
+        <button type="button" class="btn ghost" disabled="@_busy" @onclick="() => CsvAsync(false)">@L["csv_all"]</button>
     </div>
 </div>
-<button type="button" class="btn ghost block" @onclick='() => Nav.NavigateTo("more/pro")'>⭐ @L["pro_title"]@if (App.IsPro){<span class="badge pro">PRO</span>}</button>
+
+@if (AdsPrivacy.IsSupported || Ads.ShowsWebBanner)
+{
+    @* Wafra is free and shows one banner ad. Native: Google's (UMP) privacy options form. Web: consent is handled by Google's
+       own consent message on the site. *@
+    <SectionHead Title="@L["privacy_ads"]" />
+    <div class="card stack privacy-ads">
+        <p class="muted small">@L["privacy_ads_desc"]</p>
+        @if (AdsPrivacy.IsSupported)
+        {
+            @if (_adsRequired)
+            {
+                <p class="small" role="status">@L["privacy_ads_required"]</p>
+            }
+            <button type="button" class="btn ghost block privacy-ads-btn" disabled="@_busy" @onclick="AdsPrivacyAsync">🛡️ @L["privacy_ads"]</button>
+        }
+        else
+        {
+            <p class="small privacy-ads-web">@L["privacy_ads_web"]</p>
+        }
+    </div>
+}
 
 <SectionHead Title="@L["data"]" />
 <div class="card stack">
@@ -71,6 +90,22 @@
 <p class="muted small center pad">@L.T("version_x", ("v", "3.0"))</p>
 
 @code {
+    private bool _adsRequired;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!AdsPrivacy.IsSupported) return;
+        try { _adsRequired = await AdsPrivacy.IsPrivacyOptionsRequiredAsync(); } catch { _adsRequired = false; }
+    }
+
+    private async Task AdsPrivacyAsync()
+    {
+        _busy = true;
+        try { await AdsPrivacy.ShowPrivacyOptionsAsync(); }
+        catch { /* contract: never throws; be safe anyway */ }
+        finally { _busy = false; }
+    }
+
     private string _confirm = "";
     private bool _busy;
 
@@ -118,7 +153,6 @@
 
     private async Task CsvAsync(bool thisMonth)
     {
-        if (!App.IsPro) { App.ShowError("err_pro_required"); return; }
         _busy = true;
         try { await App.ExportCsvAsync(thisMonth ? Ui.Month : null); }
         finally { _busy = false; }

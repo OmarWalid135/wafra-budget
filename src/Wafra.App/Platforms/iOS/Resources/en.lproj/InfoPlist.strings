@@ -1,0 +1,2 @@
+/* App Tracking Transparency prompt (shown after the Google UMP consent flow). */
+"NSUserTrackingUsageDescription" = "Wafra is free thanks to ads. Allowing this lets Google show ads that are more relevant to you. Your budget data is never shared with anyone.";

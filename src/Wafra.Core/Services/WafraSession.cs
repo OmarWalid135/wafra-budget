@@ -27,7 +27,7 @@ public sealed class WafraSession
 
     public DateOnly Today => Clock.Today;
 
-    /// <summary>Loads (or creates a default state in <paramref name="lang"/>), migrates, re-verifies the Pro code, posts due recurring,
+    /// <summary>Loads (or creates a default state in <paramref name="lang"/>), migrates, posts due recurring,
     /// saves if anything changed. A ledger from a newer app throws DomainException(err_newer_version) and is NOT saved/overwritten.
     /// State and Revision are installed together (W31).</summary>
     public async Task<WafraState> LoadAsync(string lang = "ar")
@@ -36,7 +36,6 @@ public sealed class WafraSession
         var isNew = snap is null;
         var state = snap is null ? WafraService.DefaultState(lang) : WafraService.Migrate(snap.State);
         State = state; Revision = snap?.Revision ?? 0;
-        await Core.VerifyProAsync(State).ConfigureAwait(false);
         var run = Core.CatchUpRecurring(State);
         LastPosted = run.Posted;
         Loaded = true;
@@ -64,7 +63,6 @@ public sealed class WafraSession
     public async Task ReplaceAsync(WafraState state)
     {
         State = WafraService.Migrate(state);
-        await Core.VerifyProAsync(State).ConfigureAwait(false);
         await SaveAsync().ConfigureAwait(false);
         Changed?.Invoke();
     }
@@ -89,7 +87,7 @@ public sealed class InMemoryWafraStore : IWafraStore
     public Task<StoreSnapshot?> LoadAsync()
     {
         lock (_gate)
-            return Task.FromResult(_json is null ? null : new StoreSnapshot(WafraJson.DeserializeState(_json), _rev));
+            return Task.FromResult(_json is null ? null : new StoreSnapshot(WafraJson.DeserializeState(_json)!, _rev));
     }
 
     public Task<long> SaveAsync(WafraState s, long expectedRevision)

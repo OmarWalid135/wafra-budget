@@ -124,9 +124,8 @@ public sealed class IncomeTests : TestBase
         Assert.Equal((sara.Id, true), (res[1].MemberId, res[2].Variable));
         Core.ApplySetupBills(s, new[] { new SetupBill("rent", 250, 1), new SetupBill("loan", 180, 5, Months: 24), new SetupBill("internet", 25, 10),
             new SetupBill("phone", 10, 12), new SetupBill("subs", 7, 20), new SetupBill("bills", 30, 15) });
-        Assert.False(Core.HasPro(s));
-        Assert.Equal((9, 6), (WafraService.ActiveRecurring(s).Count(), WafraService.LimitedRecurringCount(s)));
-        Throws(ErrorCodes.ProRequired, () => Core.AddRecurring(s, new RecurringInput { Type = TxType.Expense, CatId = "cat_bills", Amount = 1, Freq = RecurrenceFreq.Monthly }));
+        Assert.Equal(9, WafraService.ActiveRecurring(s).Count());
+        Assert.NotNull(Core.AddRecurring(s, new RecurringInput { Type = TxType.Expense, CatId = "cat_bills", Amount = 1, Freq = RecurrenceFreq.Monthly })); // no limit
         Assert.NotNull(Core.AddRecurring(s, new RecurringInput { Type = TxType.Income, CatId = "cat_rental", Amount = 200, Freq = RecurrenceFreq.Monthly }));
 
         // re-run: update in place, drop the freelance row, weekly/biweekly rows

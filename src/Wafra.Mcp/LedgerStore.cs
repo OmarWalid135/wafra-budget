@@ -154,7 +154,7 @@ public sealed class LedgerStore
     {
         Options = options;
         LedgerPath = Path.GetFullPath(options.LedgerPath);
-        Core = new WafraService(options.Clock, new EcdsaEntitlementVerifier());
+        Core = new WafraService(options.Clock);
         DeviceId = string.IsNullOrWhiteSpace(options.DeviceId) ? MachineDeviceId() : options.DeviceId!;
     }
 
@@ -243,7 +243,6 @@ public sealed class LedgerStore
         if (s is null) throw new DomainException(ErrorCodes.Backup, "empty");
         s = WafraService.Migrate(s);
         s.Settings.DeviceId = DeviceId;
-        Core.VerifyProAsync(s).GetAwaiter().GetResult();
         Core.PostDueRecurring(s);
         return (s, journal);
     }

@@ -12,13 +12,13 @@ The app is static files with no build step, no runtime dependencies and no serve
 
 | Module | Responsibility | Must NOT |
 |---|---|---|
-| `app/core.js` | All domain logic: validation, money rounding, summaries, safe-to-spend, recurring catch-up, wallets, debts, loans, assets, net worth, Today briefing, `evalExpr`, import/merge, Pro limits, v1 → v2 `migrate`. UMD: `window.Core` in the browser, `module.exports` in Node. | Touch the DOM, `localStorage`, `Date.now()` without an injectable date, or use `eval`/`Function`. |
+| `app/core.js` | All domain logic: validation, money rounding, summaries, safe-to-spend, recurring catch-up, wallets, debts, loans, assets, net worth, Today briefing, `evalExpr`, import/merge, v1 → v2 `migrate`. UMD: `window.Core` in the browser, `module.exports` in Node. | Touch the DOM, `localStorage`, `Date.now()` without an injectable date, or use `eval`/`Function`. |
 | `app/app.js` | Renders screens, handles events, calls Core, persists state, registers the SW, reads `?add=1`. | Contain business rules. Anything testable belongs in Core. |
 | `app/i18n.js` | `window.I18N = {en, ar}`, key → string. Core's `DomainError(code)` codes are i18n keys. | Contain logic. |
 | `app/styles.css` | Mobile-first, RTL through logical properties, 44 px touch targets, the keypad grid. | Use animations longer than 150 ms. |
 | `app/sw.js` | Versioned cache-first app shell. | Cache cross-origin requests or non-GET requests. |
 | `tests/core.test.js` | Zero-dependency Node tests of Core. | |
-| `tools/gen-pro-code.js` | Owner-only Pro code generator. | Ship inside `app/`. |
+| `tools/gen-pro-code.js` | Legacy prototype code generator (Pro is retired; used only by the prototype's tests). | Ship inside `app/`. |
 
 ## 2. Data flow
 
@@ -58,9 +58,9 @@ The app is static files with no build step, no runtime dependencies and no serve
 | Data | Data only ever lives in `localStorage` (about 5 MB, which is years of transactions). Loss risks are "clear site data" and iOS evicting storage for PWAs that aren't installed. Mitigations: backup export, the partner file, and onboarding text that asks users to install. |
 | Reminders | No push without a server. The **Today briefing** computes what is due each time the app opens. |
 
-## 4. Pro codes: known limitation
+## 4. Business model: free, ad-supported (owner, 2026-12-09)
 
-Codes have the format `WAFRA-XXXX-YYYY`, where `YYYY` is derived from an FNV-1a hash of `XXXX` plus a salt that ships in `core.js`. Anyone who reads the source can generate valid codes, and a code can be shared. **This is accepted for v2:** the price is 3 JOD, there is no server, and the cost of building enforcement is higher than the revenue at risk. If piracy becomes measurable, v3 can move validation server-side (§6) with signed, device-bound codes.
+Wafra has no Pro tier, no limits and no in-app purchases; revenue comes from one Google banner at the bottom (AdMob in the apps, AdSense on the web). No financial data reaches the ad SDK, consent goes through Google UMP, and ads stay non-personalized until consent (SPEC.md, "Ads and privacy"). The former Pro unlock codes (FNV codes in the prototype, ECDSA-signed codes in v3) and the owner-only issuer `tools/WafraProIssuer` were removed; git history keeps them. Old documents that still carry `proCode` or other Pro fields load normally and the fields are dropped.
 
 ## 5. Household sync v2 (now, $0)
 
@@ -95,7 +95,7 @@ Members are stored in `settings.members`, and every transaction has a `memberId`
 - **Android native:** a Capacitor 9 shell (`capacitor.config.json`, `webDir: app`). `android/` is generated in CI and not committed. The web app uses plain web APIs only. See [MOBILE.md](MOBILE.md).
 - **`purpose: "any maskable"`** on a single icon is accepted by browsers, but Lighthouse may warn. The mark stays inside the 80% safe zone. Separate `any` and `maskable` PNGs are a later polish item.
 
-## 8. v3 (.NET) hosts: storage safety and Pro signing keys
+## 8. v3 (.NET) hosts: storage safety
 
 ### Storage (both hosts persist the same state JSON through Core's `WafraJson`)
 
@@ -110,24 +110,3 @@ Members are stored in `settings.members`, and every transaction has a `memberId`
 Normalized per-entity tables (needed for per-record last-write-wins sync) are a v4 item; the `version` column/field
 lets that migration recognise this layout.
 
-### Pro codes (W09/W12): signed entitlements
-
-- Format `WAFRA1-<base64url(payload)>.<base64url(signature)>`; payload `wafra-pro|v1|<ID>|<yyyy-MM-dd>`;
-  ECDSA P-256 / SHA-256, IEEE P1363 signature (64 bytes). Core parses; hosts verify through `IEntitlementVerifier`.
-- **The public key has one home: `ProCode.ProductionPublicKeySpki` in Wafra.Core.** Wafra.Web verifies with WebCrypto
-  (`crypto.subtle.verify`, needs HTTPS or localhost) and the native app with .NET `ECDsa`. A placeholder or invalid key
-  makes every code invalid (fail closed).
-- **The private key never enters the repo.** During development a **DEV** key pair is used; its private key lives at
-  `%USERPROFILE%\.wafra\pro-signing-dev.pem` on the engineer's PC, and its public key is the one currently embedded
-  (labelled DEV).
-- **Before the first public release the owner must:**
-  1. Generate the production key pair on their own machine, outside any git folder:
-     `dotnet run --project tools/WafraProIssuer -- keygen %USERPROFILE%\.wafra\pro-signing-prod.pem`
-     (prints only the public key).
-  2. Paste that public key into `ProCode.ProductionPublicKeySpki`, replacing the DEV key, and release.
-  3. Back up the private key (password manager / encrypted USB). Losing it means existing codes keep working but no
-     new ones can be issued; leaking it means anyone can mint codes (rotate: new key pair + release; old codes stop working).
-  4. Issue codes with `dotnet run --project tools/WafraProIssuer -- issue <private-key.pem> [count]`.
-- Codes signed with the DEV key stop working once the production key is embedded.
-- Store builds (Play/App Store) do not sell Pro through codes: during the beta the native apps grant Pro for free
-  (`IEntitlementService`), because digital unlocks sold inside store apps must use the stores' in-app purchase.

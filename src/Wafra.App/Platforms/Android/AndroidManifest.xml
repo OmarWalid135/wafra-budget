@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- minSdk (24) / targetSdk come from Wafra.App.csproj (SupportedOSPlatformVersion / TargetFramework).
-     Wafra stores everything on the device: no INTERNET permission is needed for app data.
-     INTERNET is kept only because the Blazor WebView and Launcher (wa.me reminders) open https links. -->
+     Wafra stores everything on the device: no INTERNET permission is needed for app data. INTERNET is used by the
+     ad banner (AdMob), optional FCM announcements, and https links (wa.me reminders). No app data is ever sent. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <application
         android:allowBackup="true"
@@ -9,6 +9,9 @@
         android:roundIcon="@mipmap/appicon_round"
         android:label="Wafra"
         android:supportsRtl="true">
+        <!-- AdMob app id: ${admobAppId} is filled by Wafra.App.csproj (Google's TEST id unless a Release build gets
+             -p:AdMobAndroidAppId). Always present, so the ads SDK can never crash for a missing APPLICATION_ID. -->
+        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="${admobAppId}" />
         <!-- FCM (only active in builds with google-services.json): background announcements use this channel. -->
         <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="announcements" />
         <!-- W23: no FCM token / no Analytics before the user opts in. FcmBridge turns auto-init on only after consent. -->
@@ -16,6 +19,9 @@
         <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
     </application>
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Ads SDK: network state. The SDK also merges com.google.android.gms.permission.AD_ID (advertising ID; declared in
+         Play Data safety, docs/ADS.md). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- SPEC v4 B: reminders. Android 13+ asks POST_NOTIFICATIONS at runtime (wizard step 8 / Settings only).
          RECEIVE_BOOT_COMPLETED lets scheduled reminders survive a reboot. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

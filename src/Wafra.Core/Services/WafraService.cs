@@ -14,25 +14,15 @@ public sealed partial class WafraService
 {
     public const int StateVersion = 2;
     public const int MaxText = 200;
-    public static readonly WafraLimits Limits = new(FreeGoals: 2, FreeRecurring: 6, FreeWallets: 3, FreeDebts: 3, FreeMembers: 2, FreeAssets: 0);
     public static IReadOnlyList<string> Currencies => Money.Currencies;
 
     public IClock Clock { get; }
-    private readonly IEntitlementVerifier? _verifier;
-    private readonly Func<bool>? _proOverride;
-    /// <param name="verifier">Pro entitlement verifier (WebCrypto on web, EcdsaEntitlementVerifier on native). null = codes can never unlock Pro.</param>
-    /// <param name="proOverride">Host entitlement source (e.g. native beta "Pro free", later store purchases). When it returns true,
-    /// every free limit is lifted (see <see cref="HasPro"/>). Evaluated on each check, so it can change at runtime.</param>
-    public WafraService(IClock? clock = null, IEntitlementVerifier? verifier = null, Func<bool>? proOverride = null)
-    {
-        Clock = clock ?? SystemClock.Instance; _verifier = verifier; _proOverride = proOverride;
-    }
 
-    /// <summary>
-    /// Effective Pro for THIS service: the host override (proOverride) OR a verified signed code (static <see cref="IsPro"/>).
-    /// Every limit check (goals, recurring, wallets, debts, members, assets) uses this. UI: use HasPro, not IsPro, to show Pro state.
-    /// </summary>
-    public bool HasPro(WafraState state) => _proOverride?.Invoke() == true || IsPro(state);
+    /// <summary>Wafra is free and ad-supported: every feature is available to everyone, with no count limits.</summary>
+    public WafraService(IClock? clock = null)
+    {
+        Clock = clock ?? SystemClock.Instance;
+    }
 
     private DateOnly Today => Clock.Today;
     private string NowStamp() => IsoDate.Stamp(Clock.Now);
@@ -306,7 +296,7 @@ public sealed partial class WafraService
             Version = StateVersion,
             Settings = new Settings
             {
-                Lang = l, Currency = "JOD", ProCode = "", Onboarded = false,
+                Lang = l, Currency = "JOD", Onboarded = false,
                 Members = new() { new Member { Id = "m_me", Name = l == "ar" ? "أنا" : "Me" } },
                 CurrentMemberId = "m_me", GoldPrices = new(), GoldPricesUpdated = null, OpenOnKeypad = true,
                 DeviceId = Uid(), Notifications = DefaultNotifications(),
@@ -326,6 +316,20 @@ public sealed partial class WafraService
     /// W08: a state written by a newer app (Version &gt; StateVersion) throws err_newer_version and is left untouched (never re-stamped).</summary>
     public static WafraState Migrate(WafraState? state) => state is null ? DefaultState("ar") : MigrateInto(state, true);
 
+    /// <summary>Keys of the retired Pro tier that old documents may still carry (dropped on load; never an error).</summary>
+    private static readonly string[] LegacyProKeys = { "proCode", "pro", "isPro", "proLicense", "license", "licenseKey", "proUntil", "entitlement" };
+
+    private static void StripLegacyProFields(WafraState state)
+    {
+        foreach (var k in LegacyProKeys)
+        {
+            state.Settings.Extra?.Remove(k);
+            state.Extra?.Remove(k);
+        }
+        if (state.Settings.Extra is { Count: 0 }) state.Settings.Extra = null;
+        if (state.Extra is { Count: 0 }) state.Extra = null;
+    }
+
     internal static WafraState MigrateInto(WafraState state, bool addDefaults)
     {
         if (state.Version > StateVersion) throw Fail(ErrorCodes.NewerVersion);
@@ -335,7 +339,7 @@ public sealed partial class WafraService
         var s = state.Settings;
         if (string.IsNullOrEmpty(s.Lang)) s.Lang = lang;
         if (string.IsNullOrEmpty(s.Currency)) s.Currency = "JOD";
-        s.ProCode ??= "";
+        StripLegacyProFields(state);
         s.CurrentMemberId ??= "";
         if (s.Members is null || s.Members.Count == 0) s.Members = d.Settings.Members;
         if (Find(s.Members, s.CurrentMemberId) is null)
@@ -384,7 +388,6 @@ public sealed partial class WafraService
     // ================================================================ members
     public Member AddMember(WafraState state, string? name)
     {
-        if (Live(state.Settings.Members).Count() >= Limits.FreeMembers && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         var n = CleanText(name);
         if (n.Length == 0) throw Fail(ErrorCodes.Member);
         return AddRecord(state, state.Settings.Members, new Member { Id = Uid(), Name = n });
@@ -417,7 +420,6 @@ public sealed partial class WafraService
 
     public Wallet AddWallet(WafraState state, WalletInput input)
     {
-        if (ActiveWallets(state).Count() >= Limits.FreeWallets && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         var name = CleanText(input.Name);
         if (name.Length == 0 || !Enum.IsDefined(input.Kind)) throw Fail(ErrorCodes.Wallet);
         var w = new Wallet
@@ -447,7 +449,6 @@ public sealed partial class WafraService
     {
         var w = GetWallet(state, id) ?? throw Fail(ErrorCodes.Wallet);
         if (archived && !w.Archived && ActiveWallets(state).Count() <= 1) throw Fail(ErrorCodes.Wallet);
-        if (!archived && w.Archived && ActiveWallets(state).Count() >= Limits.FreeWallets && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         w.Archived = archived;
         Touch(state, w);
         return w;

@@ -26,7 +26,7 @@ public class W05CurrencyLockTests : TestBase
     [Theory, MemberData(nameof(Locks))]
     public void AnyMonetaryDataLocksCurrency(string what)
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         switch (what)
         {
             case "tx": Exp(s, "cat_food", 1, "2026-12-01"); break;
@@ -67,7 +67,7 @@ public class W06MoneyRangeTests : TestBase
 {
     private string Backup()
     {
-        var s = Pro(Fresh("en"));
+        var s = Fresh("en");
         Core.LoadDemo(s, T);
         return Core.ExportJson(s);
     }
@@ -132,7 +132,7 @@ public class W06MoneyRangeTests : TestBase
     [Fact]
     public void MaxValidValuesImportAndCompute()
     {
-        var s = Pro(Fresh("en"));
+        var s = Fresh("en");
         Core.UpdateWallet(s, "w_bank", new WalletPatch { OpeningBalance = -Money.MaxAmount });
         for (var i = 0; i < 20; i++) Inc(s, "cat_salary", Money.MaxAmount, "2026-12-01", "w_bank");
         var dst = Fresh("en");
@@ -222,7 +222,7 @@ public class W07RecurringFailureTests : TestBase
     [Theory, MemberData(nameof(BadRefs))]
     public void ImportValidatesReferences(string coll, string field, string value)
     {
-        var src = Pro(Fresh("en")); Core.LoadDemo(src, T);
+        var src = Fresh("en"); Core.LoadDemo(src, T);
         var node = JsonNode.Parse(Core.ExportJson(src))!;
         node["state"]![coll]![0]![field] = value;
         var e = Assert.Throws<DomainException>(() => Core.ImportJson(Fresh("en"), node.ToJsonString()));
@@ -284,7 +284,7 @@ public class W13DuplicateIdTests : TestBase
     [InlineData("tx", 5)] [InlineData("goals", 1)] [InlineData("categories", 3)] [InlineData("recurring", 2)]
     public void DuplicateIdsRejected(string coll, int index)
     {
-        var src = Pro(Fresh("en")); Core.LoadDemo(src, T);
+        var src = Fresh("en"); Core.LoadDemo(src, T);
         var node = JsonNode.Parse(Core.ExportJson(src))!;
         var arr = node["state"]![coll]!.AsArray();
         arr[index]!["id"] = (string)arr[0]!["id"]!;
@@ -297,58 +297,10 @@ public class W13DuplicateIdTests : TestBase
     [Fact]
     public void DuplicateMemberIdsRejected()
     {
-        var src = Pro(Fresh("en")); Core.LoadDemo(src, T);
+        var src = Fresh("en"); Core.LoadDemo(src, T);
         var node = JsonNode.Parse(Core.ExportJson(src))!;
         node["state"]!["settings"]!["members"]![1]!["id"] = "demo_m_omar";
         var e = Assert.Throws<DomainException>(() => Core.MergeHousehold(Fresh("en"), node.ToJsonString()));
         Assert.Equal((ErrorCodes.Backup, "members[1] duplicate id"), (e.Code, e.Detail));
-    }
-}
-
-public class ProOverrideTests : TestBase
-{
-    [Fact]
-    public void OverrideTrueLiftsEveryLimit()
-    {
-        var core = new WafraService(Clock, TestVerifier, proOverride: () => true);
-        var s = Fresh();
-        Assert.False(WafraService.IsPro(s));   // static = code-based only
-        Assert.True(core.HasPro(s));
-        for (var i = 0; i < 3; i++) core.AddGoal(s, new GoalInput { Name = "G" + i, Target = 10 });
-        core.AddWallet(s, new WalletInput { Name = "CliQ", Kind = WalletKind.Ewallet });
-        core.AddMember(s, "Sara");
-        core.AddAsset(s, new AssetInput { Kind = AssetKind.Property, Name = "Flat", Value = 1 });
-        for (var i = 0; i < 4; i++) core.AddRecurring(s, new RecurringInput { Type = TxType.Expense, CatId = "cat_bills", Amount = 1, Freq = RecurrenceFreq.Monthly, Day = 1 });
-        for (var i = 0; i < 4; i++) core.AddDebt(s, new DebtInput { Person = "P" + i, Direction = DebtDirection.Lent, Amount = 1 });
-        Assert.Equal((3, 3, 2), (s.Goals.Count, s.Wallets.Count, s.Settings.Members.Count));
-    }
-
-    [Fact]
-    public void OverrideFalseKeepsFreeLimits()
-    {
-        var core = new WafraService(Clock, TestVerifier, proOverride: () => false);
-        var s = Fresh();
-        Assert.False(core.HasPro(s));
-        core.AddGoal(s, new GoalInput { Name = "A", Target = 10 });
-        core.AddGoal(s, new GoalInput { Name = "B", Target = 10 });
-        Throws(ErrorCodes.ProRequired, () => core.AddGoal(s, new GoalInput { Name = "C", Target = 10 }));
-        core.AddWallet(s, new WalletInput { Name = "Zain" });
-        Throws(ErrorCodes.ProRequired, () => core.AddWallet(s, new WalletInput { Name = "CliQ" }));
-        // a verified code still unlocks Pro when the override says no
-        core.ActivateProAsync(s, TestProCode).GetAwaiter().GetResult();
-        Assert.True(core.HasPro(s));
-        Assert.NotNull(core.AddGoal(s, new GoalInput { Name = "C", Target = 10 }));
-    }
-
-    [Fact]
-    public void OverrideIsEvaluatedPerCheck()
-    {
-        var on = false;
-        var core = new WafraService(Clock, null, () => on);
-        var s = Fresh();
-        core.AddWallet(s, new WalletInput { Name = "W3" });
-        Throws(ErrorCodes.ProRequired, () => core.AddWallet(s, new WalletInput { Name = "X" }));
-        on = true;
-        Assert.NotNull(core.AddWallet(s, new WalletInput { Name = "X" }));
     }
 }

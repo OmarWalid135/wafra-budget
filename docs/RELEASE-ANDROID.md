@@ -94,6 +94,23 @@ Notes:
 - WhatsApp reminders open a `https://wa.me/...` link in another app; again no data is collected by Wafra.
 - `android:allowBackup="true"` lets Android's own device backup (the user's Google account) include the database. That is user-controlled OS backup, not developer collection.
 
+### Ads (free app, AdMob banner): this changes the answers above
+Wafra now shows one AdMob banner, so the "No" answers in the table above no longer hold for builds with ads. Before
+the first release with ads:
+- **App content → Ads:** "Yes, contains ads".
+- **Advertising ID:** "Yes", purpose Advertising.
+- **Data safety:** device or other IDs (and approximate location) are collected and shared with Google for
+  advertising. Financial info, messages and personal info are still not collected.
+- The full list and the AdMob setup are in [ADS.md](ADS.md).
+- **Release builds:**
+  - Pass `-p:AdMobAndroidAppId=… -p:AdMobAndroidBannerId=…` (CI secrets `ADMOB_ANDROID_APP_ID` and
+    `ADMOB_ANDROID_BANNER_ID`).
+  - If the IDs are missing, the build uses Google's **test** IDs and prints warning `WAFRA_ADS`. Never upload such a
+    build.
+- **Domain:** publish `app-ads.txt` on the developer website set in the store listing.
+- **Privacy policy:** also update it. It must mention the AdMob SDK, the advertising ID, and that no budget data is
+  shared.
+
 ### v4 changes (notifications, bank SMS)
 - The table above holds for a build **without** Firebase. A build with FCM (`google-services.json` present) must
   declare **Device or other IDs → collected, not shared, optional, purpose App functionality**. See

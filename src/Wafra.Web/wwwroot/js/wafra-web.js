@@ -209,32 +209,6 @@ export function openUrl(url) {
   } catch (e) { /* ignore */ }
 }
 
-// ---------- Pro code signature check (W09/W12) ----------
-let pubKeyCache = { spki: null, key: null };
-function b64ToBytes(b64) {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-/**
- * ECDSA P-256 / SHA-256 verify with WebCrypto. signature = IEEE P1363 r||s (64 bytes), which is exactly
- * WebCrypto's ECDSA format. Returns false on any problem (no crypto.subtle outside HTTPS/localhost, bad key...).
- */
-export async function verifyP256(spkiB64, payloadB64, signatureB64) {
-  try {
-    if (!window.crypto || !window.crypto.subtle) return false;
-    if (pubKeyCache.spki !== spkiB64) {
-      const key = await crypto.subtle.importKey('spki', b64ToBytes(spkiB64), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-      pubKeyCache = { spki: spkiB64, key };
-    }
-    return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pubKeyCache.key, b64ToBytes(signatureB64), b64ToBytes(payloadB64));
-  } catch (e) {
-    return false;
-  }
-}
-
 // ---------- Notifications (SPEC v4 B, web) ----------
 // Honest limits (docs/NOTIFICATIONS.md): no server push. Reminders fire only while a tab / the installed PWA is open
 // (timers for items due in the next 24 h), plus a catch-up on open for reminders that came due while closed.

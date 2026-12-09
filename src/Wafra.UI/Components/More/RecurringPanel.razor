@@ -5,7 +5,7 @@
 }
 
 <div class="section-head">
-    <p class="muted small">@(App.IsPro ? L["recurring_help"] : L.T("free_recurring_note", ("n", list.Count(r => r.Active)), ("max", App.Limits.FreeRecurring)))</p>
+    <p class="muted small">@L["recurring_help"]</p>
     <button type="button" class="btn small primary" @onclick="() => Open(null)">+ @L["add"]</button>
 </div>
 

@@ -111,7 +111,7 @@ public sealed class SmsTests : TestBase
     // ================================================================ ingest / approve / rules
     private WafraState SmsState()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         s.Settings.SmsCaptureEnabled = true;
         Core.AddSmsSender(s, "ArabBank", "Arab Bank", "w_bank");
         return s;
@@ -251,7 +251,7 @@ public sealed class SmsTests : TestBase
     [Fact]
     public void TxSourceDefaultsAndValidation()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         Assert.Equal("manual", Exp(s, "cat_food", 1, "2026-12-08").Source);
         Core.AddRecurring(s, new RecurringInput { Type = TxType.Expense, CatId = "cat_rent", Amount = 5, Freq = RecurrenceFreq.Monthly, Day = 1, StartDate = D("2026-12-01") }, D("2026-12-01"));
         Core.PostDueRecurring(s, T);

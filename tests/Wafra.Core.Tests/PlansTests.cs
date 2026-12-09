@@ -49,7 +49,7 @@ public class RecurringTests : TestBase
     [Fact] public void NegativeCountRejected() { var r = Rule("cat_rent", 1, RecurrenceFreq.Monthly, 1); r.RemainingCount = -1; Throws(ErrorCodes.Recurring, () => Core.AddRecurring(Fresh(), r)); }
 
     [Fact]
-    public void WeeklyEditDeleteLimits()
+    public void WeeklyEditDelete()
     {
         var s = Fresh();
         var wk = Core.AddRecurring(s, Rule("cat_family", 5, RecurrenceFreq.Weekly, 5), D("2026-12-01"));
@@ -65,10 +65,8 @@ public class RecurringTests : TestBase
         Assert.False(Core.DeleteRecurring(s, wk.Id));
         Assert.Equal(4, s.Tx.Count);
         s = Fresh();
-        for (var i = 0; i < WafraService.Limits.FreeRecurring; i++) Core.AddRecurring(s, Rule("cat_bills", 1, RecurrenceFreq.Monthly, 1), D("2026-12-01"));
-        Throws(ErrorCodes.ProRequired, () => Core.AddRecurring(s, Rule("cat_bills", 1, RecurrenceFreq.Monthly, 1)));
-        Pro(s);
-        Assert.NotNull(Core.AddRecurring(s, Rule("cat_bills", 1, RecurrenceFreq.Monthly, 1), D("2026-12-01")));
+        for (var i = 0; i < 20; i++) Core.AddRecurring(s, Rule("cat_bills", 1, RecurrenceFreq.Monthly, 1), D("2026-12-01")); // no limit
+        Assert.Equal(20, WafraService.ActiveRecurring(s).Count());
     }
 
     [Fact]
@@ -102,7 +100,7 @@ public class LoanTests : TestBase
     [Fact]
     public void InstallmentLoan()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         var loan = Core.AddInstallmentLoan(s, new LoanInput { Name = "Car loan", Lender = "Arab Bank", MonthlyPayment = 180, TotalMonths = 48, StartDate = D("2026-12-05"), WalletId = "w_bank" }, D("2026-12-01"));
         var lrec = s.Recurring.Single(r => r.Id == loan.RecurringId);
         Assert.Equal(("cat_loan", (int?)48, D("2026-12-05"), loan.Id), (lrec.CatId, lrec.RemainingCount, lrec.NextDate, lrec.LoanId));
@@ -132,9 +130,9 @@ public class GoalTests : TestBase
         var s = Fresh();
         var g1 = Core.AddGoal(s, new GoalInput { Name = "Laptop", Icon = "💻", Target = WafraService.ParseAmount("600"), Deadline = D("2027-06-08") });
         Core.AddGoal(s, new GoalInput { Name = "Umrah", Target = 3000 });
-        Throws(ErrorCodes.ProRequired, () => Core.AddGoal(s, new GoalInput { Name = "Third", Target = 100 }));
-        Throws(ErrorCodes.Goal, () => Core.AddGoal(Pro(Fresh()), new GoalInput { Name = "", Target = 100 }));
-        Throws(ErrorCodes.Goal, () => Core.AddGoal(Pro(Fresh()), new GoalInput { Name = "x", Target = 0 }));
+        Core.AddGoal(s, new GoalInput { Name = "Third", Target = 100 }); // no goal limit
+        Throws(ErrorCodes.Goal, () => Core.AddGoal(Fresh(), new GoalInput { Name = "", Target = 100 }));
+        Throws(ErrorCodes.Goal, () => Core.AddGoal(Fresh(), new GoalInput { Name = "x", Target = 0 }));
         g1.Created = IsoDate.LocalNoonStamp(D("2026-06-08"));
         Core.Contribute(s, g1.Id, 150, D("2026-12-01"));
         Throws(ErrorCodes.WithdrawExceeds, () => Core.Contribute(s, g1.Id, -200));
@@ -190,9 +188,8 @@ public class DebtTests : TestBase
         var ah = Core.AddDebt(s, new DebtInput { Person = "Ahmad", Phone = "0791234567", Direction = DebtDirection.Lent, Amount = 50, Date = D("2026-10-01"), DueDate = D("2026-11-01"), WalletId = "w_cash" });
         var kh = Core.AddDebt(s, new DebtInput { Person = "Khaled", Direction = DebtDirection.Borrowed, Amount = 20, Date = D("2026-12-01"), DueDate = D("2026-12-20") });
         Core.AddDebt(s, new DebtInput { Person = "Ali", Direction = DebtDirection.Lent, Amount = 5 });
-        Throws(ErrorCodes.ProRequired, () => Core.AddDebt(s, new DebtInput { Person = "Zaid", Direction = DebtDirection.Lent, Amount = 5 }));
-        Throws(ErrorCodes.Debt, () => Core.AddDebt(Pro(Fresh()), new DebtInput { Person = "Zaid", Direction = (DebtDirection)5, Amount = 5 }));
-        Throws(ErrorCodes.Debt, () => Core.AddDebt(Pro(Fresh()), new DebtInput { Person = "", Direction = DebtDirection.Lent, Amount = 5 }));
+        Throws(ErrorCodes.Debt, () => Core.AddDebt(Fresh(), new DebtInput { Person = "Zaid", Direction = (DebtDirection)5, Amount = 5 }));
+        Throws(ErrorCodes.Debt, () => Core.AddDebt(Fresh(), new DebtInput { Person = "", Direction = DebtDirection.Lent, Amount = 5 }));
         Core.PayDebt(s, ah.Id, 20, D("2026-11-15"));
         Assert.Equal(30m, WafraService.DebtOutstanding(s, ah.Id));
         Throws(ErrorCodes.Overpay, () => Core.PayDebt(s, ah.Id, 30.001m));
@@ -209,7 +206,7 @@ public class DebtTests : TestBase
         Assert.Contains("20.000 JOD", en);
         Assert.Contains("haven't forgotten", en);
         Assert.Contains("you!", wa); // encodeURIComponent keeps ! and '
-        var ah2 = Core.AddDebt(Pro(s), new DebtInput { Person = "أحمد", Phone = "079 123 4567", Direction = DebtDirection.Lent, Amount = 50, DueDate = D("2026-11-01") });
+        var ah2 = Core.AddDebt(s, new DebtInput { Person = "أحمد", Phone = "079 123 4567", Direction = DebtDirection.Lent, Amount = 50, DueDate = D("2026-11-01") });
         var wa2 = WafraService.WhatsAppReminder(s, ah2.Id, "ar");
         Assert.StartsWith("https://wa.me/962791234567?text=", wa2);
         var txt = Uri.UnescapeDataString(wa2.Split("text=")[1]);
@@ -237,8 +234,6 @@ public class AssetTests : TestBase
     public void Assets()
     {
         var s = Fresh();
-        Throws(ErrorCodes.ProRequired, () => Core.AddAsset(s, new AssetInput { Kind = AssetKind.Gold, Name = "Gold", Grams = 10, Karat = 21 }));
-        Pro(s);
         Core.SetGoldPrices(s, new GoldPricesInput { K24 = 93.5m, K21 = WafraService.ParseAmount("81.800"), K18 = 70.1m }, T);
         Assert.Equal((81.8m, (DateOnly?)T), (s.Settings.GoldPrices[21], s.Settings.GoldPricesUpdated));
         var gold = Core.AddAsset(s, new AssetInput { Kind = AssetKind.Gold, Name = "Wedding gold", Grams = WafraService.ParseAmount("30"), Karat = 21 });
@@ -265,7 +260,7 @@ public class NetWorthAndBriefingTests : TestBase
     [Fact]
     public void NetWorthBreakdown()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         Core.UpdateWallet(s, "w_bank", new WalletPatch { OpeningBalance = 1000 });
         Core.SetGoldPrices(s, new GoldPricesInput { K21 = 80 }, D("2026-12-01"));
         Core.AddAsset(s, new AssetInput { Kind = AssetKind.Gold, Name = "g", Grams = 10, Karat = 21 });
@@ -280,7 +275,7 @@ public class NetWorthAndBriefingTests : TestBase
     [Fact]
     public void Briefing()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         Core.SetBudget(s, "cat_food", 100);
         Exp(s, "cat_food", 95, "2026-12-03");
         Core.AddRecurring(s, new RecurringInput { Type = TxType.Expense, Amount = 250, CatId = "cat_rent", Freq = RecurrenceFreq.Monthly, Day = 11, Note = "Rent" }, D("2026-12-01"));
@@ -304,79 +299,49 @@ public class NetWorthAndBriefingTests : TestBase
     }
 }
 
-public class ProTests : TestBase
+/// <summary>Wafra is free and ad-supported: no Pro tier, no count limits, every feature for everyone.</summary>
+public class NoLimitsTests : TestBase
 {
     [Fact]
-    public async Task SignedCodeActivates()
+    public void AFreeUserCanCreateTenWalletsTenGoalsAssetsAndExportCsv()
     {
         var s = Fresh();
-        Assert.False(WafraService.IsPro(s));
-        var code = IssueCode("AB12CD34");
-        Assert.StartsWith("WAFRA1-", code);
-        Assert.True(ProCode.TryParse(code, out var parts));
-        Assert.Equal(("AB12CD34", T), (parts!.Id, parts.Issued));
-        Assert.True(await Core.ActivateProAsync(s, "  " + code.Insert(20, "\n ") + " ")); // whitespace from WhatsApp is ignored
-        Assert.True(WafraService.IsPro(s));
-        Assert.Equal(code, s.Settings.ProCode);
-        Assert.Equal(new WafraLimits(FreeGoals: 2, FreeRecurring: 6, FreeWallets: 3, FreeDebts: 3, FreeMembers: 2, FreeAssets: 0), WafraService.Limits);
+        for (var i = 1; i <= 10; i++) Core.AddWallet(s, new WalletInput { Name = "Wallet " + i, Kind = WalletKind.Ewallet });
+        Assert.Equal(12, WafraService.ActiveWallets(s).Count());              // 2 defaults + 10
+        for (var i = 1; i <= 10; i++) Core.AddGoal(s, new GoalInput { Name = "Goal " + i, Target = 100 * i, AutoMonthly = 5 });
+        Assert.Equal(10, WafraService.ActiveGoals(s).Count());
+        Core.SetGoldPrices(s, new GoldPricesInput { K24 = 93.5m, K21 = 81.8m, K18 = 70.1m }, T);
+        Core.AddAsset(s, new AssetInput { Kind = AssetKind.Gold, Name = "Gold", Grams = 10, Karat = 21 });
+        Core.AddAsset(s, new AssetInput { Kind = AssetKind.Property, Name = "Flat", Value = 50000 });
+        Assert.Equal(2, WafraService.Live(s.Assets).Count());
+        for (var i = 1; i <= 5; i++) Core.AddDebt(s, new DebtInput { Person = "P" + i, Direction = DebtDirection.Lent, Amount = 5 });
+        for (var i = 1; i <= 5; i++) Core.AddMember(s, "Member " + i);
+        Exp(s, "cat_food", 2.5m, "2026-12-01");
+        var csv = WafraService.ToCsv(s);
+        Assert.Contains("2026-12-01", csv);
+        Assert.Equal(2, csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length); // header + 1 row
     }
 
     [Fact]
-    public async Task ForgedOrMalformedCodesRejected()
+    public void NoProApiRemains()
     {
-        var s = Fresh();
-        var code = IssueCode("AB12");
-        var parts = code[7..].Split('.');
-        var otherPayload = ProCode.BuildPayload("ZZZZ", T);
-        var tamperedPayload = "WAFRA1-" + Convert.ToBase64String(otherPayload).TrimEnd('=').Replace('+', '-').Replace('/', '_') + "." + parts[1];
-        var sig = Convert.FromBase64String(parts[1].Replace('-', '+').Replace('_', '/') + new string('=', (4 - parts[1].Length % 4) % 4));
-        sig[10] ^= 1;
-        var tamperedSig = ProCode.Format(otherPayload[..0].Concat(ProCode.BuildPayload("AB12", T)).ToArray(), sig);
-        using var otherKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
-        foreach (var bad in new[] { tamperedPayload, tamperedSig, IssueCode("AB12", otherKey), "WAFRA-TEST-KT94" /* old JS FNV code */,
-                     "WAFRA1-abc", "WAFRA1-.", "", "nonsense" })
-        {
-            var e = await Assert.ThrowsAsync<DomainException>(() => Core.ActivateProAsync(s, bad));
-            Assert.Equal(ErrorCodes.ProCode, e.Code);
-        }
-        Assert.False(WafraService.IsPro(s));
-        Assert.Equal("", s.Settings.ProCode);
+        var types = typeof(WafraService).Assembly.GetTypes().Select(t => t.Name).ToHashSet();
+        foreach (var gone in new[] { "ProCode", "ProCodeParts", "IEntitlementVerifier", "EcdsaEntitlementVerifier", "WafraLimits" })
+            Assert.DoesNotContain(gone, types);
+        var members = typeof(WafraService).GetMembers().Select(m => m.Name).ToHashSet();
+        foreach (var gone in new[] { "HasPro", "IsPro", "ActivateProAsync", "VerifyProAsync", "ActivatePro", "Limits", "LimitedRecurringCount" })
+            Assert.DoesNotContain(gone, members);
+        Assert.DoesNotContain("err_pro_required", ErrorCodes.All);
+        Assert.Equal(0xe40c292cu, WafraService.Fnv1a("a")); // still used for deterministic ids
     }
 
     [Fact]
-    public async Task ProIsReVerifiedAfterReloadAndHandEditsDontCount()
+    public void OldDocumentsWithProFieldsStillLoad()
     {
-        var s = Fresh();
-        await Core.ActivateProAsync(s, IssueCode("AB12"));
-        var reloaded = WafraJson.DeserializeState(WafraJson.SerializeState(s))!;
-        Assert.False(WafraService.IsPro(reloaded));                     // verification is not persisted
-        Assert.True(await Core.VerifyProAsync(reloaded));
-        Assert.True(WafraService.IsPro(reloaded));
-        reloaded.Settings.ProCode = IssueCode("OTHER");                 // swapped in storage: not verified in this session
-        Assert.False(WafraService.IsPro(reloaded));
-        var noVerifier = new WafraService(Clock);
-        await Assert.ThrowsAsync<DomainException>(() => noVerifier.ActivateProAsync(Fresh(), IssueCode("AB12")));
-    }
-
-    [Fact]
-    public async Task ProductionKeyRejectsTestKeyCodes()
-    {
-        Assert.False(string.IsNullOrEmpty(ProCode.ProductionPublicKeySpki));
-        var prod = new EcdsaEntitlementVerifier();
-        Assert.True(ProCode.TryParse(IssueCode("AB12"), out var p));
-        Assert.False(await prod.VerifyAsync(p!.Payload, p.Signature));
-    }
-
-    [Fact]
-    public void CoreShipsNoCodeGenerator()
-    {
-        var names = typeof(WafraService).Assembly.GetTypes().SelectMany(t => t.GetMethods()).Select(m => m.Name).ToHashSet();
-        Assert.DoesNotContain("MakeProCode", names);
-        Assert.DoesNotContain("ProCheck", names);
-        Assert.DoesNotContain("ValidateProCode", names);
-        Assert.Equal(0xe40c292cu, WafraService.Fnv1a("a")); // still used for the demo seed
-#pragma warning disable CS0618
-        Assert.Throws<NotSupportedException>(() => WafraService.ActivatePro(Fresh(), "x"));
-#pragma warning restore CS0618
+        var json = Snap(Fresh()).Replace("\"lang\": \"en\",", "\"lang\": \"en\", \"proCode\": \"WAFRA1-OLD.SIG\", \"pro\": true, \"license\": {\"id\": \"X\"},");
+        Assert.Contains("proCode", json);
+        var s = WafraService.Migrate(WafraJson.DeserializeState(json));
+        Assert.DoesNotContain("proCode", Snap(s));
+        Assert.DoesNotContain("\"license\"", Snap(s));
     }
 }

@@ -85,7 +85,7 @@ public sealed class Review6Tests : TestBase
         Assert.StartsWith(WafraService.ReconcileDevicePrefix, ca.DeviceId);
         var expected = string.CompareOrdinal(ca.DeviceId, cb.DeviceId) > 0 ? 380m : 390m;
 
-        var coreB = new WafraService(Clock, TestVerifier);
+        var coreB = new WafraService(Clock);
         var exportA = Core.ExportJson(a); var exportB = coreB.ExportJson(b);    // exchanged simultaneously, both ways
         Core.MergeHousehold(a, exportB);
         coreB.MergeHousehold(b, exportA);

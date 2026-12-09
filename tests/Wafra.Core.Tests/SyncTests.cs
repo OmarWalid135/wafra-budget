@@ -22,7 +22,7 @@ public class SyncTests : TestBase
     [Fact]
     public void SoftDeleteExcludedFromEverything()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         Inc(s, "cat_salary", 100, "2026-12-01");
         var t = Exp(s, "cat_food", 30, "2026-12-02", "w_cash");
         Core.DeleteTx(s, t.Id);

@@ -7,7 +7,17 @@
 self.importScripts('./service-worker-assets.js');
 self.addEventListener('install', event => event.waitUntil(onInstall(event)));
 self.addEventListener('activate', event => event.waitUntil(onActivate(event)));
-self.addEventListener('fetch', event => event.respondWith(onFetch(event)));
+self.addEventListener('fetch', event => {
+    // Never cache (and never answer from cache) ad traffic: let the browser go straight to the network.
+    if (isNeverCache(event.request)) return;
+    event.respondWith(onFetch(event));
+});
+
+// Ads (AdSense) origins: always network, never stored in the offline cache.
+const neverCacheHosts = [ /(^|\.)googlesyndication\.com$/, /(^|\.)doubleclick\.net$/, /(^|\.)googleadservices\.com$/, /(^|\.)adtrafficquality\.google$/, /(^|\.)fundingchoicesmessages\.google\.com$/ ];
+function isNeverCache(request) {
+    try { return neverCacheHosts.some(re => re.test(new URL(request.url).hostname)); } catch { return false; }
+}
 
 const offlineAssetsInclude = [ /\.dll$/, /\.pdb$/, /\.wasm/, /\.html/, /\.js$/, /\.json$/, /\.css$/, /\.woff$/, /\.png$/, /\.jpe?g$/, /\.gif$/, /\.ico$/, /\.blat$/, /\.dat$/, /\.webmanifest$/ ];
 const offlineAssetsExclude = [ /^service-worker\.js$/ ];

@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Maui.LifecycleEvents;
 using Wafra.App.Services;
 #if ANDROID || IOS
+using Plugin.AdMob;
 using Plugin.LocalNotification;
 using Plugin.LocalNotification.Core.Models.AndroidOption;
 #endif
@@ -56,6 +57,15 @@ public static class MauiProgram
 		ConfigureFirebase(builder);
 		ConfigureDeepLinks(builder);
 
+#if ANDROID || IOS
+		// Ads (free app): one AdMob banner (MainPage). Google UMP consent runs automatically at startup and no ad is
+		// requested before UMP allows it (consent check ON). NEVER pass app/financial data to the ads SDK.
+		builder.UseAdMob(automaticallyAskForConsent: true, disableConsentCheck: false);
+		builder.Services.AddSingleton<AdBannerController>();
+		builder.Services.AddSingleton<MauiAdsPrivacy>();
+		builder.Services.AddSingleton<IAdsPrivacy>(sp => sp.GetRequiredService<MauiAdsPrivacy>());
+#endif
+
 		builder.Services.AddMauiBlazorWebView();
 
 		// Host-specific implementations of the shared ports.
@@ -74,8 +84,6 @@ public static class MauiProgram
 
 		// Shared UI services: WafraService (+ system clock), Loc, ToastService, UiState, AppState.
 		builder.Services.AddWafraUI();
-		// W09: store beta = all features free; no purchase UI, no code entry, no external payment path (store rules).
-		builder.Services.AddWafraNativeBetaEntitlements();
 
 #if DEBUG
 		builder.Services.AddBlazorWebViewDeveloperTools();

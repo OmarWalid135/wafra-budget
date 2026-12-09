@@ -21,7 +21,6 @@ public sealed partial class AppState : IDisposable
     private readonly ToastService _toast;
     private readonly UiState _ui;
     private readonly IPlatformServices _platform;
-    private readonly IEntitlementService _ent;
     private readonly SemaphoreSlim _saveLock = new(1, 1);
 
     /// <summary>W31: store revision of the snapshot <see cref="State"/> was installed from (0 = nothing stored yet). Always
@@ -31,10 +30,9 @@ public sealed partial class AppState : IDisposable
     private Task? _initTask;
 
     public AppState(IWafraStore store, WafraService core, Loc loc, ToastService toast, UiState ui, IPlatformServices platform,
-        IEntitlementService? entitlements = null, INotificationService? notifications = null,
+        INotificationService? notifications = null,
         Microsoft.Extensions.Logging.ILogger<AppState>? logger = null)
     {
-        _ent = entitlements ?? new FreeTierEntitlementService();
         _notifications = notifications ?? new NoOpNotificationService();
         _logger = logger;
         Saved += ScheduleNotifications;
@@ -55,8 +53,6 @@ public sealed partial class AppState : IDisposable
     /// <summary>The domain service (instance methods mutate; static ones are called as WafraService.X).</summary>
     public WafraService Core { get; }
 
-    /// <summary>Pro entitlement source registered by the host (W09).</summary>
-    public IEntitlementService Entitlements => _ent;
 
     public WafraState State { get; private set; }
 
@@ -129,7 +125,6 @@ public sealed partial class AppState : IDisposable
         }
         }
         finally { _saveLock.Release(); }
-        if (RecoveryError is null) await VerifyProQuietAsync(State);
         _ui.Month = MonthStart(Today);
         Ready = true;
         SyncLoc();
@@ -157,7 +152,7 @@ public sealed partial class AppState : IDisposable
         if (State.Settings.Onboarded)
         {
             var migrated = WafraService.Migrate(State);
-            if (!ReferenceEquals(migrated, State)) { State = migrated; _version++; await VerifyProQuietAsync(State); }
+            if (!ReferenceEquals(migrated, State)) { State = migrated; _version++; }
             await CatchUpAsync();
         }
         ScheduleNotifications();
@@ -240,7 +235,6 @@ public sealed partial class AppState : IDisposable
             if (snap?.State is not { } loaded) return;
             try { loaded = WafraService.Migrate(loaded); }
             catch (DomainException ex) when (ex.Code == ErrorCodes.NewerVersion) { RecoveryError = ErrorCodes.NewerVersion; NotifyChanged(); return; }
-            await VerifyProQuietAsync(loaded);
             State = loaded;
             _rev = snap.Revision;
         }
@@ -342,7 +336,6 @@ public sealed partial class AppState : IDisposable
         var baseRev = _rev; // W31: the draft is based on this revision
         try { draft = WafraJson.Clone(State); }
         catch (Exception) { ShowError("err_generic"); return ActResult.Rejected; }
-        await VerifyProQuietAsync(draft); // the verified-Pro marker is runtime-only and is not cloned
         T result;
         try { result = op(draft); }
         catch (DomainException e) { ShowError(e); return ActResult.Rejected; }
@@ -395,14 +388,8 @@ public sealed partial class AppState : IDisposable
     {
         _platform.Haptic();
         var msg = code is not null && _loc.Has(code) ? _loc[code] : _loc["err_generic"] + (code is null ? "" : $" ({code})");
-        ToastAction? action = code == "err_pro_required" && !_ent.IsPro
-            ? new ToastAction(_loc["unlock_pro"], () => { GoProRequested?.Invoke(); return Task.CompletedTask; })
-            : null;
-        _toast.Error(msg, action);
+        _toast.Error(msg);
     }
-
-    /// <summary>Raised by the "Unlock Pro" toast action; the layout navigates to More → Pro.</summary>
-    public event Action? GoProRequested;
 
     // ------------------------------------------------------------------ helpers
     public static DateOnly MonthStart(DateOnly d) => new(d.Year, d.Month, 1);
@@ -421,7 +408,6 @@ public sealed partial class AppState : IDisposable
         _notifCts = null;
         Changed = null;
         Saved = null;
-        GoProRequested = null;
         NavigateRequested = null;
     }
 }

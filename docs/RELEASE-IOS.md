@@ -101,6 +101,17 @@ This is accurate because:
 enabled on the App ID, plus the APNs key in Firebase ([NOTIFICATIONS.md](NOTIFICATIONS.md)). Bank SMS via Shortcuts
 stays on the device (no change, see [SMS-CAPTURE.md](SMS-CAPTURE.md)).
 
+**Ads (AdMob banner):**
+- Builds with ads must declare in App Privacy:
+  - Identifiers → Device ID;
+  - Usage Data → Advertising Data;
+  - Diagnostics;
+  - Coarse Location;
+  - all for Third-Party Advertising, with tracking = Yes (ATT is requested).
+- Build with `-p:AdMobIosAppId=… -p:AdMobIosBannerId=…`. Without them you get Google's test IDs and warning
+  `WAFRA_ADS`.
+- See [ADS.md](ADS.md).
+
 A **Privacy Policy URL** is still mandatory: use the same page as for Google Play
 (for example `https://<your-domain>/wafra/privacy.html`).
 

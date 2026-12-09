@@ -97,7 +97,7 @@ public class SmokeTests : TestContext
         cut.WaitForAssertion(() => Assert.Contains("kp-display", cut.Markup)); // open-on-keypad
         Assert.Contains(lang == "ar" ? "dir=\"rtl\"" : "dir=\"ltr\"", cut.Markup);
         AssertOk(cut, "home");
-        foreach (var route in new[] { "tx", "wallets", "goals", "more", "more/budgets", "more/recurring", "more/insights", "more/household", "more/settings", "more/pro", "" })
+        foreach (var route in new[] { "tx", "wallets", "goals", "more", "more/budgets", "more/recurring", "more/insights", "more/household", "more/settings", "" })
         {
             nav.NavigateTo(route);
             cut.WaitForAssertion(() => AssertOk(cut, route));
@@ -1091,7 +1091,6 @@ public class IncomeTests : TestContext
         Assert.DoesNotContain("{", title + body);
         var brief = app.Core.TodayBriefing(app.State, app.Today, "en").FirstOrDefault(b => b.Kind == BriefingKind.Income);
         if (brief is not null) Assert.DoesNotContain("{", app.BriefText(brief));
-        Assert.Contains("3+", new Loc { Lang = "en" }["pro_desc"]);
     }
 }
 
@@ -1215,37 +1214,19 @@ public class Dump : TestContext
     }
 }
 
-public class NativeBetaTests : TestContext
+public class FreeAppTests : TestContext
 {
-    [Fact]
-    public void ProPanelShowsBetaFreeWithoutPaymentText()
-    {
-        JSInterop.Mode = JSRuntimeMode.Loose;
-        JSInterop.SetupModule("./_content/Wafra.UI/js/wafra.js");
-        var core = new WafraService();
-        var st = WafraService.DefaultState("en");
-        core.LoadDemo(st, core.Clock.Today);
-        st.Settings.Onboarded = true; st.Settings.Lang = "en"; st.Settings.OpenOnKeypad = false;
-        Services.AddSingleton<IWafraStore>(new FailingStore { Initial = st });
-        Services.AddSingleton<IPlatformServices>(new FakePlatform());
-        Services.AddWafraNativeBetaEntitlements();
-        Services.AddWafraUI();
-        var cut = RenderComponent<Routes>();
-        Services.GetRequiredService<NavigationManager>().NavigateTo("more/pro");
-        cut.WaitForAssertion(() => Assert.Contains("free during the beta", cut.Markup));
-        Assert.DoesNotContain("CliQ", cut.Markup);
-        Assert.DoesNotContain("WAFRA1", cut.Markup);
-    }
+    private readonly FakePlatform _platform = new();
 
-    private (AppState app, IRenderedComponent<Routes> cut) Fresh(bool nativeBeta)
+    private (AppState app, IRenderedComponent<Routes> cut) Fresh(Action<IServiceCollection>? extra = null)
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         JSInterop.SetupModule("./_content/Wafra.UI/js/wafra.js");
         var st = WafraService.DefaultState("en");
         st.Settings.Onboarded = true; st.Settings.Lang = "en"; st.Settings.OpenOnKeypad = false;
         Services.AddSingleton<IWafraStore>(new FailingStore { Initial = st });
-        Services.AddSingleton<IPlatformServices>(new FakePlatform());
-        if (nativeBeta) Services.AddWafraNativeBetaEntitlements(); else Services.AddWafraWebEntitlements();
+        Services.AddSingleton<IPlatformServices>(_platform);
+        extra?.Invoke(Services);
         Services.AddWafraUI();
         var cut = RenderComponent<Routes>();
         var app = Services.GetRequiredService<AppState>();
@@ -1253,47 +1234,119 @@ public class NativeBetaTests : TestContext
         return (app, cut);
     }
 
-    [Fact]
-    public async Task NativeBetaCanAddThirdGoal()
-    {
-        var (app, cut) = Fresh(nativeBeta: true);
-        var max = WafraService.Limits.FreeGoals;
-        for (var i = 0; i <= max; i++)
-        {
-            var n = i;
-            var r = await cut.InvokeAsync(() => app.ActAsync(s => app.Core.AddGoal(s, new GoalInput { Name = "G" + n, Target = 100 }, app.Today)));
-            Assert.Equal(ActResult.Saved, r);
-        }
-        Assert.Equal(max + 1, app.State.Goals.Count(g => !g.Deleted));
-        Assert.True(app.Core.HasPro(app.State));
-        Assert.False(WafraService.IsPro(app.State)); // no code involved
-    }
-}
+    private static readonly string[] PaywallWords = [">PRO<", "Wafra Pro", "Unlock Pro", "Upgrade", "Free plan", "limit reached", "WAFRA1"];
 
-public class WebFreeTierTests : TestContext
-{
     [Fact]
-    public async Task WebWithoutCodeIsLimited()
+    public async Task NoLimitsOnWalletsGoalsAssetsMembersDebts()
     {
-        JSInterop.Mode = JSRuntimeMode.Loose;
-        JSInterop.SetupModule("./_content/Wafra.UI/js/wafra.js");
-        var st = WafraService.DefaultState("en");
-        st.Settings.Onboarded = true; st.Settings.Lang = "en"; st.Settings.OpenOnKeypad = false;
-        Services.AddSingleton<IWafraStore>(new FailingStore { Initial = st });
-        Services.AddSingleton<IPlatformServices>(new FakePlatform());
-        Services.AddWafraWebEntitlements();
-        Services.AddWafraUI();
-        var cut = RenderComponent<Routes>();
-        var app = Services.GetRequiredService<AppState>();
-        cut.WaitForAssertion(() => Assert.True(app.Ready));
-        var max = WafraService.Limits.FreeGoals;
-        ActResult r = ActResult.Saved;
-        for (var i = 0; i <= max; i++)
+        var (app, cut) = Fresh();
+        for (var i = 0; i < 6; i++)
         {
             var n = i;
-            r = await cut.InvokeAsync(() => app.ActAsync(s => app.Core.AddGoal(s, new GoalInput { Name = "G" + n, Target = 100 }, app.Today)));
+            Assert.Equal(ActResult.Saved, await cut.InvokeAsync(() => app.ActAsync(s => app.Core.AddWallet(s, new WalletInput { Name = "W" + n }))));
+            Assert.Equal(ActResult.Saved, await cut.InvokeAsync(() => app.ActAsync(s => app.Core.AddGoal(s, new GoalInput { Name = "G" + n, Target = 100 }, app.Today))));
+            Assert.Equal(ActResult.Saved, await cut.InvokeAsync(() => app.ActAsync(s => app.Core.AddMember(s, "M" + n))));
+            Assert.Equal(ActResult.Saved, await cut.InvokeAsync(() => app.ActAsync(s => app.Core.AddAsset(s, new AssetInput { Kind = AssetKind.Gold, Name = "A" + n, Grams = 10, Karat = 21 }))));
         }
-        Assert.Equal(ActResult.Rejected, r);
-        Assert.False(app.IsPro);
+        Assert.True(app.State.Wallets.Count(w => !w.Deleted) >= 6);   // 4th wallet and beyond
+        Assert.Equal(6, app.State.Goals.Count(g => !g.Deleted));      // 3rd goal and beyond
+        Assert.Equal(6, app.State.Assets.Count(a => !a.Deleted));     // assets are a normal feature
+        // CSV export is a normal feature
+        await cut.InvokeAsync(() => app.ExportCsvAsync(null));
+        Assert.Contains(_platform.Shared, x => x.StartsWith("wafra-all.csv|"));
+    }
+
+    [Fact]
+    public void NoPaywallAnywhere()
+    {
+        var (app, cut) = Fresh();
+        var nav = Services.GetRequiredService<NavigationManager>();
+        foreach (var route in new[] { "", "tx", "wallets", "goals", "more", "more/recurring", "more/household", "more/settings", "more/income" })
+        {
+            nav.NavigateTo(route);
+            cut.WaitForAssertion(() => Assert.DoesNotContain("badge pro", cut.Markup));
+            foreach (var w in PaywallWords) Assert.DoesNotContain(w, cut.Markup);
+        }
+        // the old Pro screen no longer exists: "more/pro" falls back to the More list
+        nav.NavigateTo("more/pro");
+        cut.WaitForAssertion(() => Assert.Contains("page-title", cut.Markup));
+        Assert.DoesNotContain("pro-ok", cut.Markup);
+        Assert.DoesNotContain("WAFRA1", cut.Markup);
+        // no Pro strings left in either language
+        foreach (var lang in new[] { "en", "ar" })
+        {
+            var loc = new Loc { Lang = lang };
+            foreach (var k in new[] { "pro_title", "pro_desc", "unlock_pro", "free_goals_note", "free_recurring_note", "restore_pro_note", "income_free_note" })
+                Assert.False(loc.Has(k), lang + " still has " + k);
+            Assert.True(loc.Has("privacy_ads"));
+        }
+    }
+
+    [Fact]
+    public void AdBannerHiddenByDefault()
+    {
+        var (_, cut) = Fresh();
+        Assert.IsType<NoAdHost>(Services.GetRequiredService<IAdHost>());
+        Assert.DoesNotContain("ad-banner", cut.Markup);
+        Assert.DoesNotContain("has-ad", cut.Markup);
+        // no "Privacy & ads" row on a host without ads
+        Services.GetRequiredService<NavigationManager>().NavigateTo("more/settings");
+        cut.WaitForAssertion(() => Assert.Contains("csv", cut.Markup.ToLowerInvariant()));
+        Assert.DoesNotContain("privacy-ads", cut.Markup);
+    }
+
+    private sealed class FakeAdHost : IAdHost
+    {
+        public int Renders;
+        public bool IsFilled = true;
+        public bool ShowsWebBanner => true;
+        public bool Filled => IsFilled;
+        public event Action? FillChanged;
+        public Task RenderAsync(ElementReference slot) { Renders++; return Task.CompletedTask; }
+        public void SetFilled(bool f) { IsFilled = f; FillChanged?.Invoke(); }
+    }
+
+    [Fact]
+    public void AdBannerShownWithAdHostBelowTabBarAndCollapsesWhenUnfilled()
+    {
+        var ads = new FakeAdHost();
+        var (_, cut) = Fresh(sc => sc.AddScoped<IAdHost>(_ => ads));
+        cut.WaitForAssertion(() => Assert.Contains("ad-banner", cut.Markup));
+        cut.WaitForAssertion(() => Assert.Equal(1, ads.Renders));
+        var html = cut.Markup;
+        Assert.Contains("has-ad", html);
+        Assert.True(html.IndexOf("class=\"tabbar\"", StringComparison.Ordinal) < html.IndexOf("ad-banner", StringComparison.Ordinal), "banner must be below the tab bar");
+        // the slot gets nothing but an empty element: no amounts / page text inside
+        var slot = cut.Find(".ad-slot");
+        Assert.Equal("", slot.InnerHtml.Trim());
+        // no fill → collapses to 0 and the layout releases the space
+        cut.InvokeAsync(() => ads.SetFilled(false));
+        cut.WaitForAssertion(() => Assert.Contains("ad-banner collapsed", cut.Markup));
+        Assert.DoesNotContain("has-ad", cut.Markup);
+        // web ads → Settings explains Google's consent message (no native privacy form)
+        Services.GetRequiredService<NavigationManager>().NavigateTo("more/settings");
+        cut.WaitForAssertion(() => Assert.Contains("privacy-ads-web", cut.Markup));
+        Assert.DoesNotContain("privacy-ads-btn", cut.Markup);
+    }
+
+    private sealed class FakeAdsPrivacy : IAdsPrivacy
+    {
+        public int Shown;
+        public bool IsSupported => true;
+        public Task<bool> IsPrivacyOptionsRequiredAsync() => Task.FromResult(true);
+        public Task ShowPrivacyOptionsAsync() { Shown++; return Task.CompletedTask; }
+    }
+
+    [Fact]
+    public void NativePrivacyAndAdsRowOpensTheConsentForm()
+    {
+        var privacy = new FakeAdsPrivacy();
+        var (_, cut) = Fresh(sc => sc.AddSingleton<IAdsPrivacy>(privacy));
+        Assert.DoesNotContain("ad-banner", cut.Markup); // native: banner lives outside the WebView
+        Services.GetRequiredService<NavigationManager>().NavigateTo("more/settings");
+        cut.WaitForAssertion(() => Assert.Contains("privacy-ads-btn", cut.Markup));
+        Assert.Contains("Review your ad privacy choices", cut.Markup);
+        cut.Find(".privacy-ads-btn").Click();
+        Assert.Equal(1, privacy.Shown);
     }
 }

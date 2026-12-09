@@ -195,9 +195,6 @@ public sealed partial class WafraService
             if (name.Length == 0) name = DefaultWalletName(w.Kind, ar) + (n > 1 ? " " + n : "");
             rows.Add((id, w.Kind, name, Money.ParseSigned(w.Balance, c)));
         }
-        var current = ActiveWallets(state).Count();
-        var after = ActiveWallets(state).Count(w => !IsSetupWalletId(w.Id)) + rows.Count;
-        if (after > Limits.FreeWallets && after > current && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
 
         var result = new List<Wallet>();
         foreach (var (id, kind, name, bal) in rows)
@@ -283,7 +280,6 @@ public sealed partial class WafraService
             var suffix = slug + (n > 1 ? "_" + n : "");
             rows.Add((SetupBillPrefix + suffix, isLoan ? SetupLoanPrefix + suffix : null, b, catId));
         }
-        SetupRecurringLimit(state, r => !r.Id.StartsWith(SetupBillPrefix, StringComparison.Ordinal), rows.Count);
 
         var keep = rows.Select(r => r.RecId).ToHashSet();
         foreach (var r in Live(state.Recurring).Where(r => r.Id.StartsWith(SetupBillPrefix, StringComparison.Ordinal) && !keep.Contains(r.Id)).ToList())
@@ -325,14 +321,12 @@ public sealed partial class WafraService
 
     /// <summary>
     /// Step 6. Renames the current member to yourName (if given) and upserts the partner member (stable id m_partner);
-    /// partnerName empty removes the partner. Free: the partner needs Pro (Limits.FreeMembers). Marks step "household".
+    /// partnerName empty removes the partner. Marks step "household".
     /// </summary>
     public void ApplySetupHousehold(WafraState state, string? yourName, string? partnerName)
     {
         var me = CleanText(yourName); var partner = CleanText(partnerName);
         var p = FindAny(state.Settings.Members, SetupPartnerId);
-        if (partner.Length > 0 && (p is null || p.Deleted) &&
-            Live(state.Settings.Members).Count() >= Limits.FreeMembers && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         if (me.Length > 0) RenameMember(state, state.Settings.CurrentMemberId, me);
         if (partner.Length > 0)
         {
@@ -341,13 +335,6 @@ public sealed partial class WafraService
         }
         else if (p is not null && !p.Deleted && state.Settings.CurrentMemberId != SetupPartnerId) SoftDelete(state, p);
         MarkSetupStep(state, SetupSteps.Household);
-    }
-
-    private void SetupRecurringLimit(WafraState state, Func<Recurring, bool> unmanaged, int adding)
-    {
-        var current = LimitedRecurringCount(state);
-        var after = ActiveRecurring(state).Where(r => !IsIncomeSource(r)).Count(unmanaged) + adding;
-        if (after > Limits.FreeRecurring && after > current && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
     }
 
     /// <summary>Create-or-update a monthly Tx rule with a fixed id (validated by the caller). A new day, or reviving a deleted/inactive
@@ -362,7 +349,7 @@ public sealed partial class WafraService
             {
                 Id = id, Type = type, CatId = catId, Amount = amount, Freq = freq, Day = day, StartDate = t0,
                 WalletId = walletId, Note = note, RemainingCount = remaining, LoanId = loanId, Variable = variable, MemberId = memberId,
-            }, t0, skipLimit: true);
+            }, t0);
         var restart = r.Deleted || !r.Active || r.Freq != freq || r.Day != day || r.Kind != RecurringKind.Tx;
         var anchor = freq == RecurrenceFreq.Biweekly ? (!restart && r.Anchor is not null ? r.Anchor : FirstOccurrence(RecurrenceFreq.Weekly, day, t0)) : null;
         r.Deleted = false; r.Kind = RecurringKind.Tx; r.Type = type; r.CatId = catId; r.GoalId = null;

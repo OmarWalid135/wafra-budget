@@ -70,10 +70,7 @@
     </article>
 }
 
-@if (!App.IsPro)
-{
-    <p class="muted small pad">@L.T("free_goals_note", ("n", App.Limits.FreeGoals))</p>
-}
+
 
 @if (_newOpen)
 {

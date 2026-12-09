@@ -5,11 +5,26 @@
              x:Class="Wafra.App.MainPage"
              BackgroundColor="#ffffff">
 
-    <!-- The whole app is the shared Razor UI (Wafra.UI.Routes -> MainLayout -> pages). -->
-    <BlazorWebView x:Name="blazorWebView" HostPage="wwwroot/index.html">
-        <BlazorWebView.RootComponents>
-            <RootComponent Selector="#app" ComponentType="{x:Type ui:Routes}" />
-        </BlazorWebView.RootComponents>
-    </BlazorWebView>
+    <!-- Row 0: the whole app (shared Razor UI: Wafra.UI.Routes -> MainLayout -> pages).
+         Row 1: the native AdMob banner. Blazor cannot draw over a native view, so the WebView simply ends above the ad:
+         sheets, the keypad and toasts can never sit under or behind it. The row is 0 high until an ad has loaded
+         (and again after a failure), so there is never an empty grey bar. -->
+    <Grid RowDefinitions="*,Auto" RowSpacing="0">
+        <BlazorWebView x:Name="blazorWebView" Grid.Row="0" HostPage="wwwroot/index.html">
+            <BlazorWebView.RootComponents>
+                <RootComponent Selector="#app" ComponentType="{x:Type ui:Routes}" />
+            </BlazorWebView.RootComponents>
+        </BlazorWebView>
+
+        <!-- Inside the safe area (above the Android navigation bar / iOS home indicator). 1px separator + 6 dp gap
+             between the app's tab bar and the ad (AdMob accidental-click guidance). -->
+        <ContentView x:Name="adSlot" Grid.Row="1" HeightRequest="0" IsClippedToBounds="True"
+                     SafeAreaEdges="Container" BackgroundColor="#ffffff">
+            <VerticalStackLayout Spacing="0">
+                <BoxView HeightRequest="1" Color="#e5e7eb" />
+                <ContentView x:Name="adHost" Padding="0,6,0,0" />
+            </VerticalStackLayout>
+        </ContentView>
+    </Grid>
 
 </ContentPage>

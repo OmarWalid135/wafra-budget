@@ -14,7 +14,7 @@ public static class ErrorCodes
     public const string Amount = "err_amount", Type = "err_type", Category = "err_category", Date = "err_date",
         NotFound = "err_not_found", Recurring = "err_recurring", Goal = "err_goal", WithdrawExceeds = "err_withdraw_exceeds",
         Wallet = "err_wallet", Member = "err_member", Debt = "err_debt", Overpay = "err_overpay", Asset = "err_asset",
-        Loan = "err_loan", Expr = "err_expr", ProRequired = "err_pro_required", ProCode = "err_pro_code",
+        Loan = "err_loan", Expr = "err_expr",
         Backup = "err_backup", Currency = "err_currency",
         /// <summary>The stored/imported ledger was written by a newer app version (state.version &gt; StateVersion). Ask the user to update.</summary>
         NewerVersion = "err_newer_version",
@@ -24,7 +24,7 @@ public static class ErrorCodes
         Capture = "err_capture";
 
     public static readonly IReadOnlyList<string> All = new[] { Amount, Type, Category, Date, NotFound, Recurring, Goal,
-        WithdrawExceeds, Wallet, Member, Debt, Overpay, Asset, Loan, Expr, ProRequired, ProCode, Backup, Currency, NewerVersion, Reminder, Capture };
+        WithdrawExceeds, Wallet, Member, Debt, Overpay, Asset, Loan, Expr, Backup, Currency, NewerVersion, Reminder, Capture };
 }
 
 /// <summary>A loaded ledger bound to the store revision it was read at (W31). Revision 0 = no stored state.</summary>
@@ -79,8 +79,6 @@ public sealed class FixedClock : IClock
     public TimeZoneInfo LocalZone { get; set; } = TimeZoneInfo.Local;
 }
 
-/// <summary>Free-tier limits (same values as core.js `limits`).</summary>
-public sealed record WafraLimits(int FreeGoals, int FreeRecurring, int FreeWallets, int FreeDebts, int FreeMembers, int FreeAssets);
 
 /// <summary>Host store: another tab/process saved a newer ledger; reload before saving again.</summary>
 public sealed class StoreConflictException(string message) : Exception(message);

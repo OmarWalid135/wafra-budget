@@ -18,7 +18,7 @@
  *   err_asset             invalid asset (kind, grams, karat, value)
  *   err_loan              invalid installment loan (name, monthlyPayment, totalMonths, startDate)
  *   err_expr              calculator expression could not be evaluated (syntax, ÷0)
- *   err_pro_required      free limit reached (see `limits`) and not Pro
+ *   err_pro_required      retired (no limits since Wafra became free; never thrown)
  *   err_pro_code          activatePro() with an invalid unlock code
  *   err_backup            importJSON()/mergeHousehold() payload invalid; state is left untouched
  *   err_currency          backup/household file uses another currency than this device (both have data)
@@ -65,7 +65,8 @@
     'brief_debt_lent_overdue', 'brief_debt_lent_due', 'brief_debt_borrowed_overdue', 'brief_debt_borrowed_due',
     'brief_budget_over', 'brief_budget_near', 'brief_goal_behind', 'brief_posted'];
 
-  var limits = Object.freeze({ freeGoals: 2, freeRecurring: 3, freeWallets: 2, freeDebts: 3, freeMembers: 1, freeAssets: 0 });
+  // Wafra is free and ad-supported: no count limits (kept as Infinity so the old checks never trigger).
+  var limits = Object.freeze({ freeGoals: Infinity, freeRecurring: Infinity, freeWallets: Infinity, freeDebts: Infinity, freeMembers: Infinity, freeAssets: Infinity });
   var STATE_VERSION = 2;
   var MAX_AMOUNT = 1e9;
   var MAX_TEXT = 200;
@@ -976,7 +977,7 @@
     if (a.kind === 'gold') delete a.value; else { delete a.grams; delete a.karat; }
     return a;
   }
-  /** addAsset(state, {kind, name, grams?, karat?, value?, purchaseValue?, date?, note?}). Pro feature (limits.freeAssets = 0). */
+  /** addAsset(state, {kind, name, grams?, karat?, value?, purchaseValue?, date?, note?}). Available to everyone. */
   function addAsset(state, input) {
     input = input || {};
     if (state.assets.length >= limits.freeAssets && !isPro(state)) fail('err_pro_required');

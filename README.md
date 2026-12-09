@@ -4,7 +4,7 @@
 
 - **Cost:** $0. It is static files only, with no backend, no accounts and no runtime dependencies.
 - **Offline-first:** it is an installable PWA, and all data stays on the device in `localStorage`. The home-screen shortcut "Add expense / أضف مصروف" opens straight to the keypad.
-- **Free + Pro:** Free includes 2 wallets, 2 goals, 3 recurring items and 3 debts. **Pro costs 3 JOD one-time** and adds unlimited items, CSV export, multiple household members and assets.
+- **Free, ad-supported:** every feature is free and unlimited (wallets, goals, recurring items, debts, household members, assets, CSV export). The app shows one Google banner ad at the bottom; there are no in-app purchases. No financial data is ever sent to the ad SDK, and ads stay non-personalized until the user consents (Google UMP).
 
 > Screenshots: _placeholder, add `docs/img/home-ar.png`, `docs/img/quick-add.png`, `docs/img/goals-en.png`._
 
@@ -39,7 +39,7 @@ app/                 the deployable app (static files only)
   manifest.webmanifest
   icon.svg, icon-192.png, icon-512.png, apple-touch-icon.png
 tests/core.test.js   zero-dependency node tests
-tools/gen-pro-code.js  generates Pro unlock codes (owner only)
+tools/gen-pro-code.js  legacy prototype code generator (Pro is retired)
 scripts/deploy-aws.ps1 S3 + CloudFront deploy
 package.json         dev-only: Capacitor CLI for the Android APK (Node 24+)
 capacitor.config.json  com.wafra.app, webDir: app (android/ is generated in CI)

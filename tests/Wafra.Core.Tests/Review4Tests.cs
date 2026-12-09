@@ -27,7 +27,7 @@ public sealed class Review4Tests : TestBase
         foreach (var c in a.Categories) c.Budget = 0;
         var b = WafraJson.DeserializeState(Snap(a));
         b.Settings.DeviceId = "device-b";
-        var coreB = new WafraService(Clock, TestVerifier);
+        var coreB = new WafraService(Clock);
 
         // B holds an already-posted Dec 15 (not Dec 8); A (the winner) edits the rule later and is still missing Dec 8
         coreB.AddTx(b, new TxInput { Id = "rec_" + r.Id + "_2026-12-15", Type = TxType.Expense, CatId = "cat_loan", Amount = 20, Date = D("2026-12-15"),
@@ -71,7 +71,7 @@ public sealed class Review4Tests : TestBase
             Variable = true, StartDate = D("2026-11-01"), WalletId = "w_bank" }, D("2026-11-01"));
         var b = WafraJson.DeserializeState(Snap(a));
         b.Settings.DeviceId = "device-new";
-        var coreB = new WafraService(Clock, TestVerifier);
+        var coreB = new WafraService(Clock);
         var baseBalance = WafraService.WalletBalance(a, "w_bank");
 
         // old device: a check-in written by the previous build (random id), upgraded by Migrate (Tx.Occurrence = Dec 9)

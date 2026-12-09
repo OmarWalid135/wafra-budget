@@ -10,7 +10,7 @@ public sealed class Review2Tests : TestBase
 
     private WafraState SmsState()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         s.Settings.SmsCaptureEnabled = true;
         Core.AddSmsSender(s, "ArabBank", "Arab Bank", "w_bank");
         s.CaptureRules.Add(new CaptureRule { Id = "r_auto", MerchantPattern = "CARREFOUR CITY MALL", CatId = "cat_groceries", Mode = CaptureMode.Auto });
@@ -91,7 +91,7 @@ public sealed class Review2Tests : TestBase
         var cap = Core.IngestSms(a, "ArabBank", Carrefour, Rx, CaptureOrigin.Link).Capture!;
         var b = WafraJson.DeserializeState(Snap(a));
         b.Settings.DeviceId = "device-b";
-        var coreB = new WafraService(Clock, TestVerifier, () => true);
+        var coreB = new WafraService(Clock);
 
         Core.ApproveCapture(a, cap.Id, "cat_groceries");          // offline on A
         Clock.Now = Clock.Now.AddMinutes(5);
@@ -126,7 +126,7 @@ public sealed class Review2Tests : TestBase
         Core.PostDueRecurring(a, D("2026-11-21"));                        // Nov 6, Nov 20 — both devices in sync
         var b = WafraJson.DeserializeState(Snap(a));
         b.Settings.DeviceId = "device-b";
-        var coreB = new WafraService(Clock, TestVerifier);
+        var coreB = new WafraService(Clock);
 
         Core.PostDueRecurring(a, D("2026-12-05"));                        // A posts Dec 4 (old phase), cursor → Dec 18
         Clock.Now = Clock.Now.AddMinutes(5);
@@ -151,7 +151,7 @@ public sealed class Review2Tests : TestBase
             StartDate = D("2026-10-01"), RemainingCount = 10, WalletId = "w_bank" }, D("2026-10-01"));
         var b = WafraJson.DeserializeState(Snap(a));
         b.Settings.DeviceId = "device-b";
-        var coreB = new WafraService(Clock, TestVerifier);
+        var coreB = new WafraService(Clock);
         Core.PostDueRecurring(a, D("2026-12-08"));                        // A posts Oct, Nov, Dec → remaining 7, next Jan 5
         Clock.Now = Clock.Now.AddMinutes(5);
         coreB.UpdateRecurring(b, r.Id, new RecurringPatch { Amount = 120 }); // B edits the amount without having posted (newer)
@@ -176,7 +176,7 @@ public sealed class Review2Tests : TestBase
         Core.PostDueRecurring(a, D("2026-11-21"));
         var b = WafraJson.DeserializeState(Snap(a));
         b.Settings.DeviceId = "device-b";
-        var coreB = new WafraService(Clock, TestVerifier);
+        var coreB = new WafraService(Clock);
 
         Core.PostDueRecurring(a, D("2026-12-19"));            // A, old phase: Dec 4 and Dec 18 (Dec 18 is after B's change)
         Assert.Equal((int?)2, WafraService.Find(a.Recurring, r.Id)!.RemainingCount);

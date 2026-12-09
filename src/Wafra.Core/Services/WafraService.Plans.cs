@@ -47,29 +47,18 @@ public sealed partial class WafraService
 
     public static IEnumerable<Recurring> ActiveRecurring(WafraState state) => Live(state.Recurring).Where(r => r.Active);
 
-    /// <summary>Income sources never count toward Limits.FreeRecurring (the free quota is for bills/expenses and goal deposits).</summary>
+    /// <summary>An income source: a Tx rule of type Income.</summary>
     public static bool IsIncomeSource(Recurring r) => r.Kind == RecurringKind.Tx && r.Type == TxType.Income;
-
-    /// <summary>Active rules that count toward Limits.FreeRecurring (everything except income sources).</summary>
-    public static int LimitedRecurringCount(WafraState state) => ActiveRecurring(state).Count(r => !IsIncomeSource(r));
-
-    private void RecurringLimitCheck(WafraState state)
-    {
-        if (LimitedRecurringCount(state) >= Limits.FreeRecurring && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
-    }
 
     /// <summary>
     /// Day defaults to StartDate's day (monthly) or weekday (weekly). NextDate = first occurrence ≥ StartDate (default today).
-    /// Free: Limits.FreeRecurring active rules.
     /// </summary>
-    public Recurring AddRecurring(WafraState state, RecurringInput input, DateOnly? today = null) =>
-        AddRecurringCore(state, input, today, skipLimit: false);
+    public Recurring AddRecurring(WafraState state, RecurringInput input, DateOnly? today = null) => AddRecurringCore(state, input, today);
 
-    private Recurring AddRecurringCore(WafraState state, RecurringInput input, DateOnly? today, bool skipLimit)
+    private Recurring AddRecurringCore(WafraState state, RecurringInput input, DateOnly? today)
     {
         var kind = input.Kind == RecurringKind.Goal ? RecurringKind.Goal : RecurringKind.Tx;
         var income = kind == RecurringKind.Tx && input.Type == TxType.Income;
-        if (!skipLimit && !income) RecurringLimitCheck(state);
         if (input.Variable && !income) throw Fail(ErrorCodes.Recurring);
         var start = input.StartDate ?? today ?? Today;
         var day = input.Freq == RecurrenceFreq.Biweekly && input.Anchor is DateOnly an && input.Day is null ? IsoDate.DayOfWeek(an)
@@ -106,7 +95,6 @@ public sealed partial class WafraService
     public Recurring UpdateRecurring(WafraState state, string id, RecurringPatch patch, DateOnly? today = null)
     {
         var r = Find(state.Recurring, id) ?? throw Fail(ErrorCodes.NotFound);
-        if (patch.Active == true && !r.Active && !IsIncomeSource(r)) RecurringLimitCheck(state);
         var amount = patch.Amount is decimal a ? Amount(state, a) : r.Amount;
         var note = patch.Note is not null ? CleanText(patch.Note) : r.Note;
         var freq = patch.Freq ?? r.Freq;
@@ -125,8 +113,6 @@ public sealed partial class WafraService
         CheckRecurringShape(freq, day);
         var variable = patch.Variable ?? r.Variable;
         if (variable && !(r.Kind == RecurringKind.Tx && type == TxType.Income)) throw Fail(ErrorCodes.Recurring);
-        if (IsIncomeSource(r) && type == TxType.Expense && active && !HasPro(state) && LimitedRecurringCount(state) >= Limits.FreeRecurring)
-            throw Fail(ErrorCodes.ProRequired);
         DateOnly? anchor = freq == RecurrenceFreq.Monthly ? null : patch.Anchor ?? (freq == r.Freq && day == r.Day ? r.Anchor : null);
         if (freq == RecurrenceFreq.Biweekly) anchor ??= FirstOccurrence(RecurrenceFreq.Weekly, day, today ?? Today);
         if (anchor is DateOnly ad && IsoDate.DayOfWeek(ad) != day) throw Fail(ErrorCodes.Recurring);
@@ -239,7 +225,6 @@ public sealed partial class WafraService
     /// <summary>AutoMonthly &gt; 0 also creates a monthly goal-recurring (first deposit today or the next AutoDay).</summary>
     public Goal AddGoal(WafraState state, GoalInput input, DateOnly? today = null)
     {
-        if (ActiveGoals(state).Count() >= Limits.FreeGoals && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
         var name = CleanText(input.Name);
         if (name.Length == 0) throw Fail(ErrorCodes.Goal);
         decimal target;
@@ -248,7 +233,6 @@ public sealed partial class WafraService
         if (input.AutoMonthly is decimal am && am != 0)
         {
             auto = Amount(state, am);
-            RecurringLimitCheck(state);
         }
         var walletId = !string.IsNullOrEmpty(input.WalletId) ? WalletOrDefault(state, input.WalletId) : null;
         var g = new Goal
@@ -263,7 +247,7 @@ public sealed partial class WafraService
             {
                 Kind = RecurringKind.Goal, GoalId = g.Id, Amount = auto, Freq = RecurrenceFreq.Monthly, Day = input.AutoDay,
                 WalletId = walletId, StartDate = today ?? Today, Note = name,
-            }, today, skipLimit: true);
+            }, today);
         return g;
     }
 
@@ -281,7 +265,6 @@ public sealed partial class WafraService
         var archived = g.Archived;
         if (patch.Archived is bool arch)
         {
-            if (!arch && g.Archived && ActiveGoals(state).Count() >= Limits.FreeGoals && !HasPro(state)) throw Fail(ErrorCodes.ProRequired);
             archived = arch;
         }
         var rec = GoalRecurring(state, goalId);
@@ -289,7 +272,6 @@ public sealed partial class WafraService
         if (patch.AutoMonthly.IsSet)
         {
             var auto = patch.AutoMonthly.Value is decimal v && v != 0 ? Amount(state, v) : 0;
-            if (auto > 0 && rec is null) RecurringLimitCheck(state);
             autoMonthly = auto > 0 ? auto : null;
         }
         g.Name = name; g.Icon = icon; g.Target = target; g.Deadline = deadline; g.WalletId = walletId; g.Archived = archived;
@@ -309,7 +291,7 @@ public sealed partial class WafraService
                 {
                     Kind = RecurringKind.Goal, GoalId = g.Id, Amount = am2, Freq = RecurrenceFreq.Monthly, WalletId = g.WalletId,
                     StartDate = today ?? Today, Note = g.Name,
-                }, today, skipLimit: true);
+                }, today);
         }
         return g;
     }

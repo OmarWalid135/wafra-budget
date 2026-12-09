@@ -9,8 +9,6 @@ public sealed partial class AppState
     public static readonly string[] GoalIcons = ["🎯", "💻", "🚗", "🏠", "🕋", "✈️", "💍", "🎓", "🛟", "📱"];
     public static readonly int[] Karats = [24, 21, 18];
 
-    public WafraLimits Limits => WafraService.Limits;
-
     /// <summary>JS string for an enum value ('ewallet', 'property', 'daily', ...) = the i18n key suffix.</summary>
     public static string Key(Enum e) => e.ToString().ToLowerInvariant();
 
@@ -27,7 +25,6 @@ public sealed partial class AppState
     public string Lang => State.Settings.Lang == "en" ? "en" : "ar";
     public string Currency => string.IsNullOrEmpty(State.Settings.Currency) ? "JOD" : State.Settings.Currency;
 
-    public bool IsPro => _ent.IsPro;
 
     /// <summary>W05: the ledger currency is locked once any monetary data exists (Core decides).</summary>
     public bool CanChangeCurrency => WafraService.CanChangeCurrency(State);

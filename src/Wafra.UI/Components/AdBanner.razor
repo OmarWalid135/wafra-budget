@@ -1,0 +1,32 @@
+@* Web-only banner ad slot at the very bottom of the app (below the tab bar). Rendered only when the injected IAdHost reserves
+   a web banner; the host only gets this EMPTY element (no page content, no financial data). Collapses to 0 height while
+   no ad fills. Native apps show their banner outside the WebView (NoAdHost here). *@
+@implements IDisposable
+@inject IAdHost Ads
+@inject Loc L
+
+@if (Ads.ShowsWebBanner)
+{
+    <aside class="ad-banner @(Ads.Filled ? "" : "collapsed")" aria-label="@L["ad_label"]">
+        <div class="ad-slot" @ref="_slot"></div>
+    </aside>
+}
+
+@code {
+    private ElementReference _slot;
+    private bool _requested;
+
+    protected override void OnInitialized() => Ads.FillChanged += OnFill;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_requested || !Ads.ShowsWebBanner) return;
+        _requested = true;
+        try { await Ads.RenderAsync(_slot); }
+        catch (Exception) { /* an ad failure never breaks the app; the slot stays collapsed */ }
+    }
+
+    private void OnFill() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Ads.FillChanged -= OnFill;
+}

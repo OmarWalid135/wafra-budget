@@ -10,6 +10,8 @@ name: dotnet
 # GitHub Secrets) is documented in docs/RELEASE-ANDROID.md, section "Signing in CI (optional)".
 # iOS builds need macOS + Xcode and are done on the owner's Mac (docs/RELEASE-IOS.md).
 # Optional secrets (Firebase, docs/NOTIFICATIONS.md): FIREBASE_ANDROID_JSON_B64 (used below) and
+# ADMOB_ANDROID_APP_ID / ADMOB_ANDROID_BANNER_ID (Release Android builds) and ADMOB_IOS_APP_ID / ADMOB_IOS_BANNER_ID
+# (owner's Mac / a future signed iOS job: -p:AdMobIosAppId=... -p:AdMobIosBannerId=...), see docs/ADS.md;
 # FIREBASE_IOS_PLIST_B64 (for a future macOS job: echo "$FIREBASE_IOS_PLIST_B64" | base64 -d >
 # src/Wafra.App/Platforms/iOS/GoogleService-Info.plist). Absent secrets = FCM disabled, build still green.
 
@@ -148,15 +150,25 @@ jobs:
       # W30: two variants. Play (default WafraSms=false: no SMS permission) and the direct/sideload APK with
       # automatic bank-SMS capture (-p:WafraSms=true). See docs/SMS-CAPTURE.md.
       - name: Build APK (Play variant, no SMS permission)
+        # AdMob IDs only for Release publish steps (docs/ADS.md). Absent = Google test IDs + build warning WAFRA_ADS.
+        env:
+          ADMOB_ANDROID_APP_ID: ${{ secrets.ADMOB_ANDROID_APP_ID }}
+          ADMOB_ANDROID_BANNER_ID: ${{ secrets.ADMOB_ANDROID_BANNER_ID }}
         run: >
           dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release
           -p:AndroidPackageFormats=apk
           -p:ApplicationVersion=${{ github.run_number }}
           -p:AndroidSdkDirectory="$ANDROID_HOME"
           -p:JavaSdkDirectory="$JAVA_HOME"
+          -p:AdMobAndroidAppId="$ADMOB_ANDROID_APP_ID"
+          -p:AdMobAndroidBannerId="$ADMOB_ANDROID_BANNER_ID"
           -o artifacts/android-play
 
       - name: Build APK (direct variant, WAFRA_SMS)
+        # AdMob IDs only for Release publish steps (docs/ADS.md). Absent = Google test IDs + build warning WAFRA_ADS.
+        env:
+          ADMOB_ANDROID_APP_ID: ${{ secrets.ADMOB_ANDROID_APP_ID }}
+          ADMOB_ANDROID_BANNER_ID: ${{ secrets.ADMOB_ANDROID_BANNER_ID }}
         run: >
           dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release
           -p:WafraSms=true
@@ -164,10 +176,13 @@ jobs:
           -p:ApplicationVersion=${{ github.run_number }}
           -p:AndroidSdkDirectory="$ANDROID_HOME"
           -p:JavaSdkDirectory="$JAVA_HOME"
+          -p:AdMobAndroidAppId="$ADMOB_ANDROID_APP_ID"
+          -p:AdMobAndroidBannerId="$ADMOB_ANDROID_BANNER_ID"
           -o artifacts/android-sms
 
       # Merged-manifest assertion on the final APKs: Play must NOT request any SMS permission; the SMS variant must
-      # request RECEIVE_SMS (and never READ_SMS). Neither may request exact alarms.
+      # request RECEIVE_SMS (and never READ_SMS). Neither may request exact alarms. Allowed by design (ads SDK):
+      # com.google.android.gms.permission.AD_ID, WAKE_LOCK, FOREGROUND_SERVICE, READ_BASIC_PHONE_STATE, ACCESS_NETWORK_STATE.
       - name: Assert SMS permissions per variant
         run: |
           set -euo pipefail
@@ -179,18 +194,25 @@ jobs:
           echo "$SMS" | grep -q "android.permission.RECEIVE_SMS" || { echo "::error::SMS variant lacks RECEIVE_SMS"; exit 1; }
           if echo "$SMS" | grep -q "android.permission.READ_SMS"; then echo "::error::READ_SMS must never be requested"; exit 1; fi
           if echo "$PLAY$SMS" | grep -Eq "SCHEDULE_EXACT_ALARM|USE_EXACT_ALARM"; then echo "::error::exact-alarm permission found"; exit 1; fi
+          echo "$PLAY" | grep -q "com.google.android.gms.permission.AD_ID" || echo "::warning::AD_ID not declared (ads SDK missing?)"
           echo "Manifest permissions OK."
 
       # The artifact actually uploaded to Play is an AAB: check ITS manifest too (release verdict, review 3).
       # No extra tool download: the bundle's base/manifest/AndroidManifest.xml is protobuf, whose strings are stored as
       # plain UTF-8, so permission names can be listed directly. Sanity check: the scan must find POST_NOTIFICATIONS.
       - name: Build AAB (Play variant)
+        # AdMob IDs only for Release publish steps (docs/ADS.md). Absent = Google test IDs + build warning WAFRA_ADS.
+        env:
+          ADMOB_ANDROID_APP_ID: ${{ secrets.ADMOB_ANDROID_APP_ID }}
+          ADMOB_ANDROID_BANNER_ID: ${{ secrets.ADMOB_ANDROID_BANNER_ID }}
         run: >
           dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release
           -p:AndroidPackageFormats=aab
           -p:ApplicationVersion=${{ github.run_number }}
           -p:AndroidSdkDirectory="$ANDROID_HOME"
           -p:JavaSdkDirectory="$JAVA_HOME"
+          -p:AdMobAndroidAppId="$ADMOB_ANDROID_APP_ID"
+          -p:AdMobAndroidBannerId="$ADMOB_ANDROID_BANNER_ID"
           -o artifacts/android-play-aab
 
       - name: Assert Play AAB has no SMS / exact-alarm permission

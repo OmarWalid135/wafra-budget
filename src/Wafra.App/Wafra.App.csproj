@@ -79,8 +79,9 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
-        <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
+        <!-- MAUI servicing version from NuGet (not the workload's 10.0.20): Plugin.AdMob 10.0.130 requires >= 10.0.130. -->
+        <PackageReference Include="Microsoft.Maui.Controls" Version="$(WafraMauiVersion)" />
+        <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(WafraMauiVersion)" />
         <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
         <!-- Local storage: sqlite-net-pcl 1.11 on SQLitePCLRaw 3.x (no "bundle" packages any more). It selects per platform:
              Android / MacCatalyst / Windows -> provider.e_sqlite3 + SourceGear.sqlite3 (bundled SQLite 3.53+, 16 KB page-size
@@ -134,6 +135,82 @@
     <PropertyGroup Condition="'$(WafraFcm)' == 'true' And '$(WafraPlatform)' == 'ios'">
         <CodesignEntitlements>Platforms\iOS\Entitlements.Fcm.plist</CodesignEntitlements>
     </PropertyGroup>
+
+    <!-- ============ Ads (owner direction 2026-12-09: free app, one AdMob banner) ============
+         Plugin.AdMob 10.0.130 (MIT, open source, github.com/marius-bughiu/Plugin.AdMob): built for net10.0 MAUI, Google
+         Mobile Ads Next-Gen SDK on Android + GMA iOS, Google UMP consent built in, anchored adaptive banner, no paid tier.
+         (Plugin.MauiMTAdmob was rejected: proprietary license forbidding modification/decompilation.)
+         IDs: Debug ALWAYS uses Google's public test IDs. Release uses -p:AdMobAndroidAppId / AdMobAndroidBannerId /
+         AdMobIosAppId / AdMobIosBannerId (CI secrets ADMOB_*); a missing or malformed value falls back to the test ID
+         with a build warning, so APPLICATION_ID / GADApplicationIdentifier can never be absent (the SDK would crash).
+         No real ID is stored in the repo. -->
+    <PropertyGroup>
+        <WafraMauiVersion>10.0.130</WafraMauiVersion>
+        <AdMobTestAndroidAppId>ca-app-pub-3940256099942544~3347511713</AdMobTestAndroidAppId>
+        <AdMobTestAndroidBannerId>ca-app-pub-3940256099942544/6300978111</AdMobTestAndroidBannerId>
+        <AdMobTestIosAppId>ca-app-pub-3940256099942544~1458002511</AdMobTestIosAppId>
+        <AdMobTestIosBannerId>ca-app-pub-3940256099942544/2934735716</AdMobTestIosBannerId>
+        <_WafraAdsRelease>false</_WafraAdsRelease>
+        <_WafraAdsRelease Condition="'$(Configuration)' == 'Release'">true</_WafraAdsRelease>
+        <_AdAndroidApp>$(AdMobTestAndroidAppId)</_AdAndroidApp>
+        <_AdAndroidBanner>$(AdMobTestAndroidBannerId)</_AdAndroidBanner>
+        <_AdIosApp>$(AdMobTestIosAppId)</_AdIosApp>
+        <_AdIosBanner>$(AdMobTestIosBannerId)</_AdIosBanner>
+        <_AdAndroidApp Condition="$(_WafraAdsRelease) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobAndroidAppId)', '^ca-app-pub-\d{16}~\d{10}$'))">$(AdMobAndroidAppId)</_AdAndroidApp>
+        <_AdAndroidBanner Condition="$(_WafraAdsRelease) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobAndroidBannerId)', '^ca-app-pub-\d{16}/\d{10}$'))">$(AdMobAndroidBannerId)</_AdAndroidBanner>
+        <_AdIosApp Condition="$(_WafraAdsRelease) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobIosAppId)', '^ca-app-pub-\d{16}~\d{10}$'))">$(AdMobIosAppId)</_AdIosApp>
+        <_AdIosBanner Condition="$(_WafraAdsRelease) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobIosBannerId)', '^ca-app-pub-\d{16}/\d{10}$'))">$(AdMobIosBannerId)</_AdIosBanner>
+        <_AdIsTest>false</_AdIsTest>
+        <_AdIsTest Condition="'$(WafraPlatform)' == 'android' And '$(_AdAndroidBanner)' == '$(AdMobTestAndroidBannerId)'">true</_AdIsTest>
+        <_AdIsTest Condition="'$(WafraPlatform)' == 'ios' And '$(_AdIosBanner)' == '$(AdMobTestIosBannerId)'">true</_AdIsTest>
+        <!-- Android: ${admobAppId} in AndroidManifest.xml -->
+        <AndroidManifestPlaceholders>admobAppId=$(_AdAndroidApp)</AndroidManifestPlaceholders>
+    </PropertyGroup>
+
+    <ItemGroup Condition="'$(WafraPlatform)' == 'android' Or '$(WafraPlatform)' == 'ios'">
+        <PackageReference Include="Plugin.AdMob" Version="10.0.130" />
+    </ItemGroup>
+    <!-- Align AndroidX with the versions the Google Mobile Ads SDK pulls in (removes NU1608 constraint warnings). -->
+    <ItemGroup Condition="'$(WafraPlatform)' == 'android'">
+        <PackageReference Include="Xamarin.AndroidX.AppCompat" Version="1.8.0" />
+        <PackageReference Include="Xamarin.AndroidX.Lifecycle.Process" Version="2.11.0.1" />
+    </ItemGroup>
+
+    <Target Name="WafraAdMobIds" BeforeTargets="CoreCompile;_CompileAppManifest" Condition="'$(WafraPlatform)' == 'android' Or '$(WafraPlatform)' == 'ios'">
+        <PropertyGroup>
+            <_WafraAdIdsFile>$(IntermediateOutputPath)WafraAdMobIds.g.cs</_WafraAdIdsFile>
+            <_WafraAdPlistFile>$(IntermediateOutputPath)WafraAdMob.partial.plist</_WafraAdPlistFile>
+        </PropertyGroup>
+        <Warning Condition="$(_WafraAdsRelease) And '$(WafraPlatform)' == 'android' And ('$(_AdAndroidApp)' == '$(AdMobTestAndroidAppId)' Or '$(_AdAndroidBanner)' == '$(AdMobTestAndroidBannerId)')"
+                 Code="WAFRA_ADS" Text="AdMob: AdMobAndroidAppId/AdMobAndroidBannerId missing or malformed: this Release build uses Google's TEST ad IDs (no revenue). See docs/ADS.md." />
+        <Warning Condition="$(_WafraAdsRelease) And '$(WafraPlatform)' == 'ios' And ('$(_AdIosApp)' == '$(AdMobTestIosAppId)' Or '$(_AdIosBanner)' == '$(AdMobTestIosBannerId)')"
+                 Code="WAFRA_ADS" Text="AdMob: AdMobIosAppId/AdMobIosBannerId missing or malformed: this Release build uses Google's TEST ad IDs (no revenue). See docs/ADS.md." />
+        <WriteLinesToFile File="$(_WafraAdIdsFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                          Lines="// Generated by Wafra.App.csproj (target WafraAdMobIds) into obj/. Do not edit.;namespace Wafra.App.Services%3B;internal static class AdMobIds;{;    public const string AndroidBanner = &quot;$(_AdAndroidBanner)&quot;%3B;    public const string IosBanner = &quot;$(_AdIosBanner)&quot;%3B;    public const bool IsTest = $(_AdIsTest)%3B;}" />
+        <WriteLinesToFile Condition="'$(WafraPlatform)' == 'ios'" File="$(_WafraAdPlistFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                          Lines="&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;;&lt;!DOCTYPE plist PUBLIC &quot;-//Apple//DTD PLIST 1.0//EN&quot; &quot;http://www.apple.com/DTDs/PropertyList-1.0.dtd&quot;&gt;;&lt;plist version=&quot;1.0&quot;&gt;&lt;dict&gt;;&lt;key&gt;GADApplicationIdentifier&lt;/key&gt;&lt;string&gt;$(_AdIosApp)&lt;/string&gt;;&lt;/dict&gt;&lt;/plist&gt;" />
+        <ItemGroup>
+            <Compile Include="$(_WafraAdIdsFile)" />
+            <FileWrites Include="$(_WafraAdIdsFile);$(_WafraAdPlistFile)" />
+            <PartialAppManifest Condition="'$(WafraPlatform)' == 'ios'" Include="$(_WafraAdPlistFile)" />
+        </ItemGroup>
+    </Target>
+
+    <!-- iOS: GMA SDK is Swift-based; link the Swift runtime (Plugin.AdMob setup guide). -->
+    <Target Name="LinkWithSwift" DependsOnTargets="_ParseBundlerArguments;_DetectSdkLocations" BeforeTargets="_LinkNativeExecutable" Condition="'$(WafraPlatform)' == 'ios'">
+        <PropertyGroup>
+            <_SwiftPlatform Condition="$(RuntimeIdentifier.StartsWith('iossimulator-'))">iphonesimulator</_SwiftPlatform>
+            <_SwiftPlatform Condition="$(RuntimeIdentifier.StartsWith('ios-'))">iphoneos</_SwiftPlatform>
+        </PropertyGroup>
+        <ItemGroup>
+            <_CustomLinkFlags Include="-L" />
+            <_CustomLinkFlags Include="/usr/lib/swift" />
+            <_CustomLinkFlags Include="-L" />
+            <_CustomLinkFlags Include="$(_SdkDevPath)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(_SwiftPlatform)" />
+            <_CustomLinkFlags Include="-Wl,-rpath" />
+            <_CustomLinkFlags Include="-Wl,/usr/lib/swift" />
+        </ItemGroup>
+    </Target>
 
     <ItemGroup>
       <ProjectReference Include="..\Wafra.UI\Wafra.UI.csproj" />

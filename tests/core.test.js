@@ -152,7 +152,7 @@ eq(Core.deleteTx(s, 'x1'), false, 'deleteTx again false');
 // ------------------------------------------------------------------ wallets
 group('wallets');
 s = fresh();
-throwsCode(function () { Core.addWallet(s, { name: 'CliQ', kind: 'ewallet' }); }, 'err_pro_required', 'free: max 2 wallets');
+ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addWallet(c, { name: 'CliQ', kind: 'ewallet' }); })(), 'no limit: 3rd wallet');
 pro(s);
 var cliq = Core.addWallet(s, { name: 'CliQ', kind: 'ewallet', openingBalance: '10' });
 throwsCode(function () { Core.addWallet(s, { name: 'X', kind: 'safe' }); }, 'err_wallet', 'bad wallet kind');
@@ -199,7 +199,7 @@ eq(Core.netWorth(s, '2026-12-31').total, 100, 'delete updates every figure');
 // ------------------------------------------------------------------ members
 group('members');
 s = fresh();
-throwsCode(function () { Core.addMember(s, 'Sara'); }, 'err_pro_required', 'free: 1 member');
+ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addMember(c, 'Sara'); })(), 'no limit: 2nd member');
 pro(s);
 var sara = Core.addMember(s, 'Sara');
 throwsCode(function () { Core.addMember(s, '  '); }, 'err_member', 'empty member name');
@@ -298,9 +298,9 @@ eq(Core.deleteRecurring(s, wk.id), true, 'deleteRecurring');
 eq(s.tx.length, 4, 'deleteRecurring keeps posted tx');
 s = fresh();
 for (i = 0; i < 3; i++) Core.addRecurring(s, { type: 'expense', amount: 1, catId: 'cat_bills', freq: 'monthly', day: 1 }, '2026-12-01');
-throwsCode(function () { Core.addRecurring(s, { type: 'expense', amount: 1, catId: 'cat_bills', freq: 'monthly', day: 1 }); }, 'err_pro_required', 'free: 3 recurring');
+ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addRecurring(c, { type: 'expense', amount: 1, catId: 'cat_bills', freq: 'monthly', day: 1 }); })(), 'no limit: 4th recurring');
 pro(s);
-ok(Core.addRecurring(s, { type: 'expense', amount: 1, catId: 'cat_bills', freq: 'monthly', day: 1 }, '2026-12-01'), 'Pro: 4th recurring allowed');
+ok(Core.addRecurring(s, { type: 'expense', amount: 1, catId: 'cat_bills', freq: 'monthly', day: 1 }, '2026-12-01'), '4th recurring allowed');
 
 group('recurring remainingCount');
 s = fresh();
@@ -329,7 +329,7 @@ group('goals');
 s = fresh();
 var g1 = Core.addGoal(s, { name: 'Laptop', icon: '💻', target: '600', deadline: '2027-06-08' });
 Core.addGoal(s, { name: 'Umrah', target: 3000 });
-throwsCode(function () { Core.addGoal(s, { name: 'Third', target: 100 }); }, 'err_pro_required', 'free: 2 goals');
+ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addGoal(c, { name: 'Third', target: 100 }); })(), 'no limit: 3rd goal');
 throwsCode(function () { Core.addGoal(pro(fresh()), { name: '', target: 100 }); }, 'err_goal', 'empty goal name');
 throwsCode(function () { Core.addGoal(pro(fresh()), { name: 'x', target: 0 }); }, 'err_goal', 'target 0');
 g1.created = new Date(2026, 5, 8, 12).toISOString(); // started 2026-06-08 → 12-month goal
@@ -370,7 +370,7 @@ s = fresh();
 var ah = Core.addDebt(s, { person: 'Ahmad', phone: '0791234567', direction: 'lent', amount: 50, date: '2026-10-01', dueDate: '2026-11-01', walletId: 'w_cash' });
 var kh = Core.addDebt(s, { person: 'Khaled', direction: 'borrowed', amount: 20, date: '2026-12-01', dueDate: '2026-12-20' });
 Core.addDebt(s, { person: 'Ali', direction: 'lent', amount: 5 });
-throwsCode(function () { Core.addDebt(s, { person: 'Zaid', direction: 'lent', amount: 5 }); }, 'err_pro_required', 'free: 3 open debts');
+ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addDebt(c, { person: 'Zaid', direction: 'lent', amount: 5 }); })(), 'no limit: 4th open debt');
 throwsCode(function () { Core.addDebt(pro(fresh()), { person: 'Zaid', direction: 'sideways', amount: 5 }); }, 'err_debt', 'bad direction');
 Core.payDebt(s, ah.id, 20, '2026-11-15');
 eq(Core.debtOutstanding(s, ah.id), 30, 'partial payment');
@@ -394,7 +394,7 @@ eq(Core.deleteDebt(s, ah2.id), true, 'deleteDebt');
 // ------------------------------------------------------------------ assets
 group('assets');
 s = fresh();
-throwsCode(function () { Core.addAsset(s, { kind: 'gold', name: 'Gold', grams: 10, karat: 21 }); }, 'err_pro_required', 'assets are Pro');
+ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addAsset(c, { kind: 'property', name: 'Flat', value: 1000 }); })(), 'no limit: assets for everyone');
 pro(s);
 Core.setGoldPrices(s, { 24: 93.5, 21: '81.800', 18: 70.1 }, '2026-12-08');
 eq([s.settings.goldPrices[21], s.settings.goldPricesUpdated], [81.8, '2026-12-08'], 'setGoldPrices');
@@ -462,7 +462,7 @@ ok(!Core.isPro(s), 'not Pro by default');
 throwsCode(function () { Core.activatePro(s, bad); }, 'err_pro_code', 'activatePro rejects bad code');
 Core.activatePro(s, code);
 ok(Core.isPro(s), 'isPro after activation');
-eq(Core.limits, { freeGoals: 2, freeRecurring: 3, freeWallets: 2, freeDebts: 3, freeMembers: 1, freeAssets: 0 }, 'limits');
+ok(Object.keys(Core.limits).length === 6 && Object.keys(Core.limits).every(function (k) { return Core.limits[k] === Infinity; }), 'no limits (free, ad-supported)');
 var gen = childProcess.execFileSync(process.execPath, [path.join(__dirname, '..', 'tools', 'gen-pro-code.js'), '5']).toString().trim().split(/\r?\n/);
 ok(gen.length === 5 && gen.every(Core.validateProCode), 'tools/gen-pro-code.js prints 5 valid codes');
 

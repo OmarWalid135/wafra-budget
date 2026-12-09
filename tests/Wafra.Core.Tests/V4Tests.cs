@@ -100,7 +100,7 @@ public sealed class V4Tests : TestBase
     [Fact]
     public void SetupWalletsIsIdempotent()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         var first = Core.ApplySetupWallets(s, new[]
         {
             new SetupWallet(WalletKind.Cash, null, 40), new SetupWallet(WalletKind.Bank, "Arab Bank", 1200.5m),
@@ -120,20 +120,20 @@ public sealed class V4Tests : TestBase
         Assert.Contains(SetupSteps.Wallets, s.Settings.SetupProgress);
         Assert.Single(s.Settings.SetupProgress);
 
-        // free tier: 3 wallets need Pro; nothing changes on failure
+        // no wallet limit: four wallets in one go; an empty list is still invalid and changes nothing
         var free = Fresh();
-        var snap = Snap(free);
-        Throws(ErrorCodes.ProRequired, () => Core.ApplySetupWallets(free, new[]
+        Assert.Equal(4, Core.ApplySetupWallets(free, new[]
             { new SetupWallet(WalletKind.Cash, null, 1), new SetupWallet(WalletKind.Bank, null, 1), new SetupWallet(WalletKind.Ewallet, null, 1),
-              new SetupWallet(WalletKind.Bank, null, 1) }));
-        Assert.Equal(snap, Snap(free));
+              new SetupWallet(WalletKind.Bank, null, 1) }).Count);
+        var snap = Snap(free);
         Throws(ErrorCodes.Wallet, () => Core.ApplySetupWallets(free, Array.Empty<SetupWallet>()));
+        Assert.Equal(snap, Snap(free));
     }
 
     [Fact]
     public void SetupIncomeAndBillsAreIdempotent()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         var sal = Core.ApplySetupIncome(s, 650, 25, "w_bank")!;
         Assert.Equal(("rec_setup_salary", TxType.Income, "cat_salary", D("2026-12-25")), (sal.Id, sal.Type, sal.CatId, sal.NextDate));
         Core.ApplySetupIncome(s, 700, 25, "w_bank");
@@ -191,24 +191,20 @@ public sealed class V4Tests : TestBase
     }
 
     [Fact]
-    public void SetupRespectsFreeRecurringLimit()
+    public void SetupBillsHaveNoLimit()
     {
         var s = Fresh();
         Core.ApplySetupIncome(s, 500, 1);
         SetupBill[] Bills(int n, decimal amt) => Enumerable.Range(0, n).Select(i => new SetupBill("bills", amt, 1)).ToArray();
-        // income sources never count: salary + 6 bills is free, a 7th bill needs Pro
-        Throws(ErrorCodes.ProRequired, () => Core.ApplySetupBills(s, Bills(7, 1)));
-        Assert.Single(s.Recurring);
-        Core.ApplySetupBills(s, Bills(6, 1));
-        Core.ApplySetupBills(s, Bills(6, 2)); // re-run at the limit is fine
-        Assert.Equal(7, s.Recurring.Count);
+        Core.ApplySetupBills(s, Bills(12, 1));
+        Core.ApplySetupBills(s, Bills(12, 2)); // re-run updates in place
+        Assert.Equal(13, s.Recurring.Count);
     }
 
     [Fact]
-    public void RealisticHouseholdFinishesTheWizardOnFree()
+    public void RealisticHouseholdFinishesTheWizard()
     {
         var s = Fresh("ar");
-        Assert.False(Core.HasPro(s));
         Core.ApplySetupWallets(s, new[] { new SetupWallet(WalletKind.Cash, null, 60), new SetupWallet(WalletKind.Bank, null, 900), new SetupWallet(WalletKind.Ewallet, null, 15) });
         Core.ApplySetupIncome(s, 650, 25, "w_bank");
         Core.ApplySetupBills(s, new[]
@@ -221,13 +217,13 @@ public sealed class V4Tests : TestBase
         Core.AddGoal(s, new GoalInput { Name = "Hajj", Target = 3000 });
         Assert.Equal((3, 6, 2, 2), (WafraService.ActiveWallets(s).Count(), WafraService.ActiveRecurring(s).Count(), s.Settings.Members.Count, s.Goals.Count));
         Assert.Single(s.Loans);
-        Throws(ErrorCodes.ProRequired, () => Core.AddAsset(s, new AssetInput { Kind = AssetKind.Gold, Name = "Gold", Grams = 10, Karat = 21 }));
+        Assert.NotNull(Core.AddAsset(s, new AssetInput { Kind = AssetKind.Property, Name = "Flat", Value = 40000 })); // assets for everyone
     }
 
     [Fact]
     public void SetupChecklistFollowsTheData()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         Assert.Equal(new[] { "wallets", "salary", "bills", "budget", "goal", "partner", "notifications" }, Core.SetupChecklist(s).Select(i => i.Key));
         Assert.All(Core.SetupChecklist(s), i => Assert.False(i.Done));
         Assert.True(Core.ShowSetupChecklist(s));
@@ -252,14 +248,15 @@ public sealed class V4Tests : TestBase
         d.Settings.ChecklistDismissed = true;
         Assert.False(Core.ShowSetupChecklist(d));
         Core.AddMember(d, "Ali");
-        Throws(ErrorCodes.ProRequired, () => Core.ApplySetupHousehold(d, "Omar", "Sara"));
+        Core.ApplySetupHousehold(d, "Omar", "Sara"); // no member limit
+        Assert.Equal(3, WafraService.Live(d.Settings.Members).Count());
     }
 
     // ================================================================ notification plan
     [Fact]
     public void PlanIsDeterministicSortedAndCapped()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         Core.ApplySetupIncome(s, 500, 1);
         Core.ApplySetupBills(s, new[] { new SetupBill("rent", 250, 10), new SetupBill("internet", 25, 12) });
         Core.AddDebt(s, new DebtInput { Person = "Ali", Direction = DebtDirection.Lent, Amount = 20, Date = D("2026-12-01"), DueDate = D("2026-12-11") });
@@ -307,7 +304,7 @@ public sealed class V4Tests : TestBase
     [Fact]
     public void LoanBillsRespectRemainingCountAndLinkToLoan()
     {
-        var s = Pro(Quiet(n => n.Bills = true));
+        var s = Quiet(n => n.Bills = true);
         Core.ApplySetupBills(s, new[] { new SetupBill("loan", 100, 10, Months: 1) });
         var p = Plan(s, At("2026-12-08", 10), days: 60);
         Assert.Equal(new[] { "bill:rec_setup_bill_loan:2026-12-10:before", "bill:rec_setup_bill_loan:2026-12-10:due" }, p.Select(x => x.Key));

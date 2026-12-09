@@ -178,9 +178,7 @@ public class WalletTests : TestBase
     public void WalletBalancesEveryMovementType()
     {
         var s = Fresh();
-        Core.AddWallet(s, new WalletInput { Name = "Zain", Kind = WalletKind.Ewallet }); // 3rd wallet is free
-        Throws(ErrorCodes.ProRequired, () => Core.AddWallet(s, new WalletInput { Name = "CliQ", Kind = WalletKind.Ewallet }));
-        Pro(s);
+        Core.AddWallet(s, new WalletInput { Name = "Zain", Kind = WalletKind.Ewallet });
         var cliq = Core.AddWallet(s, new WalletInput { Name = "CliQ", Kind = WalletKind.Ewallet, OpeningBalance = 10 });
         Assert.Equal("📱", cliq.Icon);
         Throws(ErrorCodes.Wallet, () => Core.AddWallet(s, new WalletInput { Name = "X", Kind = (WalletKind)9 }));
@@ -247,9 +245,8 @@ public class MemberTests : TestBase
     public void Members()
     {
         var s = Fresh();
-        var sara = Core.AddMember(s, "Sara"); // partner is free (2 members)
-        Throws(ErrorCodes.ProRequired, () => Core.AddMember(s, "Ali"));
-        Pro(s);
+        var sara = Core.AddMember(s, "Sara");
+        Core.AddMember(s, "Ali"); // no member limit
         Throws(ErrorCodes.Member, () => Core.AddMember(s, "  "));
         Core.RenameMember(s, sara.Id, "Sara A.");
         Assert.Equal("Sara A.", sara.Name);
@@ -264,7 +261,7 @@ public class SummaryTests : TestBase
 {
     private (WafraState s, string sara) Build()
     {
-        var s = Pro(Fresh());
+        var s = Fresh();
         var sara = Core.AddMember(s, "Sara").Id;
         Core.SetBudget(s, "cat_food", 100);
         Core.SetBudget(s, "cat_rent", 250);

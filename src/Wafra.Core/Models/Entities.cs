@@ -47,10 +47,6 @@ public sealed class Settings
 {
     public string Lang { get; set; } = "ar";
     public string Currency { get; set; } = "JOD";
-    /// <summary>Signed Pro entitlement code (WAFRA1-...). Persisted, but only counts after verification (see WafraService.IsPro).</summary>
-    public string ProCode { get; set; } = "";
-    /// <summary>Runtime cache: the ProCode value that the IEntitlementVerifier accepted in this session. Never serialized.</summary>
-    [JsonIgnore] internal string? VerifiedProCode { get; set; }
     public bool Onboarded { get; set; }
     public List<Member> Members { get; set; } = new();
     public string CurrentMemberId { get; set; } = "";

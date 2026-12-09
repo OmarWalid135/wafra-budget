@@ -80,24 +80,23 @@ public class BackupTests : TestBase
     }
 
     [Fact]
-    public void ImportAdoptsCurrencyOnlyIntoEmptyLedgerAndNeverGrantsPro()
+    public void ImportAdoptsCurrencyOnlyIntoEmptyLedgerAndIgnoresRetiredProFields()
     {
-        var src = Pro(Fresh("en")); WafraService.SetCurrency(src, "USD");
+        var src = Fresh("en"); WafraService.SetCurrency(src, "USD");
         Exp(src, "cat_food", 1.25m, "2026-12-01");
         var file = Core.ExportJson(src);
-        Assert.DoesNotContain(TestProCode, file);                            // W12: exports carry no entitlement
+        Assert.DoesNotContain("proCode", file);
         var dst = Fresh("en");
         Core.ImportJson(dst, file);
         Assert.Equal("USD", dst.Settings.Currency);
-        Assert.False(WafraService.IsPro(dst));
-        Assert.Equal("", dst.Settings.ProCode);
         Assert.NotEqual(src.Settings.DeviceId, dst.Settings.DeviceId);
-        // a hand-edited file that does carry a (valid!) code still grants nothing, on restore or household merge
-        var node = JsonNode.Parse(file)!; node["state"]!["settings"]!["proCode"] = IssueCode("GIFT");
+        // a file from the Pro era (settings.proCode / pro flags) still imports and merges; the retired fields are ignored
+        var node = JsonNode.Parse(file)!;
+        node["state"]!["settings"]!["proCode"] = "WAFRA1-OLD.CODE"; node["state"]!["settings"]!["pro"] = true;
         var d2 = Fresh("en"); Core.ImportJson(d2, node.ToJsonString());
         var d3 = Fresh("en"); Core.MergeHousehold(d3, node.ToJsonString());
-        Assert.False(WafraService.IsPro(d2)); Assert.Equal("", d2.Settings.ProCode);
-        Assert.False(WafraService.IsPro(d3)); Assert.Equal("", d3.Settings.ProCode);
+        Assert.Single(d2.Tx); Assert.Single(d3.Tx);
+        Assert.DoesNotContain("proCode", Snap(d2)); Assert.DoesNotContain("proCode", Snap(d3));
     }
 
     // Fixture: node -e "var C=require('./app/core.js');var s=C.defaultState('en');C.loadDemo(s,'2026-12-08');
@@ -129,21 +128,18 @@ public class BackupTests : TestBase
     [Fact]
     public void HouseholdMerge()
     {
-        var omar = Pro(Fresh("en")); var sara = Pro(Fresh("en"));
+        var omar = Fresh("en"); var sara = Fresh("en");
         var saraMember = Core.AddMember(sara, "Sara");
         Core.SetCurrentMember(sara, saraMember.Id);
-        Core.ActivateProAsync(sara, IssueCode("SARA")).GetAwaiter().GetResult();
         Exp(sara, "cat_groceries", 12.5m, "2026-12-05");
         var shared = Core.AddRecurring(sara, new RecurringInput { Type = TxType.Expense, Amount = 250, CatId = "cat_rent", Freq = RecurrenceFreq.Monthly, Day = 2, RemainingCount = 10 }, D("2026-10-01"));
         Core.PostDueRecurring(sara, T);
         Exp(omar, "cat_coffee", 3, "2026-12-06");
         var file = Core.ExportJson(sara);
-        var omarPro = omar.Settings.ProCode;
         Core.MergeHousehold(omar, file);
         Core.MergeHousehold(omar, file);
         Assert.Equal(5, omar.Tx.Count);
         Assert.Contains(WafraService.MonthSummary(omar, T).ByMember, b => b.MemberId == saraMember.Id && b.Spent == 262.5m);
-        Assert.Equal(omarPro, omar.Settings.ProCode);
         Core.PostDueRecurring(omar, D("2027-01-03"));
         var omarRec = omar.Recurring.Single(r => r.Id == shared.Id);
         var ahead = (omarRec.NextDate, omarRec.RemainingCount);

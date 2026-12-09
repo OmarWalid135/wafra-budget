@@ -79,8 +79,6 @@ public static class Texts
             ErrorCodes.Overpay => "The payment is more than the outstanding amount, or the debt is already closed. Call list_debts.",
             ErrorCodes.Asset => "Invalid asset.",
             ErrorCodes.Loan => "Invalid loan.",
-            ErrorCodes.ProRequired => "This needs Wafra Pro (the free plan limit is reached: e.g. 3 open debts, 2 goals, 2 wallets). Ask the user to upgrade in the app, or close/delete an old record first.",
-            ErrorCodes.ProCode => "Invalid Pro code.",
             ErrorCodes.Backup => "The ledger file is not a valid Wafra backup" + (e.Detail is null ? "." : $" ({e.Detail})."),
             ErrorCodes.Currency => "Currency mismatch: the ledger currency cannot change once it has data.",
             ErrorCodes.NewerVersion => "The ledger was written by a newer Wafra version. Update Wafra.Mcp before using it.",

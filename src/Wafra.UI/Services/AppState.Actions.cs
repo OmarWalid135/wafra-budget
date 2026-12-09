@@ -70,10 +70,9 @@ public sealed partial class AppState
         }
     }
 
-    /// <summary>CSV (Pro). month = null → all transactions. Adds a BOM so Excel shows Arabic correctly.</summary>
+    /// <summary>CSV export. month = null → all transactions. Adds a BOM so Excel shows Arabic correctly.</summary>
     public async Task ExportCsvAsync(DateOnly? month)
     {
-        if (!IsPro) { ShowError(ErrorCodes.ProRequired); return; }
         try
         {
             string csv;
@@ -161,30 +160,6 @@ public sealed partial class AppState
 
 public sealed partial class AppState
 {
-    // ------------------------------------------------------------------ pro (W09 / W12)
-    /// <summary>Re-checks the stored signed code with Core's verifier (after load / clone). Never throws.</summary>
-    private async Task VerifyProQuietAsync(WafraState s)
-    {
-        try { await Core.VerifyProAsync(s); }
-        catch (Exception) { /* stays locked */ }
-    }
-
-    /// <summary>Web entitlement "restore": re-verify the stored code and re-render.</summary>
-    public async Task VerifyProAsync()
-    {
-        await VerifyProQuietAsync(State);
-        NotifyChanged();
-    }
-
-    /// <summary>Web only (CanRedeemCodes): verifies a signed code, stores it and saves. Returns the outcome.</summary>
-    public async Task<ActResult> ActivateProAsync(string code)
-    {
-        if (!_ent.CanRedeemCodes) return ActResult.Rejected;
-        try { await Core.ActivateProAsync(State, code); }
-        catch (DomainException e) { ShowError(e); return ActResult.Rejected; }
-        catch (Exception) { ShowError(ErrorCodes.ProCode); return ActResult.Rejected; }
-        return await ActAsync(_ => { }, _loc["pro_unlocked"], kind: ToastKind.Celebrate);
-    }
 }
 
 public sealed partial class AppState
