@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Wafra.Core;
 
 namespace Wafra.UI.Services;
@@ -92,8 +93,9 @@ public sealed partial class AppState
     }
 
     // ------------------------------------------------------------------ reset & recovery
-    /// <summary>Deletes everything (typed confirmation done by the caller). Keeps the language. The fresh state goes
-    /// live only once saved; a failed write keeps the current data and offers Retry for the fresh state.</summary>
+    /// <summary>Deletes everything (typed confirmation done by the caller). Keeps the language. W64: the host purge
+    /// (<see cref="IDeviceDataPurge"/>) first erases every Wafra-controlled copy on the device; then the fresh state is
+    /// written as a first-run save and goes live only once saved (a failed write offers Retry for the fresh state).</summary>
     public async Task<ActResult> ResetAllAsync(Func<Task>? onCommitted = null)
     {
         var lang = Lang;
@@ -104,6 +106,24 @@ public sealed partial class AppState
             fresh.Settings.Lang = lang;
         }
         catch (Exception) { ShowError("err_generic"); return ActResult.Rejected; }
+        // W64: erase every Wafra-controlled copy on the device first (ledger, recovery copies, unsaved stash, share temp
+        // files, scheduled notifications, FCM registration), then write the fresh ledger as a first-run save.
+        if (_purge is not null && _purge is not NoOpDeviceDataPurge)
+        {
+            await _saveLock.WaitAsync();
+            try
+            {
+                await _purge.PurgeAsync();
+                _rev = 0; // the stored ledger is gone: the fresh save expects revision 0
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Delete all data: purge failed");
+                ShowError("err_storage");
+                return ActResult.Rejected;
+            }
+            finally { _saveLock.Release(); }
+        }
         return await CommitDraftAsync(fresh, async () =>
         {
             LastWalletId = null;

@@ -190,27 +190,123 @@ public class PrivacyClaimTests
         L.Lang = "en";
         Assert.All(en.Keys, k => Assert.Equal(en[k], L[k]));
     }
+
+    // ---- W69: one bilingual policy source, shown in-app and published as docs/PRIVACY.md -----------------------
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("ar")]
+    public void DocsPrivacyMatchesTheInAppPolicy(string lang)
+    {
+        var docs = File.ReadAllText(Path.Combine(Root(), "docs", "PRIVACY.md")).Replace("\r\n", "\n");
+        var m = Regex.Match(docs, $@"<!-- policy:{lang}:begin -->\n(.*?)\n<!-- policy:{lang}:end -->", RegexOptions.Singleline);
+        Assert.True(m.Success, "policy markers missing for " + lang);
+        Assert.Equal(PrivacyPolicy.Source(lang), m.Groups[1].Value.Trim());
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("ar")]
+    public void InAppPolicyHasNoOwnerPlaceholdersAndCoversTheReviewPoints(string lang)
+    {
+        var src = PrivacyPolicy.Source(lang);
+        Assert.DoesNotContain("<owner", src);
+        Assert.DoesNotContain("<your-domain", src);
+        var blocks = PrivacyPolicy.Parse(src);
+        Assert.True(blocks.Count(b => b.Kind == PrivacyPolicy.BlockKind.Heading) >= 8);
+        var must = lang == "en"
+            ? new[] { "passes the phone number and the reminder draft", "does not save the original SMS text", "the balance the bank reports",
+                      "transaction reference", "fingerprint", "IP address, the time and which app files load", "recovery copies",
+                      "does not touch files you exported", "at least one reminder is on", "finishes later", "review the choices available" }
+            : new[] { "بيعطي رقم التلفون ومسودة التذكير", "ما بتحفظ نص الرسالة الأصلي", "الرصيد اللي بيذكره البنك", "رقم مرجع الحركة",
+                      "بصمة", "عنوان IP، الوقت", "نسخ الاسترجاع", "ما بيلمس الملفات اللي صدّرتها", "تذكير واحد على الأقل", "بيكمل بعدين",
+                      "لتراجع الاختيارات المتاحة" };
+        Assert.All(must, x => Assert.Contains(x, src));
+        // W69: no "change any time" promise (UMP decides when the options form is offered)
+        Assert.DoesNotContain("any time", src, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // ---- W65: the web launch path carries no SMS text or amounts, and never in a query ---------------------------
+
+    [Theory]
+    [InlineData("wafra://sms?text=Purchase%2025.00%20JOD%20at%20Carrefour")]
+    [InlineData("wafra://sms/Purchase 25 JOD")]
+    [InlineData("wafra://capture/c1")]
+    [InlineData("wafra://undo-capture/tx1")]
+    [InlineData("wafra://add?amount=25")]
+    [InlineData("wafra://add?type=expense&amount=25")]
+    [InlineData("wafra://add?note=rent")]
+    [InlineData("wafra://debts/d1?amount=100")]
+    [InlineData("wafra://income/r1?occurrence=2026-12-01&amount=900")]
+    [InlineData("wafra://goals/a b")]
+    [InlineData("wafra://settings/../../sms")]
+    [InlineData("wafra://settings/backup")]
+    [InlineData("https://evil.example/")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("")]
+    public void WebLaunchLinkRefusesPayloads(string link) => Assert.Null(WebLaunchLink.Sanitize(link));
+
+    [Theory]
+    [InlineData("wafra://home", "wafra://home")]
+    [InlineData("wafra://add", "wafra://add")]
+    [InlineData("wafra://add?type=income", "wafra://add?type=income")]
+    [InlineData("wafra://recurring/r_1", "wafra://recurring/r_1")]
+    [InlineData("wafra://debts/d1", "wafra://debts/d1")]
+    [InlineData("wafra://loans/l1", "wafra://loans/l1")]
+    [InlineData("wafra://budget/cat_food", "wafra://budget/cat_food")]
+    [InlineData("wafra://goals/new", "wafra://goals/new")]
+    [InlineData("wafra://income/r1?occurrence=2026-12-01", "wafra://income/r1?occurrence=2026-12-01")]
+    [InlineData("wafra://settings/notifications", "wafra://settings/notifications")]
+    [InlineData("wafra://wallets", "wafra://wallets")]
+    public void WebLaunchLinkKeepsReminderScreens(string link, string expected) => Assert.Equal(expected, WebLaunchLink.Sanitize(link));
+
+    [Fact]
+    public void WebColdStartReadsTheFragmentNeverTheQuery()
+    {
+        Assert.Null(WebLaunchLink.FromUrl("https://x.test/wafra/?link=" + Uri.EscapeDataString("wafra://debts/d1")));
+        Assert.Equal("wafra://debts/d1", WebLaunchLink.FromUrl("https://x.test/wafra/#link=" + Uri.EscapeDataString("wafra://debts/d1")));
+        Assert.Null(WebLaunchLink.FromUrl("https://x.test/wafra/#link=" + Uri.EscapeDataString("wafra://sms?text=25 JOD")));
+    }
+
+    [Fact]
+    public void WebSourcesPutTheLaunchLinkInTheFragment()
+    {
+        var web = Path.Combine(Root(), "src", "Wafra.Web");
+        foreach (var sw in new[] { "service-worker.js", "service-worker.published.js" })
+        {
+            var t = File.ReadAllText(Path.Combine(web, "wwwroot", sw));
+            Assert.Contains("'#link='", t);
+            Assert.DoesNotContain("?link=", t);
+        }
+        var svc = File.ReadAllText(Path.Combine(web, "Services", "WebNotificationService.cs"));
+        Assert.Contains("WebLaunchLink.FromUrl(nav.Uri)", svc);
+        Assert.Contains("WebLaunchLink.Sanitize(link)", svc);
+        Assert.DoesNotContain(".Query", svc);
+    }
 }
 
-/// <summary>The trust message is visible: wizard first screen, Your privacy screen (app vs web wording), badge, Settings.</summary>
+/// <summary>The trust message is visible and TRUE per host (W67): web, phone app with/without FCM, desktop app.</summary>
 public class PrivacyScreenTests : TestContext
 {
     private readonly FailingStore _store = new();
 
-    private sealed class NativeAds : IAdsPrivacy
-    {
-        public bool IsSupported => true;
-        public Task<bool> IsPrivacyOptionsRequiredAsync() => Task.FromResult(false);
-        public Task ShowPrivacyOptionsAsync() => Task.CompletedTask;
-    }
+    public enum Host { Web, Phone, PhonePush, Desktop }
 
-    private IRenderedComponent<Routes> Start(string lang, bool app, bool onboarded = true)
+    private static HostPrivacyProfile Profile(Host h) => h switch
+    {
+        Host.Phone => HostPrivacyProfile.Phone(false),
+        Host.PhonePush => HostPrivacyProfile.Phone(true),
+        Host.Desktop => HostPrivacyProfile.Desktop,
+        _ => HostPrivacyProfile.Web,
+    };
+
+    private IRenderedComponent<Routes> Start(string lang, Host host, bool onboarded = true)
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         JSInterop.SetupModule("./_content/Wafra.UI/js/wafra.js");
         Services.AddSingleton<IWafraStore>(_store);
         Services.AddSingleton<IPlatformServices>(new FakePlatform());
-        if (app) Services.AddSingleton<IAdsPrivacy>(new NativeAds());
+        Services.AddSingleton(Profile(host));
         Services.AddWafraUI();
         if (onboarded)
         {
@@ -227,7 +323,7 @@ public class PrivacyScreenTests : TestContext
     [InlineData("ar", "بياناتك المالية محفوظة على هذا الجهاز")]
     public void WizardFirstScreenShowsTrustLineAndExpandsPrivacy(string lang, string text)
     {
-        var cut = Start(lang, app: false, onboarded: false);
+        var cut = Start(lang, Host.Web, onboarded: false);
         cut.WaitForAssertion(() => Assert.Contains("setup-wizard", cut.Markup));
         if (lang == "en") cut.InvokeAsync(() => Services.GetRequiredService<AppState>().SetLangAsync("en"));
         cut.WaitForAssertion(() => Assert.Contains(text, cut.Find(".privacy-trust-line").TextContent));
@@ -237,42 +333,62 @@ public class PrivacyScreenTests : TestContext
     }
 
     [Theory]
-    [InlineData("en", true)]
-    [InlineData("en", false)]
-    [InlineData("ar", true)]
-    [InlineData("ar", false)]
-    public void PrivacyScreenIsTrueForTheHost(string lang, bool app)
+    [InlineData("en", Host.Web)]
+    [InlineData("en", Host.Phone)]
+    [InlineData("en", Host.PhonePush)]
+    [InlineData("en", Host.Desktop)]
+    [InlineData("ar", Host.Web)]
+    [InlineData("ar", Host.Phone)]
+    [InlineData("ar", Host.PhonePush)]
+    [InlineData("ar", Host.Desktop)]
+    public void PrivacyScreenIsTrueForTheHost(string lang, Host host)
     {
-        var cut = Start(lang, app);
+        var cut = Start(lang, host);
         cut.WaitForAssertion(() => Assert.Contains("tabbar", cut.Markup));
         Services.GetRequiredService<NavigationManager>().NavigateTo("more/privacy");
         cut.WaitForAssertion(() => Assert.Contains("privacy-panel", cut.Markup));
         var L = Services.GetRequiredService<Loc>();
         var html = cut.Find(".privacy-panel").TextContent;
-        Assert.Contains(L["pv_stays_2"], html);   // SMS: parsed on the phone, raw text never stored
-        Assert.Contains(L["pv_you_2"], html);     // household share = a file you send
-        Assert.Contains(L["pv_delete_2"], html);  // no account to delete
-        if (app)
-        {
-            Assert.Contains(L["pv_ads_app_1"], html);
-            Assert.Contains(L["pv_ads_app_2"], html);
-            Assert.DoesNotContain(L["pv_ads_web"], html);
-        }
-        else
-        {
-            Assert.Contains(L["pv_ads_web"], html);
-            Assert.DoesNotContain("AdMob", html);
-            Assert.DoesNotContain("Firebase", html);
-        }
+        void Has(string k, bool yes) { if (yes) Assert.Contains(L[k], html); else Assert.DoesNotContain(L[k], html); }
+
+        Has("pv_summary", true);       // W69: labelled a summary
+        Has("pv_stays_2", true);       // W66: SMS inventory
+        Has("pv_you_3", true);         // W63: WhatsApp draft handed over on open
+        Has("pv_delete_2", true);
+
+        Has("pv_intro_web", host == Host.Web);
+        Has("pv_intro_app", host != Host.Web);
+        Has("pv_host_web", host == Host.Web);                    // W65 request-info disclosure
+        Has("pv_ads_app_1", host is Host.Phone or Host.PhonePush);
+        Has("pv_ads_web", host == Host.Web);
+        Has("pv_ads_none", host == Host.Desktop);                // W67: desktop is not "web"
+        Has("pv_notif_local", host is Host.Phone or Host.PhonePush);
+        Has("pv_notif_web", host == Host.Web);
+        Has("pv_notif_none", host == Host.Desktop);
+        Has("pv_notif_push", host == Host.PhonePush);            // W68
+        Has("pv_delete_push", host == Host.PhonePush);
+        Has("pv_you_os_phone", host is Host.Phone or Host.PhonePush);
+        Has("pv_you_os_computer", host == Host.Desktop);
+        Has("pv_delete_web", host == Host.Web);
+        Has("pv_delete_app", host != Host.Web);
+        Has("pv_delete_site", host == Host.Web);
+        Has("pv_delete_uninstall", host is Host.Phone or Host.PhonePush);
+        if (host is Host.Web or Host.Desktop) Assert.DoesNotContain("AdMob", html);
+        if (host != Host.PhonePush) Assert.DoesNotContain("Firebase", html);
+
         cut.Find(".pv-policy-btn").Click();
         cut.WaitForAssertion(() => Assert.Contains("pv-policy-text", cut.Markup));
-        Assert.Contains(L[app ? "pv_policy_app" : "pv_policy_web"], cut.Find(".pv-policy-text").TextContent);
+        var policy = cut.Find(".pv-policy-text");
+        // W69: the full policy (same source as docs/PRIVACY.md) is reachable in-app, in the UI language
+        var first = PrivacyPolicy.Parse(PrivacyPolicy.Source(lang)).First(b => b.Kind == PrivacyPolicy.BlockKind.Heading).Lines[0];
+        Assert.Contains(first, policy.TextContent);
+        Assert.NotEmpty(policy.QuerySelectorAll("strong"));
     }
 
     [Fact]
     public void BadgeOnWalletsAndRowInSettingsOpenThePrivacyScreen()
     {
-        var cut = Start("en", app: true);
+        var cut = Start("en", Host.Phone);
         cut.WaitForAssertion(() => Assert.Contains("tabbar", cut.Markup));
         var nav = Services.GetRequiredService<NavigationManager>();
         nav.NavigateTo("wallets");
@@ -284,5 +400,73 @@ public class PrivacyScreenTests : TestContext
         cut.WaitForAssertion(() => Assert.EndsWith("more/privacy", nav.Uri));
         nav.NavigateTo("more");
         cut.WaitForAssertion(() => Assert.Contains("privacy-note-link", cut.Markup));
+    }
+}
+
+/// <summary>W64: Delete all data purges the device copies BEFORE writing the fresh ledger as a first-run save.</summary>
+public class DeleteAllDataTests : TestContext
+{
+    private sealed class PurgeStore : IWafraStore
+    {
+        public WafraState? Saved;
+        public long Rev;
+        public List<string> Log = [];
+        public Task<StoreSnapshot?> LoadAsync() => Task.FromResult(Saved is null ? null : new StoreSnapshot(WafraJson.Clone(Saved), Rev));
+        public Task<long> SaveAsync(WafraState s, long expected)
+        {
+            if (expected != Rev) throw new StoreConflictException($"expected {expected}, stored {Rev}");
+            Log.Add("save@" + expected);
+            Saved = WafraJson.Clone(s);
+            return Task.FromResult(++Rev);
+        }
+    }
+
+    private sealed class FakePurge(PurgeStore store) : IDeviceDataPurge
+    {
+        public bool Fail;
+        public Task PurgeAsync()
+        {
+            if (Fail) throw new IOException("locked");
+            store.Log.Add("purge");
+            store.Saved = null; store.Rev = 0;  // like the real stores: the ledger file/key is gone
+            return Task.CompletedTask;
+        }
+    }
+
+    private (AppState app, PurgeStore store, FakePurge purge) Make()
+    {
+        var store = new PurgeStore();
+        var s = WafraService.DefaultState("en");
+        s.Settings.Onboarded = true;
+        s.Settings.Members.Add(new Member { Id = "m1", Name = "OLD" });
+        store.Saved = s; store.Rev = 3;
+        var purge = new FakePurge(store);
+        Services.AddSingleton<IWafraStore>(store);
+        Services.AddSingleton<IPlatformServices>(new FakePlatform());
+        Services.AddSingleton<IDeviceDataPurge>(purge);
+        Services.AddWafraUI();
+        return (Services.GetRequiredService<AppState>(), store, purge);
+    }
+
+    [Fact]
+    public async Task PurgeRunsFirstThenTheFreshLedgerIsAFirstRunSave()
+    {
+        var (app, store, _) = Make();
+        await app.InitializeAsync();
+        Assert.Equal(ActResult.Saved, await app.ResetAllAsync());
+        Assert.Equal(["purge", "save@0"], store.Log);
+        Assert.DoesNotContain(store.Saved!.Settings.Members, m => m.Name == "OLD");
+        Assert.DoesNotContain(app.State.Settings.Members, m => m.Name == "OLD");
+    }
+
+    [Fact]
+    public async Task AFailedPurgeWritesNothingAndKeepsTheData()
+    {
+        var (app, store, purge) = Make();
+        await app.InitializeAsync();
+        purge.Fail = true;
+        Assert.Equal(ActResult.Rejected, await app.ResetAllAsync());
+        Assert.Empty(store.Log);
+        Assert.Contains(app.State.Settings.Members, m => m.Name == "OLD");
     }
 }

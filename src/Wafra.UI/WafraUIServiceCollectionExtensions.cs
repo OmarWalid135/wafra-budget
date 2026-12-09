@@ -28,6 +28,10 @@ public static class WafraUIServiceCollectionExtensions
         // ads: web banner host (default none) and the native privacy-options entry point (MAUI registers its own)
         services.TryAddScoped<IAdHost, NoAdHost>();
         services.TryAddSingleton<IAdsPrivacy, NoOpAdsPrivacy>();
+        // W67: what this build does, for the privacy wording (hosts register their own; default = the web ledger)
+        services.TryAddSingleton(HostPrivacyProfile.Web);
+        // W64: "Delete all data" purge of every Wafra-controlled copy (hosts register their own; default = none)
+        services.TryAddScoped<IDeviceDataPurge, NoOpDeviceDataPurge>();
         services.TryAddScoped<AppState>();
         return services;
     }

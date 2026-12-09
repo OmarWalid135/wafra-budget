@@ -16,7 +16,7 @@ reminders always match the data.
 |---|---|---|
 | Reminders | `MauiNotificationService` → Plugin.LocalNotification 14.2 (built for .NET 10 MAUI). Android channel **`reminders`** (+ `announcements` for FCM), inexact scheduling (**no exact-alarm permission**). | `WebNotificationService` → `Notification` API via the service worker's `showNotification`. |
 | Permission | Android 13+ `POST_NOTIFICATIONS` runtime prompt; iOS `UNUserNotificationCenter` prompt. Asked only from the setup wizard's step 8 or Settings → Notifications, never at first launch. | `Notification.requestPermission()` from the same places. |
-| Tap | the notification's deep link (`wafra://…`) goes to `AppState.HandleDeepLinkAsync` (cold start: queued until the WebView is ready). | the service worker focuses/opens the app with `?link=wafra://…`. |
+| Tap | the notification's deep link (`wafra://…`) goes to `AppState.HandleDeepLinkAsync` (cold start: queued until the WebView is ready). | the service worker focuses/opens the app with `#link=wafra://…` (W65: URL fragment, never sent to the host; only allowlisted screen links are accepted, `WebLaunchLink`: no SMS text, capture links or amounts). |
 | Remote push | FCM via **Plugin.Firebase.CloudMessaging 4.0.1** (one API over Google's official Android binding `Xamarin.Firebase.Messaging` and the iOS Firebase binding). Behind a **feature flag**: enabled only when the Firebase config file exists (below). Foreground messages are shown as local notifications. | Not in v4 (FCM web push is a later option). |
 
 ### Feature flag: builds work without Firebase

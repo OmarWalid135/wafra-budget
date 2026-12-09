@@ -92,6 +92,15 @@ public static class MauiProgram
 		builder.Services.AddSingleton<ISmsCaptureService, Wafra.App.Platforms.Android.Sms.AndroidSmsCaptureService>();
 #endif
 
+		// W67: what this build does, for the privacy wording (ads/reminders/backup per platform, FCM only if compiled in).
+#if ANDROID || IOS
+		builder.Services.AddSingleton(HostPrivacyProfile.Phone(pushAnnouncements: FcmBridge.IsEnabled));
+#else
+		builder.Services.AddSingleton(HostPrivacyProfile.Desktop);
+#endif
+		// W64: Delete all data purges every Wafra-controlled copy on the device.
+		builder.Services.AddSingleton<IDeviceDataPurge, MauiDeviceDataPurge>();
+
 		// Shared UI services: WafraService (+ system clock), Loc, ToastService, UiState, AppState.
 		builder.Services.AddWafraUI();
 

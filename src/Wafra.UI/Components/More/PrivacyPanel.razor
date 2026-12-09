@@ -1,12 +1,12 @@
-@* "Your privacy" (More → privacy; also opened from the wizard trust line, Settings and the Wallets badge).
-   Plain-language, host-specific and literally true for the build that shows it (network audit: docs/PRIVACY.md).
-   IAdsPrivacy.IsSupported = the Android/iOS app (the builds with the ad banner, local notifications and FCM where
-   included); false = the web ledger (no ads, CSP connect-src 'self'). The policy text below = docs/PRIVACY.md. *@
+@* "Your privacy" SUMMARY (More → privacy; also from the wizard trust line, Settings and the Wallets badge), then the FULL
+   policy (PrivacyPolicy: one bilingual source, = docs/PRIVACY.md). Every summary line is chosen by what THIS build does
+   (HostPrivacyProfile, W67): storage kind, reminder kind, ads, Firebase announcements, OS backups, uninstall. *@
 @inject Loc L
-@inject IAdsPrivacy AdsPrivacy
+@inject HostPrivacyProfile Host
 
 <div class="privacy-panel">
-    <p class="pv-intro"><Icon Name="lock" Class="pv-lock" /> @L["pv_intro"]</p>
+    <p class="pv-intro"><Icon Name="lock" Class="pv-lock" /> @L[Host.IsWeb ? "pv_intro_web" : "pv_intro_app"]</p>
+    <p class="muted small pv-summary">@L["pv_summary"]</p>
 
     <SectionHead Title="@L["pv_stays_h"]" />
     <ul class="card pv-list pv-stays">
@@ -20,15 +20,23 @@
         <li>@L["pv_you_1"]</li>
         <li>@L["pv_you_2"]</li>
         <li>@L["pv_you_3"]</li>
-        @if (App)
+        @if (Host.DeviceBackup == DeviceBackupKind.Phone)
         {
-            <li>@L["pv_you_os_app"]</li>
+            <li>@L["pv_you_os_phone"]</li>
+        }
+        else if (Host.DeviceBackup == DeviceBackupKind.Computer)
+        {
+            <li>@L["pv_you_os_computer"]</li>
+        }
+        @if (Host.IsWeb)
+        {
+            <li>@L["pv_host_web"]</li>
         }
     </ul>
 
     <SectionHead Title="@L["pv_ads_h"]" />
     <ul class="card pv-list pv-ads">
-        @if (App)
+        @if (Host.Ads)
         {
             <li>@L["pv_ads_app_1"]</li>
             <li>@L["pv_ads_app_2"]</li>
@@ -36,18 +44,34 @@
         }
         else
         {
-            <li>@L["pv_ads_web"]</li>
+            <li>@L[Host.IsWeb ? "pv_ads_web" : "pv_ads_none"]</li>
         }
     </ul>
 
     <SectionHead Title="@L["pv_notif_h"]" />
     <ul class="card pv-list pv-notif">
-        <li>@(App ? L["pv_notif_app"] : L["pv_notif_web"])</li>
+        <li>@L[Host.Reminders switch { ReminderKind.Local => "pv_notif_local", ReminderKind.Browser => "pv_notif_web", _ => "pv_notif_none" }]</li>
+        @if (Host.PushAnnouncements)
+        {
+            <li>@L["pv_notif_push"]</li>
+        }
     </ul>
 
     <SectionHead Title="@L["pv_delete_h"]" />
     <ul class="card pv-list pv-delete">
-        <li>@(App ? L["pv_delete_app"] : L["pv_delete_web"])</li>
+        <li>@L[Host.IsWeb ? "pv_delete_web" : "pv_delete_app"]</li>
+        @if (Host.PushAnnouncements)
+        {
+            <li>@L["pv_delete_push"]</li>
+        }
+        @if (Host.IsWeb)
+        {
+            <li>@L["pv_delete_site"]</li>
+        }
+        else if (Host.UninstallErases)
+        {
+            <li>@L["pv_delete_uninstall"]</li>
+        }
         <li>@L["pv_delete_2"]</li>
     </ul>
 
@@ -57,25 +81,27 @@
                 @onclick="() => _policy = !_policy">@L[_policy ? "pv_policy_hide" : "pv_policy_show"]</button>
         @if (_policy)
         {
-            <div id="pv-policy-text" class="pv-policy-text">
-                <p class="small">@L["pv_policy_1"]</p>
-                <p class="small">@L["pv_intro"]</p>
-                <p class="small">@L["pv_stays_1"] @L["pv_stays_2"] @L["pv_stays_3"]</p>
-                <p class="small">@L["pv_you_1"] @L["pv_you_2"] @L["pv_you_3"] @if (App) { @L["pv_you_os_app"] }</p>
-                @if (App)
+            <div id="pv-policy-text" class="pv-policy-text" lang="@L.Lang">
+                @foreach (var b in PrivacyPolicy.Parse(PrivacyPolicy.Source(L.Lang)))
                 {
-                    <p class="small">@L["pv_ads_app_1"] @L["pv_ads_app_2"] @L["pv_ads_app_3"]</p>
-                    <p class="small">@L["pv_notif_app"]</p>
-                    <p class="small">@L["pv_policy_app"]</p>
-                    <p class="small">@L["pv_delete_app"] @L["pv_delete_2"]</p>
+                    switch (b.Kind)
+                    {
+                        case PrivacyPolicy.BlockKind.Heading:
+                            <h3 class="pv-policy-h">@b.Lines[0]</h3>
+                            break;
+                        case PrivacyPolicy.BlockKind.Bullets:
+                            <ul class="pv-list">
+                                @foreach (var line in b.Lines)
+                                {
+                                    <li>@Inline(line)</li>
+                                }
+                            </ul>
+                            break;
+                        default:
+                            <p class="small">@Inline(b.Lines[0])</p>
+                            break;
+                    }
                 }
-                else
-                {
-                    <p class="small">@L["pv_ads_web"] @L["pv_notif_web"]</p>
-                    <p class="small">@L["pv_policy_web"]</p>
-                    <p class="small">@L["pv_delete_web"] @L["pv_delete_2"]</p>
-                }
-                <p class="small muted">@L["pv_policy_2"]</p>
             </div>
         }
     </div>
@@ -84,6 +110,18 @@
 @code {
     private bool _policy;
 
-    /// <summary>True in the Android/iOS app (ads, OS backup, local + optional FCM notifications); false on the web.</summary>
-    private bool App => AdsPrivacy.IsSupported;
+    private static RenderFragment Inline(string line) => builder =>
+    {
+        var seq = 0;
+        foreach (var (text, bold) in PrivacyPolicy.Inline(line))
+        {
+            if (bold)
+            {
+                builder.OpenElement(seq++, "strong");
+                builder.AddContent(seq++, text);
+                builder.CloseElement();
+            }
+            else builder.AddContent(seq++, text);
+        }
+    };
 }

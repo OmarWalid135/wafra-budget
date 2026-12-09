@@ -21,6 +21,9 @@ if (string.Equals(builder.Configuration["DemoAdPlaceholder"], "true", StringComp
     builder.Services.AddScoped<IAdHost, DemoAdHost>();
 
 // Shared UI services: WafraService (+ system clock), Loc, ToastService, UiState, AppState.
+builder.Services.AddSingleton(HostPrivacyProfile.Web);          // W67: privacy wording = browser storage, no ads
+builder.Services.AddScoped<IDeviceDataPurge, WebDeviceDataPurge>(); // W64: Delete all data purges every wafra.* key
+
 builder.Services.AddWafraUI();
 
 await builder.Build().RunAsync();

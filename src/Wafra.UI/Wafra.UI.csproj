@@ -15,6 +15,13 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.12" />
   </ItemGroup>
 
+  <!-- W69: the ONE bilingual privacy policy source, rendered in-app (PrivacyPanel) and copied verbatim into
+       docs/PRIVACY.md (PrivacyClaimTests checks that they match). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\privacy-policy.en.md" LogicalName="Wafra.UI.privacy-policy.en.md" WithCulture="false" />
+    <EmbeddedResource Include="Resources\privacy-policy.ar.md" LogicalName="Wafra.UI.privacy-policy.ar.md" WithCulture="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Wafra.Core\Wafra.Core.csproj" />
   </ItemGroup>

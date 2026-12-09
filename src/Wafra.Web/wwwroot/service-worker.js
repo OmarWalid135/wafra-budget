@@ -15,7 +15,7 @@ self.addEventListener('notificationclick', event => {
             await client.focus();
             client.postMessage({ type: 'wafra-link', link });
         } else {
-            await self.clients.openWindow(scope + '?link=' + encodeURIComponent(link));
+            await self.clients.openWindow(scope + '#link=' + encodeURIComponent(link) /* W65: fragment, never sent to the host */);
         }
     })());
 });

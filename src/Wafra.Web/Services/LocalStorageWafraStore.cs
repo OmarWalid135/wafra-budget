@@ -162,6 +162,39 @@ public sealed class LocalStorageWafraStore(WafraWebJs js) : IWafraStore, IWafraS
         }
     }
 
+    /// <summary>
+    /// W64: true for every localStorage key Wafra writes: the ledger (<c>wafra.net.v1</c>), its unsaved stash and recovery
+    /// copies (<c>wafra.net.v1.*</c>), the reminder schedule (<c>wafra.notif.v1</c>) and any other <c>wafra.</c> key,
+    /// plus the cross-tab lease keys (<c>wafra-store:…</c>). Keys of other sites' apps on the same origin are kept.
+    /// </summary>
+    public static bool IsWafraKey(string? key) =>
+        key is not null && (key.StartsWith("wafra.", StringComparison.Ordinal) || key.StartsWith("wafra-store:", StringComparison.Ordinal));
+
+    /// <summary>
+    /// W64 "Delete all data": removes every Wafra key (<see cref="IsWafraKey"/>), the ledger included, so the next save is
+    /// a first-run save (revision 0). Throws if storage cannot be listed or a key cannot be removed.
+    /// </summary>
+    public async Task PurgeAllAsync()
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var module = await js.ModuleAsync();
+            var keys = await module.InvokeAsync<string[]?>("storageKeys")
+                       ?? throw new IOException("Browser storage could not be listed; nothing was deleted.");
+            foreach (var key in keys.Where(IsWafraKey))
+            {
+                var err = await module.InvokeAsync<string>("storageRemove", key);
+                if (!string.IsNullOrEmpty(err)) throw new IOException($"Could not delete {key} ({err}).");
+            }
+            _blockedReason = null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     [JSInvokable]
     public void OnExternalChange() => ExternalChange?.Invoke();
 

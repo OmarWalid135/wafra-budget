@@ -183,6 +183,42 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
         }
     }
 
+    /// <summary>
+    /// W64 "Delete all data": closes the database and DELETES the database file, its WAL/SHM journals and every recovery
+    /// copy Wafra kept (<c>wafra.db3.corrupt-*</c>, see <see cref="ResetAsync"/>). Deleting the files (rather than
+    /// overwriting the row) also leaves no old pages behind. The next save is a first-run save (revision 0).
+    /// Throws if a file could not be deleted.
+    /// </summary>
+    public async Task PurgeAllAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_db is not null)
+            {
+                await _db.CloseAsync().ConfigureAwait(false);
+                _db = null;
+            }
+            var dir = Path.GetDirectoryName(_dbPath)!;
+            var name = Path.GetFileName(_dbPath);
+            if (Directory.Exists(dir))
+            {
+                foreach (var f in Directory.EnumerateFiles(dir, name + "*").ToList())
+                {
+                    var n = Path.GetFileName(f);
+                    if (n == name || n == name + "-wal" || n == name + "-shm" || n == name + "-journal"
+                        || n.StartsWith(name + ".corrupt-", StringComparison.Ordinal))
+                        File.Delete(f);
+                }
+            }
+            _blockedReason = null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     private InvalidDataException Block(string reason, Exception? inner = null)
     {
         _blockedReason = reason;
@@ -197,9 +233,18 @@ public sealed class SqliteWafraStore : IWafraStore, IWafraStoreEvents, IAsyncDis
         var db = new SQLiteAsyncConnection(_dbPath,
             SQLiteOpenFlags.ReadWrite | SQLiteOpenFlags.Create | SQLiteOpenFlags.FullMutex,
             storeDateTimeAsTicks: true);
-        // WAL: readers never block the writer and a crash mid-write rolls back cleanly.
-        await db.EnableWriteAheadLoggingAsync().ConfigureAwait(false);
-        await db.CreateTableAsync<StateRow>().ConfigureAwait(false);
+        try
+        {
+            // WAL: readers never block the writer and a crash mid-write rolls back cleanly.
+            await db.EnableWriteAheadLoggingAsync().ConfigureAwait(false);
+            await db.CreateTableAsync<StateRow>().ConfigureAwait(false);
+        }
+        catch
+        {
+            // An unreadable file: release the handle, so Reset/Purge can move or delete the file (Windows locks open files).
+            try { await db.CloseAsync().ConfigureAwait(false); } catch { /* already broken */ }
+            throw;
+        }
         _db = db;
         return db;
     }

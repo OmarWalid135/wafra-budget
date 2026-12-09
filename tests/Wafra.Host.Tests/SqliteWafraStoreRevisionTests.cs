@@ -5,6 +5,7 @@ using Wafra.Core;
 namespace Wafra.Host.Tests;
 
 /// <summary>W18/W31: persisted revision + compare-and-swap bound to the loaded snapshot (StoreSnapshot.Revision).</summary>
+[Collection(SqliteCollection.Name)]
 public sealed class SqliteWafraStoreRevisionTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "wafra-store-tests", Guid.NewGuid().ToString("N"));

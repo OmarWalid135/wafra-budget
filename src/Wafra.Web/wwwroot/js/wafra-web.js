@@ -37,6 +37,15 @@ export function storageSet(key, value) {
   catch (e) { return (e && e.name) || 'Error'; }
 }
 
+/** W64: every localStorage key (Delete all data picks Wafra's own keys in C#). null if storage is unusable. */
+export function storageKeys() {
+  try {
+    const keys = [];
+    for (let i = 0; i < window.localStorage.length; i++) keys.push(window.localStorage.key(i));
+    return keys;
+  } catch (e) { return null; }
+}
+
 /** W31: ResetAsync removes the unreadable value (after copying it) so the next save is a first-run save. */
 export function storageRemove(key) {
   try { window.localStorage.removeItem(key); return ''; }
@@ -300,6 +309,20 @@ export async function notifSchedule(items) {
   }
   try { localStorage.setItem(NOTIF_KEY, JSON.stringify({ items: items || [], shown: [...shown].slice(-200) })); } catch (e) { }
   return armed;
+}
+
+/** W64 Delete all data: stop every reminder timer, forget the schedule, close shown reminders. */
+export async function notifClear() {
+  notifTimers.forEach(clearTimeout);
+  notifTimers = [];
+  try { localStorage.removeItem(NOTIF_KEY); } catch (e) { }
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.getNotifications) (await reg.getNotifications()).forEach(n => n.close());
+    }
+  } catch (e) { }
+  return true;
 }
 
 export async function notifTest(title, body) {

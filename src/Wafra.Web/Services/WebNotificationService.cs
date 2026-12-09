@@ -14,7 +14,7 @@ namespace Wafra.Web.Services;
 /// came due while it was closed (last 24 h, at most 3) are shown once. iOS shows web notifications only for a
 /// Home-Screen PWA (iOS 16.4+). See docs/NOTIFICATIONS.md.</para>
 /// <para>Scoped (one per app in WASM) so a tapped notification's deep link reaches the same AppState instance.
-/// A cold start from a tap arrives as <c>?link=wafra://…</c>.</para>
+/// A cold start from a tap arrives as <c>#link=wafra://…</c> (fragment: never sent to the host, W65).</para>
 /// </summary>
 public sealed class WebNotificationService : INotificationService, IDisposable
 {
@@ -27,9 +27,9 @@ public sealed class WebNotificationService : INotificationService, IDisposable
     {
         _js = js;
         _services = services;
-        // Cold start from a notification tap: the service worker opened ./?link=wafra://…
-        var uri = new Uri(nav.Uri);
-        var link = QueryValue(uri.Query, "link");
+        // Cold start from a notification tap: the service worker opened ./#link=wafra://… (W65: fragment only, never sent
+        // to the host; only allowlisted screen links, see WebLaunchLink; a ?link= query is ignored).
+        var link = WebLaunchLink.FromUrl(nav.Uri);
         if (link is not null && !_startLinkHandled)
         {
             _startLinkHandled = true;
@@ -88,7 +88,10 @@ public sealed class WebNotificationService : INotificationService, IDisposable
 
     private Task DeliverAsync(string link)
     {
-        if (string.IsNullOrWhiteSpace(link) || !link.StartsWith("wafra:", StringComparison.OrdinalIgnoreCase)) return Task.CompletedTask;
+        // W65: the web launch path accepts only allowlisted screen links (no SMS text, amounts or capture links).
+        var safe = WebLaunchLink.Sanitize(link);
+        if (safe is null) return Task.CompletedTask;
+        link = safe;
         // Resolved lazily: AppState may depend on INotificationService (no constructor cycle). AppState queues the link
         // until it is ready/onboarded.
         var app = (AppState?)_services.GetService(typeof(AppState));
@@ -104,16 +107,6 @@ public sealed class WebNotificationService : INotificationService, IDisposable
             await module.InvokeVoidAsync("notifInit", _ref);
         }
         return module;
-    }
-
-    private static string? QueryValue(string query, string key)
-    {
-        foreach (var kv in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var i = kv.IndexOf('=');
-            if (i > 0 && string.Equals(kv[..i], key, StringComparison.OrdinalIgnoreCase)) return Uri.UnescapeDataString(kv[(i + 1)..]);
-        }
-        return null;
     }
 
     public void Dispose() => _ref?.Dispose();

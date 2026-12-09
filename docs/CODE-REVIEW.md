@@ -450,3 +450,42 @@ Test: `Review8Tests.Restore_EqualStampAlwaysTakesTheBackupCopy_HouseholdUsesTheC
   - Group "currency rule = native CanChangeCurrency": a USD wallets-only file into a JOD ledger with data is refused for restore and household, state unchanged; a budget alone counts as data; an empty ledger adopts USD.
   - The old "future version 9 → err_backup" test now expects `err_native_backup` (envelope ≥ 3); envelope 0 is still `err_backup`.
 - **Results.** Core 336, UI 67, JS 295 (also from a clean archive of the working tree including the new untracked fixtures). `node --check` passes on `app/*.js`; the headless prototype check is clean.
+
+## Review 14: ChatGPT re-review, commit 527b002 (2026-12-09)
+
+**Verdicts on earlier findings:**
+
+| ID | Verdict |
+|---|---|
+| W59 | Fixed (superseded by the native-file refusal, review-13) |
+| W60 | Fixed |
+| W61 | Fixed |
+| W62 | Fixed |
+
+**New findings (privacy wording audit, EN and AR; the public release with ads was on hold until these were fixed):**
+
+| ID | Sev | Owner | Finding | Fix direction | Status |
+|---|---|---|---|---|---|
+| W63 | high | UI/docs | "WhatsApp: nothing leaves until you press Send", but opening the reminder already hands the wa.me URL (phone, name, amount, currency, due date) to WhatsApp or the browser | Reword | Fixed (wording): "opening WhatsApp passes the phone number and the reminder draft (name, amount, due date) to WhatsApp, or to your browser. You choose whether to send it." |
+| W64 | high | UI/App/Web | "Delete all data" left recovery copies (`wafra.net.v1.corrupt.*`, `.unsaved`, `wafra.db3.corrupt-*`), share temp files and notification schedules | Purge every Wafra-controlled copy, then write the fresh ledger; tests for both stores | Fixed (code + wording) |
+| W65 | high | Web | The web entry passed a `?link=` query (reaching the static host) to the general deep-link handler, which accepts `wafra://sms` with message text | Allowlist on Web, fragment instead of query, tests; disclose ordinary request info | Fixed (code + wording) |
+| W66 | medium | UI/docs | SMS inventory omitted the bank-reported balance, the transaction reference and the dedup fingerprint | Name them; "does not save the original SMS text in your data" | Fixed (wording) |
+| W67 | medium | UI/App | Windows/Mac Catalyst got the browser wording ("no ads" was used to mean "web") | Choose wording by host capabilities, distinct desktop variant, tests | Fixed (code + wording) |
+| W68 | medium | UI/docs | FCM wording did not match the conditions | OS permission + non-empty reminder plan; off = unsubscribe + token cleanup, may finish later online | Fixed (wording) |
+| W69 | low | UI/docs | "change any time" overclaim (UMP decides when the form is offered); in-app text not labelled as a summary; full policy not reachable | "review the available choices"; label summary; one shared bilingual policy source with a match test | Fixed |
+
+**Review-14 notes:**
+- **W64 purge.** New `IDeviceDataPurge` (Wafra.UI, default no-op). `AppState.ResetAllAsync` runs it under the save lock after the typed confirmation and BEFORE writing; on success the revision is reset to 0 and the fresh ledger is a first-run save; on failure `err_storage`, nothing written, data kept.
+  - App (`MauiDeviceDataPurge`): `SqliteWafraStore.PurgeAllAsync` closes the db and deletes `wafra.db3`, `-wal`, `-shm`, `-journal`, every `wafra.db3.corrupt-*` (other files untouched); `Cache/share/`; `sms-allowlist.json`; `LocalNotificationCenter` CancelAll + ClearAll; `FcmBridge.SyncTopicAsync(null)` (no-op without `WAFRA_FCM`; offline, the persisted cleanup flag finishes it later).
+  - Web (`WebDeviceDataPurge`): `LocalStorageWafraStore.PurgeAllAsync` removes every `wafra.*` and `wafra-store:*` key (ledger, `.unsaved`, `.corrupt.*`, `wafra.notif.v1`, lease keys) via the new JS `storageKeys()`; throws if storage can't be listed. JS `notifClear()` stops timers and closes shown reminders.
+  - Side fix: `SqliteWafraStore.GetDbAsync` now closes the connection if opening an unreadable file fails (Windows kept the file locked, so Reset/Purge could not move or delete it).
+  - `WafraWebJs` moved to its own file so Host.Tests can link the web store.
+- **W65.** Both service workers open `scope + '#link=' + …` (fragment). `WebLaunchLink` (Wafra.UI) rebuilds a link from validated parts: screens home/add/recurring/debts/loans/budget(s)/goals/income/wallets/tx/settings/notifications/help, ids `[A-Za-z0-9_-]{1,64}`, settings pages notifications/household only, parameters only `add?type=expense|income` and `income/<id>?occurrence=yyyy-MM-dd`. Anything else (sms, capture, undo-capture, amount/text/note parameters, other schemes) is refused. `WebNotificationService` reads only the fragment (`FromUrl`) and sanitizes `OnNotificationLink` too; the `QueryValue` helper is gone. MAUI deep links are unchanged.
+- **W67.** `HostPrivacyProfile` (storage kind, reminder kind, ads, push announcements, device backup, uninstall erases): Web (browser storage/reminders, no ads), `Phone(FcmBridge.IsEnabled)` for Android/iOS, `Desktop` for Windows/Mac Catalyst (app storage, no reminders, no ads, computer backups). Registered by each host; `AddWafraUI` defaults to Web. `PrivacyPanel` picks every host-specific line from it.
+- **W69.** One bilingual source: `src/Wafra.UI/Resources/privacy-policy.{en,ar}.md` (embedded, `WithCulture="false"` so `.ar.`/`.en.` aren't treated as satellite resources). `PrivacyPolicy` parses it (headings, bullets, paragraphs, bold), and the panel renders it under "Read the full privacy policy". docs/PRIVACY.md holds it verbatim between `<!-- policy:xx:begin/end -->` markers. Owner placeholders stay in the docs header, not in the shared text. The panel starts with "This is a summary…".
+- **Tests.**
+  - Host: `DeleteAllDataPurgeTests` (SQLite: files deleted, unrelated file kept, revision 0, no old name in any remaining file, a blocked store is unblocked; localStorage: every Wafra key removed, foreign key kept, revision 0, key classifier, unlistable storage throws). SQLite classes are in one non-parallel collection (`ResetPool` is process-wide and crashed the host when run in parallel).
+  - UI:
+    - `PrivacyClaimTests` adds the policy/docs match (EN, AR), the policy content checks for W63/W64/W65/W66/W68/W69 (no "any time"), the `WebLaunchLink` refusals (sms text, amounts, capture, traversal, foreign schemes) and accepted reminder links, fragment-not-query, and a source check of both service workers and `WebNotificationService`.
+    - `PrivacyScreenTests` covers Web, Phone, Phone+FCM and Desktop in EN and AR.
+    - `DeleteAllDataTests` checks that the purge runs before the first-run save and that a failed purge writes nothing.

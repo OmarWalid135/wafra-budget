@@ -27,12 +27,15 @@ public sealed partial class AppState : IDisposable
     /// set together with State (same snapshot, inside <see cref="_saveLock"/>), passed to every save as the expected revision,
     /// and replaced by the revision the store returns. Never taken from the store's own bookkeeping.</summary>
     private long _rev;
+    private readonly IDeviceDataPurge? _purge;
     private Task? _initTask;
 
     public AppState(IWafraStore store, WafraService core, Loc loc, ToastService toast, UiState ui, IPlatformServices platform,
         INotificationService? notifications = null,
-        Microsoft.Extensions.Logging.ILogger<AppState>? logger = null)
+        Microsoft.Extensions.Logging.ILogger<AppState>? logger = null,
+        IDeviceDataPurge? purge = null)
     {
+        _purge = purge;
         _notifications = notifications ?? new NoOpNotificationService();
         _logger = logger;
         Saved += ScheduleNotifications;

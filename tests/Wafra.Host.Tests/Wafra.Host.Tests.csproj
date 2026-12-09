@@ -17,6 +17,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <!-- Same SQLite stack as Wafra.App (desktop: bundled SQLite via SourceGear.sqlite3). -->
     <PackageReference Include="sqlite-net-pcl" Version="1.11.285" />
+    <!-- W64: the web store (LocalStorageWafraStore) is tested against an in-memory fake of its JS module. -->
+    <PackageReference Include="Microsoft.JSInterop" Version="10.0.12" />
   </ItemGroup>
 
   <ItemGroup>
@@ -26,6 +28,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Wafra.Core\Wafra.Core.csproj" />
     <Compile Include="..\..\src\Wafra.App\Services\SqliteWafraStore.cs" Link="App\SqliteWafraStore.cs" />
+    <Compile Include="..\..\src\Wafra.Web\Services\LocalStorageWafraStore.cs" Link="Web\LocalStorageWafraStore.cs" />
+    <Compile Include="..\..\src\Wafra.Web\Services\WafraWebJs.cs" Link="Web\WafraWebJs.cs" />
   </ItemGroup>
 
 </Project>
