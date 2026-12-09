@@ -211,8 +211,9 @@ budget this month, safe-to-spend, goal progress or debt outstanding.
   predates device tracking; reverse it by hand".
   Each journaled hash carries the hash schema it was computed with; the hash is compared only when that schema is the current one.
   Records journaled with a device but no hash go through the same rebuild comparison (same timestamp, the recorded device, every
-  persisted field equal). Records whose hash has no schema (internal builds before review 10) or schema 1 must match BOTH the stored
-  digest under the frozen schema-1 algorithm and that rebuild comparison. Any other schema is refused. Otherwise undo answers
+  persisted field equal). Records whose hash has no schema (internal builds before review 10, which used schema 1 or schema 2)
+  must match the stored digest under either of those algorithms AND that rebuild comparison; an explicit schema 1 accepts only the
+  frozen schema-1 algorithm. Any other schema is refused. Otherwise undo answers
   "predates the current content-hash tracking; reverse it by hand".
 - **Validation:** every change goes through `WafraService`, with the same rules and error codes as the app, including free-plan limits.
   For example, a 4th open debt returns `[err_pro_required]`.

@@ -727,4 +727,56 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
         Assert.Contains("schema 99", Output.Text(r));
         Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, b)!.Deleted);
     }
+
+    // ------------------------------------------------------------------ review 12 (W58: two builds wrote untagged digests)
+
+    [Fact]
+    public void W58_Untagged477a8cfDigest_UntouchedRecord_UndoWorks()
+    {
+        var w = new WriteTools(Ledger());
+        var id = Data(w.AddExpense("5", "coffee", note: "477a8cf ok")).GetProperty("created").GetProperty("id").GetString()!;
+        MakeF7a8885StyleJournal(WafraService.ContentHash); // 477a8cf: schema-2 canonicalizer, no hashSchema tag
+        var rec = Ledger(false).LoadAll().Journal.Entries.Last().Records.Single();
+        var tx = WafraService.FindAny(Ledger(false).Load().Tx, id)!;
+        Assert.Null(rec.HashSchema);
+        Assert.Equal(WafraService.ContentHash(tx), rec.Hash);           // genuine schema-2 digest
+        Assert.NotEqual(LegacyContentHashV1.Hash(tx), rec.Hash);        // so the schema-1-only rule would have refused it
+        Data(w.UndoLastWrite());
+        Assert.True(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
+    }
+
+    [Theory]
+    [InlineData("note")]
+    [InlineData("created")]
+    public void W58_Untagged477a8cfDigest_EditedAfterJournaling_IsRefused(string field)
+    {
+        var w = new WriteTools(Ledger());
+        var id = Data(w.AddExpense("5", "coffee", note: "477a8cf edited")).GetProperty("created").GetProperty("id").GetString()!;
+        MakeF7a8885StyleJournal(WafraService.ContentHash);
+        Tamper(s =>
+        {
+            var t = s.Tx.Single(x => x.Id == id);
+            if (field == "note") t.Note = "changed later";
+            else t.Created = IsoDate.Stamp(DateTimeOffset.Parse(t.Created!, System.Globalization.CultureInfo.InvariantCulture).AddSeconds(2)); // inside the window
+        });
+        var before = File.ReadAllText(_path);
+        var r = w.UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("no longer matches the digest", Output.Text(r));
+        var tx = WafraService.FindAny(Ledger(false).Load().Tx, id)!;
+        Assert.False(tx.Deleted);
+        Assert.Equal(before, File.ReadAllText(_path)); // nothing written
+    }
+
+    [Fact]
+    public void W58_ExplicitSchema1_DoesNotAcceptASchema2Digest()
+    {
+        var w = new WriteTools(Ledger());
+        var id = Data(w.AddExpense("5", "coffee", note: "tagged 1, schema-2 digest")).GetProperty("created").GetProperty("id").GetString()!;
+        MakeF7a8885StyleJournal(WafraService.ContentHash, schema: 1);
+        var r = w.UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("no longer matches the digest", Output.Text(r));
+        Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
+    }
 }

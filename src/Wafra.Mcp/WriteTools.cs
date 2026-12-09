@@ -361,9 +361,15 @@ public sealed class WriteTools(LedgerStore ledger)
         }
         else if (known.HashSchema is null or LegacyContentHashV1.Schema)
         {
-            // W57: f7a8885-era digest (schema 1, stored without a schema id). The rebuild alone tolerates 'created' within the op's
-            // window, so the record must ALSO still have exactly the digest the MCP stored, under the frozen schema-1 algorithm.
-            if (!string.Equals(LegacyContentHashV1.Hash(LedgerStore.RoundTrip(e)), known.Hash, StringComparison.Ordinal))
+            // W57/W58: digest from an internal build. The rebuild alone tolerates 'created' within the op's window, so the record
+            // must ALSO still have exactly the stored digest under an algorithm that build could have used. Untagged digests were
+            // written by two builds: f7a8885 (frozen schema 1) and 477a8cf (schema 2 = Core's current ContentHash, before the
+            // tag existed), so either matches. An explicit schema 1 accepts only schema 1.
+            var stored = LedgerStore.RoundTrip(e);
+            var matches = string.Equals(LegacyContentHashV1.Hash(stored), known.Hash, StringComparison.Ordinal)
+                || (known.HashSchema is null && LedgerStore.CurrentHashSchema == 2
+                    && string.Equals(WafraService.ContentHash(stored), known.Hash, StringComparison.Ordinal));
+            if (!matches)
                 yield return $"{r.Kind} {r.Id} {PredatesHash} (its content no longer matches the digest the MCP recorded)";
             else
                 foreach (var c in LegacyConflicts(s, entry, r, e, known, known.Device, PredatesHash)) yield return c;

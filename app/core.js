@@ -19,6 +19,8 @@
  *   err_loan              invalid installment loan (name, monthlyPayment, totalMonths, startDate)
  *   err_expr              calculator expression could not be evaluated (syntax, ÷0)
  *   err_backup            importJSON()/mergeHousehold() payload invalid; state is left untouched
+ *   err_tombstone_conflict importJSON() of a native (.NET) file whose deletion (tombstone) would remove a record that
+ *                         other data on this device still uses (e.g. a wallet with transactions); state is left untouched
  *   err_merge_version     mergeHousehold() of a file from the .NET app (it carries a hashSchema / envelope version 3):
  *                         the two apps resolve equal-version conflicts differently, so they must not merge; restore is fine
  *   err_currency          backup/household file uses another currency than this device (both have data)
@@ -60,7 +62,7 @@
 
   var ERROR_CODES = ['err_amount', 'err_type', 'err_category', 'err_date', 'err_not_found', 'err_recurring',
     'err_goal', 'err_withdraw_exceeds', 'err_wallet', 'err_member', 'err_debt', 'err_overpay', 'err_asset',
-    'err_loan', 'err_expr', 'err_backup', 'err_currency', 'err_merge_version'];
+    'err_loan', 'err_expr', 'err_backup', 'err_currency', 'err_merge_version', 'err_tombstone_conflict'];
   var BRIEFING_KEYS = ['brief_safe', 'brief_bill_today', 'brief_bill_tomorrow', 'brief_bill_soon',
     'brief_debt_lent_overdue', 'brief_debt_lent_due', 'brief_debt_borrowed_overdue', 'brief_debt_borrowed_due',
     'brief_budget_over', 'brief_budget_near', 'brief_goal_behind', 'brief_posted'];
@@ -1199,6 +1201,19 @@
     COLLECTIONS.forEach(function (k) { if (src[k] != null && !Array.isArray(src[k])) fail('err_backup', k); });
     var s = src.settings || {};
     if (s.members != null && !Array.isArray(s.members)) fail('err_backup', 'members');
+    // W59: native (.NET) exports carry tombstones ({deleted: true}) in every collection and in settings.members. They are
+    // never imported as live records; their ids are applied as deletions after the merge (applyTombstones).
+    var tombs = { members: [] };
+    var splitTombs = function (list, key) {
+      return list.filter(function (item, i) {
+        if (!item || typeof item !== 'object' || item.deleted !== true) return true;
+        if (!isStr(item.id) || !item.id) fail('err_backup', key + '[' + i + ']');
+        tombs[key].push(item.id);
+        return false;
+      });
+    };
+    COLLECTIONS.forEach(function (k) { tombs[k] = []; if (Array.isArray(src[k])) src[k] = splitTombs(src[k], k); });
+    if (Array.isArray(s.members)) s.members = splitTombs(s.members, 'members');
     (s.members || []).forEach(function (m, i) { if (!m || !isStr(m.id) || !m.id || !isStr(m.name)) fail('err_backup', 'members[' + i + ']'); });
     if (s.currency != null && !isStr(s.currency)) fail('err_backup', 'currency');
     // fill v1 → v2 fields without injecting default records, then validate every record
@@ -1213,6 +1228,9 @@
         seen[k][item.id] = 1;
       });
     });
+    // a record cannot be both live and deleted in one file
+    COLLECTIONS.forEach(function (k) { tombs[k].forEach(function (id) { if (seen[k][id]) fail('err_backup', k + ' ' + id + ' live and deleted'); }); });
+    tombs.members.forEach(function (id) { if (findById(src.settings.members, id)) fail('err_backup', 'members ' + id + ' live and deleted'); });
     // referential integrity against incoming ∪ local
     var has = function (k, id) { return !!seen[k][id] || !!findById(state[k] || [], id); };
     src.tx.forEach(function (t, i) {
@@ -1223,7 +1241,57 @@
     src.debtPayments.forEach(function (p, i) { if (!has('debts', p.debtId)) fail('err_backup', 'debtPayments[' + i + ']'); });
     var srcCur = (s.currency || 'JOD').toUpperCase();
     if (srcCur !== cur(state).toUpperCase() && state.tx.length && src.tx.length) fail('err_currency');
-    return { src: src, srcSettings: s, srcCur: srcCur, envelope: data.version, hashSchema: data.hashSchema };
+    return { src: src, srcSettings: s, srcCur: srcCur, envelope: data.version, hashSchema: data.hashSchema, tombstones: tombs };
+  }
+  /** Which live records may point at a record of each collection. A tombstone may not remove a record that is still used. */
+  var TOMBSTONE_REFS = {
+    wallets: [['tx', 'walletId'], ['tx', 'toWalletId'], ['recurring', 'walletId'], ['goals', 'walletId'], ['goalTx', 'walletId'],
+      ['debts', 'walletId'], ['debtPayments', 'walletId'], ['loans', 'walletId']],
+    categories: [['tx', 'catId'], ['recurring', 'catId'], ['loans', 'catId']],
+    goals: [['goalTx', 'goalId'], ['recurring', 'goalId']],
+    debts: [['debtPayments', 'debtId']],
+    recurring: [['loans', 'recurringId']],
+    loans: [['recurring', 'loanId']]
+  };
+  /**
+   * W59: apply the payload's tombstones to the merged draft: a local record whose id the file marks deleted is removed (this
+   * prototype deletes by removal; it has no deleted flag). If a removed record is still referenced by a surviving record
+   * (e.g. a deleted wallet that still has transactions here), the whole file is refused: err_tombstone_conflict.
+   */
+  function applyTombstones(draft, tombs) {
+    var removed = 0, gone = {};
+    COLLECTIONS.forEach(function (k) {
+      gone[k] = {};
+      tombs[k].forEach(function (id) {
+        var i = indexById(draft[k], id);
+        if (i >= 0) { draft[k].splice(i, 1); gone[k][id] = 1; removed++; }
+      });
+    });
+    Object.keys(TOMBSTONE_REFS).forEach(function (k) {
+      if (!Object.keys(gone[k]).length) return;
+      TOMBSTONE_REFS[k].forEach(function (ref) {
+        draft[ref[0]].forEach(function (x) { if (x[ref[1]] && gone[k][x[ref[1]]]) fail('err_tombstone_conflict', ref[0] + '.' + ref[1] + ' -> ' + k); });
+      });
+    });
+    var ls = draft.settings;
+    tombs.members.forEach(function (id) {
+      var i = indexById(ls.members, id);
+      if (i < 0) return;
+      var used = id === ls.currentMemberId || ls.members.length === 1
+        || draft.tx.some(function (t) { return t.memberId === id; }) || draft.recurring.some(function (r) { return r.memberId === id; });
+      if (used) fail('err_tombstone_conflict', 'members -> ' + id);
+      ls.members.splice(i, 1); removed++;
+    });
+    return removed;
+  }
+  /** Merge into a draft, apply tombstones, and commit only if everything succeeded (the state is untouched on any error). */
+  function applyPayload(state, p, opts) {
+    var draft = clone(state);
+    var res = mergeInto(draft, p, opts);
+    res.removed = applyTombstones(draft, p.tombstones);
+    Object.keys(state).forEach(function (k) { if (!(k in draft)) delete state[k]; });
+    Object.keys(draft).forEach(function (k) { state[k] = draft[k]; });
+    return res;
   }
   function mergeInto(state, p, opts) {
     var res = { added: 0, updated: 0 };
@@ -1252,20 +1320,21 @@
     return res;
   }
   /**
-   * Restore a backup (JSON string or object, v1 or v2). The WHOLE payload is validated first
-   * (shapes, types, references); any problem → err_backup and state is untouched. Then merges by id
-   * (incoming copy wins, except recurring rules keep the furthest nextDate). Settings: members merged,
-   * newer gold prices adopted, currency adopted when this
-   * device has no other data. Returns {added, updated}.
+   * Restore a backup (JSON string or object; envelope v1–v2 from this prototype, v3 from the .NET app). The WHOLE payload
+   * is validated first (shapes, types, references); any problem → err_backup and state is untouched. Then merges by id
+   * (incoming copy wins, except recurring rules keep the furthest nextDate). Native tombstones ({deleted: true}) are never
+   * imported; they remove the matching local record, or refuse the whole file (err_tombstone_conflict) if that record is
+   * still used here. Settings: members merged, newer gold prices adopted, currency adopted when this device has no other
+   * data. Returns {added, updated, removed}.
    */
-  function importJSON(state, json) { return mergeInto(state, readPayload(state, json), { household: false }); }
+  function importJSON(state, json) { return applyPayload(state, readPayload(state, json), { household: false }); }
   /** Household sync: same validation + merge as importJSON. Idempotent. */
   function mergeHousehold(state, json) {
     var p = readPayload(state, json);
     // W56: .NET exports (envelope 3, hashSchema) break equal-version ties by content hash; this prototype does not, so a
     // household merge with them could silently disagree on money. Restore (importJSON) of such a file is fine.
     if (p.envelope > STATE_VERSION || p.hashSchema != null) fail('err_merge_version');
-    return mergeInto(state, p, { household: true });
+    return applyPayload(state, p, { household: true });
   }
 
   // ================================================================ csv
