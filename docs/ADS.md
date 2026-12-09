@@ -188,7 +188,7 @@ Checked against (Review 7, W47):
 Also on Apple: `NSUserTrackingUsageDescription` (EN/AR) and SKAdNetworkItems are in `Info.plist`; age rating as in
 RELEASE-IOS.md (the ads must not lift it: keep AdMob's max ad content rating at the default for a general audience).
 
-**Both stores:** the **privacy policy** must name the Google Mobile Ads SDK and UMP, the advertising identifier, the
+**Both stores:** the **privacy policy** is [PRIVACY.md](PRIVACY.md) (EN + AR, matches the in-app "Your privacy" screen). It must name the Google Mobile Ads SDK and UMP, the advertising identifier, the
 consent choices (Settings → Privacy & ads), FCM when enabled, and state that no budget, financial or SMS data is ever
 shared. `app-ads.txt` must be live on the developer website before the first release with ads.
 

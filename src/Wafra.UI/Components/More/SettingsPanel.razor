@@ -4,6 +4,15 @@
 @inject NavigationManager Nav
 @inject IAdsPrivacy AdsPrivacy
 
+<button type="button" class="card tx-row privacy-row" @onclick='() => Nav.NavigateTo("more/privacy")'>
+    <span class="cat-ico" aria-hidden="true"><Icon Name="lock" Class="pv-lock" /></span>
+    <span class="tx-main">
+        <span class="tx-title">@L["privacy_title"]</span>
+        <span class="tx-sub">@L["privacy_desc"]</span>
+    </span>
+    <Icon Name="chevNext" Class="flip-rtl chev" />
+</button>
+
 <SectionHead Title="@L["language"]" />
 <div class="card">
     <div class="seg" role="group" aria-label="@L["language"]">

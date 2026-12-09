@@ -22,7 +22,9 @@
             </button>
         }
     </div>
-    <p class="muted small pad center">@L["privacy_note"]</p>
+    <button type="button" class="link-btn privacy-note-link muted small pad center" @onclick='() => Nav.NavigateTo("more/privacy")'>
+        <Icon Name="lock" Class="pv-lock" /> @L["privacy_note"]
+    </button>
 }
 else
 {
@@ -42,6 +44,7 @@ else
         case "sms": <SmsPanel /> break;
         case "income": <IncomePanel /> break;
         case "sms-ios": <SmsIosPanel /> break;
+        case "privacy": <PrivacyPanel /> break;
     }
 }
 
@@ -52,7 +55,7 @@ else
     {
         ["budgets"] = "budgets", ["recurring"] = "recurring", ["insights"] = "insights",
         ["household"] = "household", ["settings"] = "settings",
-        ["notifications"] = "notifications", ["help"] = "help", ["sms"] = "sms_title", ["income"] = "income_sources", ["sms-ios"] = "sms_ios_guide",
+        ["notifications"] = "notifications", ["help"] = "help", ["sms"] = "sms_title", ["income"] = "income_sources", ["sms-ios"] = "sms_ios_guide", ["privacy"] = "privacy_title",
     };
 
     private static readonly (string Key, string Emoji, string Title, string Desc)[] Items =

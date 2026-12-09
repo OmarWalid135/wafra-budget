@@ -15,7 +15,10 @@
     var assets = App.State.Assets.Where(a => !a.Deleted).ToList();
 }
 
-<header class="page-head"><h1 class="page-title">@L["tab_wallets"]</h1></header>
+<header class="page-head">
+    <h1 class="page-title">@L["tab_wallets"]</h1>
+    <a class="privacy-badge" href="more/privacy" title="@L["privacy_title"]"><Icon Name="lock" Class="pv-lock" /> @L["privacy_badge"]</a>
+</header>
 
 @* Net worth breakdown *@
 @if (nw is not null)

@@ -104,6 +104,14 @@ jobs:
       - name: Publish Wafra.Web
         run: dotnet publish src/Wafra.Web -c Release -o publish/web
 
+      # "Your data stays on your device" proof (docs/PRIVACY.md): the PUBLISHED ledger may contain no third-party origin
+      # (our files: none but the SVG namespace; Microsoft's _framework files: only their documentation links, never loaded).
+      - name: Assert published web has no third-party origin
+        run: >
+          WAFRA_WEB_PUBLISH_DIR="$GITHUB_WORKSPACE/publish/web/wwwroot"
+          dotnet test tests/Wafra.UI.Tests -c Release
+          --filter "FullyQualifiedName~PublishedWwwrootHasNoThirdPartyOrigin"
+
       # Same local checks the deploy script runs before touching AWS (entry points, _framework, SW manifest).
       - name: Deploy preflight
         shell: pwsh

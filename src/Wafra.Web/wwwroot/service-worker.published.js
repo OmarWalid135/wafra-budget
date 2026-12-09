@@ -2,7 +2,6 @@
 // Cache-first for every asset listed in service-worker-assets.js (generated at publish with SRI hashes);
 // navigations are answered with the cached index.html so the app opens offline, including ./?add=1.
 // A new deploy changes assetsManifest.version -> new cache; old caches are deleted on activate.
-// See https://aka.ms/blazor-offline-considerations
 
 self.importScripts('./service-worker-assets.js');
 self.addEventListener('install', event => event.waitUntil(onInstall(event)));

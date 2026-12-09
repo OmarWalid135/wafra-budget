@@ -55,17 +55,20 @@ public sealed partial class Loc
     public string this[string key] => Raw(key);
 
     public bool Has(string key) =>
-        LocStringsExtra.En.ContainsKey(key) || LocStringsV4.En.ContainsKey(key) || LocStrings.Ar.ContainsKey(key) || LocStrings.En.ContainsKey(key);
+        LocStringsPrivacy.En.ContainsKey(key) || LocStringsExtra.En.ContainsKey(key) || LocStringsV4.En.ContainsKey(key) || LocStrings.Ar.ContainsKey(key) || LocStrings.En.ContainsKey(key);
 
     private string Raw(string key)
     {
         // hand-written supplement first (LocStrings.Extra.cs), then the strings generated from app/i18n.js; EN fallback
+        var privacy = IsRtl ? LocStringsPrivacy.Ar : LocStringsPrivacy.En; // LocStrings.Privacy.cs (overrides privacy_note)
+        if (privacy.TryGetValue(key, out var s)) return s;
         var extra = IsRtl ? LocStringsExtra.Ar : LocStringsExtra.En;
-        if (extra.TryGetValue(key, out var s)) return s;
+        if (extra.TryGetValue(key, out s)) return s;
         var v4 = IsRtl ? LocStringsV4.Ar : LocStringsV4.En;
         if (v4.TryGetValue(key, out s)) return s;
         var dict = IsRtl ? LocStrings.Ar : LocStrings.En;
         if (dict.TryGetValue(key, out s)) return s;
+        if (LocStringsPrivacy.En.TryGetValue(key, out s)) return s;
         if (LocStringsExtra.En.TryGetValue(key, out s)) return s;
         if (LocStringsV4.En.TryGetValue(key, out s)) return s;
         if (LocStrings.En.TryGetValue(key, out s)) return s;

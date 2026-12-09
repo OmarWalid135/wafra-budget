@@ -86,7 +86,7 @@ Answers that are not about data collection:
 | Question | Answer |
 |---|---|
 | Content rating questionnaire | Category "Utility/Productivity", no violence, no user-generated content shared publicly, no gambling |
-| Privacy policy URL | Required. Host a page (for example `https://<your-domain>/wafra/privacy.html`) with the content listed at the end of [ADS.md → Store disclosures](ADS.md#store-disclosures-authoritative). |
+| Privacy policy URL | Required. Host a page (for example `https://<your-domain>/wafra/privacy.html`) with the text of [PRIVACY.md](PRIVACY.md) (EN + AR; fill in the owner fields). |
 | `app-ads.txt` | Live on the developer website of the store listing before the first release with ads ([ADS.md](ADS.md)) |
 
 Notes:

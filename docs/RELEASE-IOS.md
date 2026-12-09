@@ -105,7 +105,7 @@ Still true and worth knowing:
   test pair.
 
 A **Privacy Policy URL** is still mandatory: use the same page as for Google Play
-(for example `https://<your-domain>/wafra/privacy.html`).
+(for example `https://<your-domain>/wafra/privacy.html`), with the text of [PRIVACY.md](PRIVACY.md).
 
 ## 7. Submit for review
 

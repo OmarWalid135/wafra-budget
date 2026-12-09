@@ -41,6 +41,15 @@
                     <div class="ob-logo" aria-hidden="true"><img src="_content/Wafra.UI/icon.svg" alt="" width="72" height="72" /></div>
                     <h1 class="ob-title">@L["wz_lang_title"]</h1>
                     <p class="ob-sub">@L["wz_lang_sub"]</p>
+                    <div class="privacy-trust">
+                        <p class="privacy-trust-line"><Icon Name="lock" Class="pv-lock" /> <span>@L["privacy_trust"]</span></p>
+                        <button type="button" class="link-btn privacy-trust-more" aria-expanded="@(_privacyOpen ? "true" : "false")"
+                                @onclick="() => _privacyOpen = !_privacyOpen">@L["privacy_trust_more"]</button>
+                        @if (_privacyOpen)
+                        {
+                            <PrivacyPanel />
+                        }
+                    </div>
                     <p class="field-label">@L["choose_language"]</p>
                     <div class="ob-choices">
                         <button type="button" class="choice @(L.Lang == "ar" ? "selected" : "")" aria-pressed="@(L.Lang == "ar" ? "true" : "false")" lang="ar" @onclick='() => App.SetLangAsync("ar")'>
@@ -370,6 +379,7 @@
 </section>
 
 @code {
+    private bool _privacyOpen; // first screen: the trust line expands the Your privacy text inline
     /// <summary>Re-run only this step (a SetupSteps key), e.g. from the Home checklist. null = full wizard.</summary>
     [Parameter] public string? OnlyStep { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }

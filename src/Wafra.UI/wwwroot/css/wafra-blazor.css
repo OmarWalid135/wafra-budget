@@ -152,3 +152,20 @@ bdi.num { direction: ltr; }
 .ad-slot { inline-size: 100%; max-inline-size: 468px; block-size: var(--ad-slot-h, 50px); display: block; }
 .ad-banner.collapsed .ad-slot { block-size: 0; }
 .ad-demo { block-size: 100%; display: grid; place-items: center; border: 1px dashed currentColor; border-radius: 8px; opacity: .55; font-weight: 600; font-size: .8rem; }
+
+/* "Your data stays on your device" (privacy trust line, Your privacy screen, badge). Subtle by design. */
+.pv-lock { inline-size: 1em; block-size: 1em; vertical-align: -0.15em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.privacy-trust { margin-block: 12px; padding: 10px 12px; border-radius: 12px; background: var(--primary-soft); color: var(--text, inherit); }
+.privacy-trust-line { display: flex; gap: 8px; align-items: flex-start; margin: 0; font-size: .92rem; line-height: 1.45; }
+.privacy-trust-line .pv-lock { color: var(--primary); margin-block-start: .2em; }
+.privacy-trust-more { margin-block-start: 6px; font-size: .88rem; }
+.privacy-trust .privacy-panel { margin-block-start: 8px; text-align: start; }
+.privacy-badge { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; font-weight: 600; color: var(--muted); background: var(--primary-soft); border-radius: 999px; padding: 3px 9px; text-decoration: none; white-space: nowrap; }
+.privacy-badge .pv-lock { color: var(--primary); }
+.privacy-note-link { display: block; inline-size: 100%; text-align: center; background: none; border: 0; }
+.privacy-row { inline-size: 100%; margin-block-end: 4px; }
+.privacy-row .pv-lock { color: var(--primary); inline-size: 1.25em; block-size: 1.25em; }
+.pv-intro { display: flex; gap: 8px; align-items: flex-start; }
+.pv-intro .pv-lock { color: var(--primary); margin-block-start: .2em; }
+.pv-list { margin: 0; padding-inline-start: 30px; display: grid; gap: 8px; line-height: 1.45; }
+.pv-policy-text p { margin: 0 0 8px; line-height: 1.5; }

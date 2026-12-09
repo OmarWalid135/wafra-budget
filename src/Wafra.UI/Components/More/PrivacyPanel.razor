@@ -1,0 +1,89 @@
+@* "Your privacy" (More → privacy; also opened from the wizard trust line, Settings and the Wallets badge).
+   Plain-language, host-specific and literally true for the build that shows it (network audit: docs/PRIVACY.md).
+   IAdsPrivacy.IsSupported = the Android/iOS app (the builds with the ad banner, local notifications and FCM where
+   included); false = the web ledger (no ads, CSP connect-src 'self'). The policy text below = docs/PRIVACY.md. *@
+@inject Loc L
+@inject IAdsPrivacy AdsPrivacy
+
+<div class="privacy-panel">
+    <p class="pv-intro"><Icon Name="lock" Class="pv-lock" /> @L["pv_intro"]</p>
+
+    <SectionHead Title="@L["pv_stays_h"]" />
+    <ul class="card pv-list pv-stays">
+        <li>@L["pv_stays_1"]</li>
+        <li>@L["pv_stays_2"]</li>
+        <li>@L["pv_stays_3"]</li>
+    </ul>
+
+    <SectionHead Title="@L["pv_you_h"]" />
+    <ul class="card pv-list pv-you">
+        <li>@L["pv_you_1"]</li>
+        <li>@L["pv_you_2"]</li>
+        <li>@L["pv_you_3"]</li>
+        @if (App)
+        {
+            <li>@L["pv_you_os_app"]</li>
+        }
+    </ul>
+
+    <SectionHead Title="@L["pv_ads_h"]" />
+    <ul class="card pv-list pv-ads">
+        @if (App)
+        {
+            <li>@L["pv_ads_app_1"]</li>
+            <li>@L["pv_ads_app_2"]</li>
+            <li>@L["pv_ads_app_3"]</li>
+        }
+        else
+        {
+            <li>@L["pv_ads_web"]</li>
+        }
+    </ul>
+
+    <SectionHead Title="@L["pv_notif_h"]" />
+    <ul class="card pv-list pv-notif">
+        <li>@(App ? L["pv_notif_app"] : L["pv_notif_web"])</li>
+    </ul>
+
+    <SectionHead Title="@L["pv_delete_h"]" />
+    <ul class="card pv-list pv-delete">
+        <li>@(App ? L["pv_delete_app"] : L["pv_delete_web"])</li>
+        <li>@L["pv_delete_2"]</li>
+    </ul>
+
+    <SectionHead Title="@L["pv_policy_h"]" />
+    <div class="card stack pv-policy">
+        <button type="button" class="btn ghost block pv-policy-btn" aria-expanded="@(_policy ? "true" : "false")" aria-controls="pv-policy-text"
+                @onclick="() => _policy = !_policy">@L[_policy ? "pv_policy_hide" : "pv_policy_show"]</button>
+        @if (_policy)
+        {
+            <div id="pv-policy-text" class="pv-policy-text">
+                <p class="small">@L["pv_policy_1"]</p>
+                <p class="small">@L["pv_intro"]</p>
+                <p class="small">@L["pv_stays_1"] @L["pv_stays_2"] @L["pv_stays_3"]</p>
+                <p class="small">@L["pv_you_1"] @L["pv_you_2"] @L["pv_you_3"] @if (App) { @L["pv_you_os_app"] }</p>
+                @if (App)
+                {
+                    <p class="small">@L["pv_ads_app_1"] @L["pv_ads_app_2"] @L["pv_ads_app_3"]</p>
+                    <p class="small">@L["pv_notif_app"]</p>
+                    <p class="small">@L["pv_policy_app"]</p>
+                    <p class="small">@L["pv_delete_app"] @L["pv_delete_2"]</p>
+                }
+                else
+                {
+                    <p class="small">@L["pv_ads_web"] @L["pv_notif_web"]</p>
+                    <p class="small">@L["pv_policy_web"]</p>
+                    <p class="small">@L["pv_delete_web"] @L["pv_delete_2"]</p>
+                }
+                <p class="small muted">@L["pv_policy_2"]</p>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private bool _policy;
+
+    /// <summary>True in the Android/iOS app (ads, OS backup, local + optional FCM notifications); false on the web.</summary>
+    private bool App => AdsPrivacy.IsSupported;
+}
