@@ -1,0 +1,34 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CliSignIn",
+      "Effect": "Allow",
+      "Action": ["signin:AuthorizeOAuth2Access", "signin:CreateOAuth2Token"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ListWafraWebBucket",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Resource": "arn:aws:s3:::wafra-web-EXAMPLE"
+    },
+    {
+      "Sid": "WriteWafraWebObjects",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::wafra-web-EXAMPLE/*"
+    },
+    {
+      "Sid": "InvalidateWafraWebDistribution",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:CreateInvalidation",
+        "cloudfront:GetInvalidation",
+        "cloudfront:ListInvalidations",
+        "cloudfront:GetDistribution"
+      ],
+      "Resource": "arn:aws:cloudfront::123456789012:distribution/E1234567890ABC"
+    }
+  ]
+}

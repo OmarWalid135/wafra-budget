@@ -221,3 +221,22 @@ because `DefaultRootObject` only applies at `/`.
 aws s3 rm s3://$Bucket --recursive; aws s3api delete-bucket --bucket $Bucket
 # CloudFront: disable the distribution (get-distribution-config → set Enabled=false → update-distribution with --if-match ETag), wait, then delete-distribution.
 ```
+
+## Least-privilege deploy user (instead of root)
+
+`tools/aws/wafra-web-deployer-policy.json` allows only what a redeploy needs: upload, replace and delete
+files in the `wafra-web-EXAMPLE` bucket, and invalidate distribution `E1234567890ABC`. It
+can't touch any other bucket, distribution or service (Platinum included), and can't change IAM.
+
+One-time setup, done by the owner in the AWS console (signed in as root this one time):
+
+1. IAM → Policies → Create policy → JSON: paste the file → name it `WafraWebDeployer`.
+2. IAM → Users → Create user `wafra-deployer`; tick **Provide user access to the AWS Management Console**
+   (own password, MFA recommended). Do **not** create access keys.
+3. Attach the `WafraWebDeployer` policy to that user.
+4. `aws login --profile wafra` and sign in as `wafra-deployer` (account `123456789012`), not as root.
+   If the CLI sign-in is refused, also attach the AWS managed policy `SignInLocalDevelopmentAccess`.
+5. Check: `aws sts get-caller-identity --profile wafra` must end in `:user/wafra-deployer`, not `:root`.
+
+Creating a new bucket or distribution (first-time setup) needs broader rights; do that as an admin, then go
+back to this user for redeploys.
