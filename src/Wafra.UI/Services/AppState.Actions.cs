@@ -12,6 +12,7 @@ public sealed partial class AppState
         var l = lang == "en" ? "en" : "ar";
         if (State.Settings.Lang == l) return;
         State.Settings.Lang = l;
+        Core.RelocalizeDefaultNames(State);
         _version++;
         NotifyChanged();
         // Failure is reported by SaveAsync (error toast); the UI still switches for this session.

@@ -171,6 +171,32 @@ public sealed partial class WafraService
         _ => ar ? "بطاقة" : "Card",
     };
 
+    /// <summary>
+    /// After a language change: the built-in Cash and Bank wallets (w_cash, w_bank) and the default member (m_me) follow the
+    /// new language while they still carry the OTHER language's default name. Names the user typed are never touched.
+    /// Returns true when something was renamed (the caller saves).
+    /// </summary>
+    public bool RelocalizeDefaultNames(WafraState state)
+    {
+        var ar = state.Settings.Lang != "en";
+        var changed = false;
+        foreach (var w in state.Wallets)
+        {
+            if (w.Deleted || (w.Id != "w_cash" && w.Id != "w_bank")) continue;
+            if (w.Name == DefaultWalletName(w.Kind, !ar) && w.Name != DefaultWalletName(w.Kind, ar))
+            {
+                w.Name = DefaultWalletName(w.Kind, ar); Touch(state, w); changed = true;
+            }
+        }
+        foreach (var m in state.Settings.Members)
+        {
+            if (m.Deleted || m.Id != "m_me") continue;
+            var (from, to) = ar ? ("Me", "أنا") : ("أنا", "Me");
+            if (m.Name == from) { m.Name = to; Touch(state, m); changed = true; }
+        }
+        return changed;
+    }
+
     private static bool IsSetupWalletId(string id) => id == "w_cash" || id == "w_bank" || id.StartsWith(SetupWalletPrefix, StringComparison.Ordinal);
 
     /// <summary>

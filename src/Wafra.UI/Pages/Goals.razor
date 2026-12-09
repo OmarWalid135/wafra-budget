@@ -28,7 +28,7 @@
             </div>
             <div class="goal-info">
                 <h3 class="goal-name"><span aria-hidden="true">@((g.Icon ?? "🎯") + " ")</span>@g.Name</h3>
-                <p><Amt Value="p.Saved" /><span class="muted"> @L["of"] </span><Amt Value="p.Target" Class="muted" /></p>
+                <p><Amt Value="p.Saved" /><span class="muted">@(" " + L["of"] + " ")</span><Amt Value="p.Target" Class="muted" /></p>
                 <span class="badge st-@status">@L["status_" + status]</span>
                 @if (p.Milestone > 0 && p.Milestone < 100)
                 {
