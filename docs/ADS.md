@@ -104,7 +104,7 @@ choices. That is disclosed below.
 
 ### Owner setup in the AdMob console (once)
 1. https://admob.google.com → Apps → **Add app**. Add it twice: Android (after the app is published, link it to the
-   Play listing of `com.wafra.app`) and iOS (bundle id `com.wafra.app`). Copy each **App ID** (`ca-app-pub-…~…`).
+   Play listing of `com.firstsolution.wafra`) and iOS (bundle id `com.firstsolution.wafra`). Copy each **App ID** (`ca-app-pub-…~…`).
 2. In each app → Ad units → **Add ad unit → Banner**, named "Wafra bottom banner". Copy the **ad unit id**
    (`ca-app-pub-…/…`).
 3. Put the four IDs in the CI secrets above, or pass them with `-p:` for a local Release build. Never commit them.
@@ -137,7 +137,7 @@ there is no "no ads / no data collected" variant any more.
 
 Checked against (Review 7, W47):
 - **Android:** the merged manifest of the Play build (`aapt2 dump permissions`): `INTERNET`, `ACCESS_NETWORK_STATE`,
-  `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `VIBRATE`, `com.wafra.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`
+  `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `VIBRATE`, `com.firstsolution.wafra.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`
   (AndroidX internal) and, merged by the ads SDK, `WAKE_LOCK`, `FOREGROUND_SERVICE`,
   `com.google.android.gms.permission.AD_ID`, `READ_BASIC_PHONE_STATE`. No SMS permission (the `-p:WafraSms=true`
   sideload variant adds `RECEIVE_SMS` only), no location, contacts, storage or exact-alarm permission. Meta-data

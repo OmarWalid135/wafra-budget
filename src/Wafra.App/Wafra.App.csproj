@@ -32,7 +32,7 @@
         <ApplicationTitle>Wafra</ApplicationTitle>
 
         <!-- App Identifier -->
-        <ApplicationId>com.wafra.app</ApplicationId>
+        <ApplicationId>com.firstsolution.wafra</ApplicationId>
 
         <!-- Versions: ApplicationDisplayVersion = user-visible (CFBundleShortVersionString / versionName),
              ApplicationVersion = monotonically increasing build number (CFBundleVersion / versionCode).

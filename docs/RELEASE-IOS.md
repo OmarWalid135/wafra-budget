@@ -1,6 +1,6 @@
 # Releasing Wafra on the App Store (iOS)
 
-The iOS app is `src/Wafra.App` (.NET 10 MAUI Blazor Hybrid), bundle id **`com.wafra.app`**, display name
+The iOS app is `src/Wafra.App` (.NET 10 MAUI Blazor Hybrid), bundle id **`com.firstsolution.wafra`**, display name
 **Wafra**, iOS **15.0+**, portrait only (iPhone and iPad, full screen). Version numbers come from
 `src/Wafra.App/Wafra.App.csproj`: `ApplicationDisplayVersion` → `CFBundleShortVersionString` (1.0.0),
 `ApplicationVersion` → `CFBundleVersion` (**must increase on every upload**).
@@ -33,21 +33,21 @@ or `.mobileprovision` ever goes into the repo (`.gitignore` blocks them).
 ## 1. App ID and App Store Connect record (once)
 
 1. https://developer.apple.com/account → Certificates, IDs & Profiles → **Identifiers → +** → App IDs → App →
-   Bundle ID **explicit** `com.wafra.app`, description "Wafra". No extra capabilities are needed.
+   Bundle ID **explicit** `com.firstsolution.wafra`, description "Wafra". No extra capabilities are needed.
 2. https://appstoreconnect.apple.com → **Apps → + → New App**: platform iOS, name "Wafra | وفرة" (or "Wafra - وفرة"
-   if the `|` is rejected), primary language Arabic, bundle id `com.wafra.app`, SKU `wafra-ios`.
+   if the `|` is rejected), primary language Arabic, bundle id `com.firstsolution.wafra`, SKU `wafra-ios`.
 
 ## 2. Provisioning: "automatic" from the command line
 
 `dotnet` cannot click Xcode's "Automatically manage signing" box, but it gets the same result:
 
 - **Easiest (recommended):** in Xcode → Settings → Accounts → select team → **Download Manual Profiles**,
-  and create an **App Store** provisioning profile for `com.wafra.app` once at
-  developer.apple.com → Profiles → **+** → *App Store Connect* → App ID `com.wafra.app` → your Apple Distribution
+  and create an **App Store** provisioning profile for `com.firstsolution.wafra` once at
+  developer.apple.com → Profiles → **+** → *App Store Connect* → App ID `com.firstsolution.wafra` → your Apple Distribution
   certificate → name it `Wafra App Store`. Xcode downloads it to `~/Library/Developer/Xcode/UserData/Provisioning Profiles`.
 - The .NET iOS build then **automatically picks** the matching identity and profile: the csproj sets
   `CodesignKey=Apple Distribution` for Release iOS builds, and the build selects the profile whose App ID matches
-  `com.wafra.app`. To be explicit you can add `-p:CodesignProvision="Wafra App Store"`.
+  `com.firstsolution.wafra`. To be explicit you can add `-p:CodesignProvision="Wafra App Store"`.
 
 ## 3. Build the IPA
 
@@ -121,5 +121,5 @@ inside the iOS app, Apple requires In-App Purchase; do not show the CliQ/cash Pr
 
 1. Install Xcode + .NET 10 + `maui ios maccatalyst` workloads.
 2. Sign in to Xcode with the Apple Developer account, create the Apple Distribution certificate.
-3. Register `com.wafra.app`, create the App Store profile and the App Store Connect app record.
+3. Register `com.firstsolution.wafra`, create the App Store profile and the App Store Connect app record.
 4. Run the `dotnet publish` above, upload with Transporter, test via TestFlight, fill App Privacy, submit.

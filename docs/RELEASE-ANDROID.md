@@ -1,6 +1,6 @@
 # Releasing Wafra on Google Play (Android)
 
-The Android app is `src/Wafra.App` (.NET 10 MAUI Blazor Hybrid), package id **`com.wafra.app`**,
+The Android app is `src/Wafra.App` (.NET 10 MAUI Blazor Hybrid), package id **`com.firstsolution.wafra`** (Play Console: "Wafra: Household Budget" on the FirstSolution account; `com.wafra.app` was already taken on Play),
 min SDK **24** (Android 7.0), portrait only. Version numbers live in `src/Wafra.App/Wafra.App.csproj`:
 
 | Property | Play meaning | Rule |
@@ -61,16 +61,16 @@ dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release `
 Remove-Item Env:WAFRA_KS_PASS, Env:WAFRA_KEY_PASS
 ```
 
-Output: `publish/android/com.wafra.app-Signed.aab` (upload this to Play). `publish/` is git-ignored.
+Output: `publish/android/com.firstsolution.wafra-Signed.aab` (upload this to Play). `publish/` is git-ignored.
 
 Optional local sanity check of an APK on a phone (USB debugging on):
-`dotnet publish ... -p:AndroidPackageFormats=apk` then `adb install -r publish/android/com.wafra.app-Signed.apk`.
+`dotnet publish ... -p:AndroidPackageFormats=apk` then `adb install -r publish/android/com.firstsolution.wafra-Signed.apk`.
 
 ## 3. Play Console: first upload to the Internal testing track
 
 1. **Create app**: name "Wafra | وفرة", default language Arabic (ar) (add English later as a translation), App, Free.
 2. **Setup → App integrity → Play App Signing**: keep "Use Google-generated key" (recommended). Your keystore from step 1 becomes the upload key with the first upload.
-3. **Testing → Internal testing → Create new release** → upload `com.wafra.app-Signed.aab` → release name `1.0.0 (2)` → notes in AR/EN → **Save → Review → Start rollout**.
+3. **Testing → Internal testing → Create new release** → upload `com.firstsolution.wafra-Signed.aab` → release name `1.0.0 (2)` → notes in AR/EN → **Save → Review → Start rollout**.
 4. **Testers**: create an email list (owner + family, up to 100) and share the opt-in link. Internal testing has no review delay.
 5. Before **Closed/Open testing or Production**, finish the "App content" tasks below. New personal developer accounts must run a closed test with at least 12 testers for 14 days before applying for production access.
 

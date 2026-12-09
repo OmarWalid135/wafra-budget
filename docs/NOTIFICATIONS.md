@@ -42,7 +42,7 @@ the owner's Firebase project, so they stay out of the public repo and are inject
 2. Project settings → **Cloud Messaging**: make sure "Firebase Cloud Messaging API (V1)" is enabled.
 
 ### 2. Add the Android app
-1. Project overview → **Add app → Android** → package name **`com.wafra.app`**, nickname "Wafra Android". The SHA-1
+1. Project overview → **Add app → Android** → package name **`com.firstsolution.wafra`**, nickname "Wafra Android". The SHA-1
    is not needed for FCM.
 2. Download **`google-services.json`**. For a local build, copy it to `src/Wafra.App/Platforms/Android/`.
 3. For CI: base64 it and add the repository secret **`FIREBASE_ANDROID_JSON_B64`**:
@@ -52,10 +52,10 @@ the owner's Firebase project, so they stay out of the public repo and are inject
    GitHub → Settings → Secrets and variables → Actions → New repository secret.
 
 ### 3. Add the iOS app and the APNs key (on the owner's Apple account; never in the repo)
-1. Firebase → **Add app → iOS** → bundle ID **`com.wafra.app`** → download **`GoogleService-Info.plist`**; on the Mac
+1. Firebase → **Add app → iOS** → bundle ID **`com.firstsolution.wafra`** → download **`GoogleService-Info.plist`**; on the Mac
    copy it to `src/Wafra.App/Platforms/iOS/`, and for CI add the secret **`FIREBASE_IOS_PLIST_B64`**
    (`base64 -i GoogleService-Info.plist | pbcopy`).
-2. https://developer.apple.com/account → Identifiers → `com.wafra.app` → enable **Push Notifications** → Save, then
+2. https://developer.apple.com/account → Identifiers → `com.firstsolution.wafra` → enable **Push Notifications** → Save, then
    regenerate/download the App Store provisioning profile (Xcode → Settings → Accounts → Download Manual Profiles).
 3. Keys → **+** → name "Wafra APNs", tick **Apple Push Notifications service (APNs)** → Continue → Register →
    **Download the `.p8` once** (Apple never shows it again). Note the **Key ID** and your **Team ID**.
@@ -141,7 +141,7 @@ The website has no server, so it cannot push while closed:
 ## Testing checklist
 - Android 13+: first prompt appears at wizard step 8 / Settings, not at launch; "Send test notification" shows one on
   channel `reminders`; tapping it opens the right screen; reboot keeps scheduled reminders.
-- Android: `adb shell dumpsys alarm | grep com.wafra.app` lists the scheduled reminders.
+- Android: `adb shell dumpsys alarm | grep com.firstsolution.wafra` lists the scheduled reminders.
 - iOS: test on a real device (the simulator cannot receive APNs push); for FCM test, run without the debugger.
 - FCM: Firebase console → Messaging → *Send test message* to the device token (shown in debug logs only on Debug
   builds) or to the topic.
