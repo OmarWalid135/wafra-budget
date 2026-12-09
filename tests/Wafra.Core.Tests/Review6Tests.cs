@@ -54,6 +54,23 @@ public sealed class Review6Tests : TestBase
         Assert.Equal((D("2027-01-20"), 1700m), (info.NextIncome!.Value, info.Spendable));
     }
 
+    [Fact]
+    public void W44_FutureReceiptOfALaterOccurrenceIsThePaydayEvenWhenAnEarlierOneIsMissing()
+    {
+        // Dec 7: the Dec 20 salary is still Missing, but January's salary was already posted with a Dec 18 receipt date
+        var (s, r) = SalaryOn20th();
+        PostSalary(s, r, "2027-01-20", "2026-12-18");
+        var occ = WafraService.UpcomingOccurrences(s, r).Take(2).ToList();
+        Assert.Equal(new[] { WafraService.OccurrenceState.Missing, WafraService.OccurrenceState.PostedLive }, occ.Select(o => o.State));
+        var info = WafraService.SafeToSpend(s, D("2026-12-07"));
+        Assert.Equal((D("2026-12-18"), 11), (info.NextIncome!.Value, info.Days));
+
+        // a second fixed source whose next date is earlier still wins (min across every income rule)
+        Core.AddRecurring(s, new RecurringInput { Type = TxType.Income, CatId = "cat_salary", Amount = 50, Freq = RecurrenceFreq.Monthly, Day = 15,
+            StartDate = D("2026-12-01"), WalletId = "w_bank" }, D("2026-12-01"));
+        Assert.Equal(D("2026-12-15"), WafraService.SafeToSpend(s, D("2026-12-07")).NextIncome);
+    }
+
     // ================================================================ W45
     [Fact]
     public void W45_DifferentReceiptsAtTheSameTickConvergeOnBothDevices()
@@ -99,6 +116,53 @@ public sealed class Review6Tests : TestBase
         Assert.Equal((fa.Amount, fa.UpdatedAt, fa.DeviceId, fa.Date), (fb.Amount, fb.UpdatedAt, fb.DeviceId, fb.Date));
 
         // a further exchange changes nothing on either side
+        var sa = Snap(a); var sb = Snap(b);
+        Core.MergeHousehold(a, coreB.ExportJson(b));
+        coreB.MergeHousehold(b, Core.ExportJson(a));
+        Assert.Equal((sa, sb), (Snap(a), Snap(b)));
+    }
+
+    [Fact]
+    public void W45_LegacyReconciledExportsWithEqualVersionsConvergeByContentHash()
+    {
+        // two exports reconciled by the OLD build: same canonical id, same ticks, legacy DeviceId "reconcile", different amounts
+        var x = Fresh();
+        var fl = Core.AddRecurring(x, new RecurringInput { Type = TxType.Income, CatId = "cat_freelance", Amount = 400, Freq = RecurrenceFreq.Monthly, Day = 9,
+            Variable = true, StartDate = D("2026-11-01"), WalletId = "w_bank" }, D("2026-11-01"));
+        var canon = Core.LogVariableIncome(x, fl.Id, D("2026-12-09"), 400m, D("2026-12-10"));
+        var id = canon.Id;
+        var at = new DateTimeOffset(2026, 12, 9, 10, 0, 1, TimeSpan.Zero);
+        var baseBalance = WafraService.WalletBalance(Fresh(), "w_bank");
+        WafraState Legacy(string device, decimal amount)
+        {
+            var d = WafraJson.DeserializeState(Snap(x))!;
+            d.Settings.DeviceId = device;
+            var t = d.Tx.Single(t => t.Id == id);
+            t.Amount = amount; t.UpdatedAt = at; t.DeviceId = "reconcile";
+            return RoundTrip(d);                                                   // loaded by the NEW build
+        }
+        var a = Legacy("dev-a", 380m);
+        var b = Legacy("dev-b", 390m);
+        var ta = a.Tx.Single(t => t.Id == id); var tb = b.Tx.Single(t => t.Id == id);
+        Assert.Equal((at, "reconcile", at, "reconcile"), (ta.UpdatedAt, ta.DeviceId, tb.UpdatedAt, tb.DeviceId)); // equal versions
+        Assert.NotEqual(WafraService.ContentHash(ta), WafraService.ContentHash(tb));
+        var expected = string.CompareOrdinal(WafraService.ContentHash(ta), WafraService.ContentHash(tb)) > 0 ? 380m : 390m;
+        Assert.Equal(expected == 380m ? 1 : -1, Math.Sign(WafraService.CompareVersion(ta, tb)));
+        Assert.Equal(-WafraService.CompareVersion(ta, tb), WafraService.CompareVersion(tb, ta));   // antisymmetric
+
+        var coreB = new WafraService(Clock);
+        var exportA = Core.ExportJson(a); var exportB = coreB.ExportJson(b);       // exchanged simultaneously, both ways
+        Core.MergeHousehold(a, exportB);
+        coreB.MergeHousehold(b, exportA);
+        var fa = a.Tx.Single(t => t.Id == id); var fb = b.Tx.Single(t => t.Id == id);
+        Assert.Equal((expected, at, "reconcile"), (fa.Amount, fa.UpdatedAt, fa.DeviceId));
+        Assert.Equal((fa.Amount, fa.UpdatedAt, fa.DeviceId, fa.Date), (fb.Amount, fb.UpdatedAt, fb.DeviceId, fb.Date));
+        Assert.Equal(baseBalance + expected, WafraService.WalletBalance(a, "w_bank"));
+        Assert.Equal(baseBalance + expected, WafraService.WalletBalance(b, "w_bank"));
+
+        // equal content (equal version) is a no-op: CompareVersion is 0 and a further exchange changes nothing
+        var copy = WafraJson.DeserializeState(Snap(a))!.Tx.Single(t => t.Id == id);
+        Assert.Equal(0, WafraService.CompareVersion(copy, fa));
         var sa = Snap(a); var sb = Snap(b);
         Core.MergeHousehold(a, coreB.ExportJson(b));
         coreB.MergeHousehold(b, Core.ExportJson(a));

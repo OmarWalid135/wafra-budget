@@ -86,31 +86,23 @@ compliance question appears.
 
 ## 6. App Privacy ("nutrition label")
 
-App Store Connect → **App Privacy → Get Started** → "Do you or your third-party partners collect data from this app?"
-→ **No, we do not collect data from this app** → result: **"Data Not Collected"**.
+Every App Store build contains the Google Mobile Ads SDK and UMP, so **"Data Not Collected" is wrong**. Fill App Store
+Connect → **App Privacy** from the single authoritative table in [ADS.md → Store disclosures](ADS.md#store-disclosures-authoritative) (checked against the SDKs'
+`PrivacyInfo.xcprivacy` files). It covers Device ID (used for tracking, because ATT is requested), Advertising Data,
+Product Interaction, Coarse Location and Diagnostics, plus the extra App Functionality purpose for builds with
+Firebase. Financial info and everything from the ledger stays not collected.
 
-This is accurate because:
-- all data is stored locally in SQLite (`FileSystem.AppDataDirectory/wafra.db3`); there is no server, account,
-  analytics, crash-reporting SDK or ads;
-- exports go through the iOS share sheet to a destination the **user** picks;
-- `Platforms/iOS/Resources/PrivacyInfo.xcprivacy` declares no tracking, no tracking domains and no collected data
-  types, plus the required-reason APIs used by .NET itself.
-
-**v4:** if the build contains Firebase (`Platforms/iOS/GoogleService-Info.plist` present), the answer changes to
-**Identifiers → Device ID, App Functionality, not linked, no tracking**. That build also needs Push Notifications
-enabled on the App ID, plus the APNs key in Firebase ([NOTIFICATIONS.md](NOTIFICATIONS.md)). Bank SMS via Shortcuts
-stays on the device (no change, see [SMS-CAPTURE.md](SMS-CAPTURE.md)).
-
-**Ads (AdMob banner):**
-- Builds with ads must declare in App Privacy:
-  - Identifiers → Device ID;
-  - Usage Data → Advertising Data;
-  - Diagnostics;
-  - Coarse Location;
-  - all for Third-Party Advertising, with tracking = Yes (ATT is requested).
-- Build with `-p:AdMobIosAppId=… -p:AdMobIosBannerId=…`. Without them you get Google's test IDs and warning
-  `WAFRA_ADS`.
-- See [ADS.md](ADS.md).
+Still true and worth knowing:
+- Budget data is stored locally in SQLite (`FileSystem.AppDataDirectory/wafra.db3`); there is no server or account.
+  Exports go through the iOS share sheet to a destination the **user** picks.
+- `Platforms/iOS/Resources/PrivacyInfo.xcprivacy` covers Wafra's own code (no tracking, no collected types, the
+  required-reason APIs used by .NET). The SDKs ship their own manifests, merged into Xcode's privacy report.
+- Firebase builds (`Platforms/iOS/GoogleService-Info.plist` present) also need Push Notifications enabled on the App
+  ID and the APNs key in Firebase ([NOTIFICATIONS.md](NOTIFICATIONS.md)). Bank SMS via Shortcuts stays on the device
+  ([SMS-CAPTURE.md](SMS-CAPTURE.md)).
+- Build with `-c Release -p:WafraPublicRelease=true -p:AdMobIosAppId=… -p:AdMobIosBannerId=…`. With
+  `WafraPublicRelease` a missing or malformed ID fails the build (`WAFRA_ADS`) instead of silently using Google's
+  test pair.
 
 A **Privacy Policy URL** is still mandatory: use the same page as for Google Play
 (for example `https://<your-domain>/wafra/privacy.html`).

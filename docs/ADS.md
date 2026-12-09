@@ -1,7 +1,7 @@
 # Ads
 
-Wafra is free and shows **one Google banner** at the bottom of the app on every screen: AdMob on Android and iOS,
-AdSense on the web.
+Wafra is free and shows **one Google banner** at the bottom of the app on every screen on Android and iOS (AdMob).
+The web ledger shows **no ads by design** (W46, see "Web" below).
 
 ## The rule: no app or financial data ever goes to an ad SDK
 
@@ -26,21 +26,39 @@ choices. That is disclosed below.
   bottom, inside the safe area (`SafeAreaEdges="Container"`: above the Android navigation bar and the iOS home
   indicator).
   - The WebView ends above the native ad, so sheets, the keypad and toasts can never sit under or behind it.
-  - A 1 px separator and 6 dp of spacing sit between the app's tab bar and the ad (AdMob accidental-click policy).
-  - The slot is **0 high until an ad has loaded** and collapses again on failure, so there is never an empty grey
-    bar. After a failure it retries after 1, 2, 4… minutes (max 15).
+  - **Stable space (W49).** The slot never grows or shrinks on fill or no-fill, so the tab bar never moves and an
+    ad never appears where a navigation button just was:
+    - If consent stored by an earlier session already allows ad requests at app start, the slot is in the first
+      layout with its final height: 1 px separator + 14 dp "Ad" / "إعلان" label row (also the gap between the tab bar
+      and the ad, AdMob accidental-click guidance) + the anchored adaptive banner height, computed up front with the
+      SDK's own anchored-adaptive function for the screen width (the same size the plugin requests; the app is
+      portrait-only). Neutral grey background.
+    - If ads are not eligible yet (first run, consent pending), there is no space. When this session's UMP flow
+      completes and allows ads, the slot appears once, and the first ad request waits 2 s, so that single layout change
+      happens on an empty labelled area. If UMP does not allow ads, there is no space all session.
+    - Delayed fill shows the empty labelled slot until the ad draws inside it. No fill / errors keep the same slot and
+      retry after 1, 2, 4… minutes (max 15).
+    - If consent is withdrawn mid-session (privacy options), the banner is removed but the space stays until the
+      next app start, which then does not reserve it.
+    - Example, small phone (320 × 568 dp): banner 50 dp, slot 65 dp + the bottom safe-area inset, reserved from the
+      first frame (returning user) or once after the consent form (first run); delayed fill and no-fill change
+      nothing.
 - **Banner size:** anchored adaptive (`AdSize.SmartBanner` in the plugin): full width, height chosen by Google
   (50–90 dp).
-- **Consent:**
-  1. At startup the plugin runs **Google UMP**. If the user's region requires it (EEA, UK, Switzerland, regulated US
-     states), the consent message is shown before any ad request.
+- **Consent** (single owner: `MauiAdsPrivacy`; the plugin's automatic consent request is off):
+  1. On app activation `MauiAdsPrivacy` runs **Google UMP** for this session. If the user's region requires it (EEA,
+     UK, Switzerland, regulated US states), the consent message is shown before any ad request. A failed request is
+     retried on the next activation.
   2. No ad is requested until UMP reports that ads may be requested (consent check ON).
   3. After that, the Google SDK applies the user's choices through the TCF/GPP signals: if personalization was
      declined, only limited/non-personalized ads are served.
-  4. **iOS:** after UMP has finished, if the App Tracking Transparency status is still "not determined", the app shows
-     the ATT prompt. The text is `NSUserTrackingUsageDescription`, in English and Arabic (`ar.lproj`). If you publish an
-     AdMob **IDFA message**, UMP shows it before the ATT prompt and the app's own request becomes a no-op. A denial is
-     respected and never asked again; ads continue without the IDFA.
+  4. **iOS ATT (W48):** requested only by `MauiAdsPrivacy`, only after this session's UMP flow has completed (form
+     dismissed, or info updated with no form needed; the plugin's early "stored consent" event does not count), only
+     if ads may be requested, the status is still "not determined" and the app is active. One request at a time. The
+     "asked" state is kept only when the answer is determined; if iOS returns "not determined" (prompt could not be
+     shown), the next activation retries. The text is `NSUserTrackingUsageDescription`, in English and Arabic
+     (`ar.lproj`). If you publish an AdMob **IDFA message**, UMP shows it and the ATT prompt first, and the app's own
+     request is skipped. A denial is respected and never asked again; ads continue without the IDFA.
   - Honest note: the plugin does not expose a per-request "npa" flag. "Non-personalized until consent" is achieved
     with no ad request before UMP, then the consent signals. Outside regulated regions no consent is legally required,
     and Google may personalize based on the advertising ID unless the user opted out in system settings (Android) or
@@ -55,10 +73,16 @@ choices. That is disclosed below.
 | Debug (always) | Google test IDs `ca-app-pub-3940256099942544~3347511713` / `…/6300978111` | `ca-app-pub-3940256099942544~1458002511` / `…/2934735716` |
 | Release | `-p:AdMobAndroidAppId=… -p:AdMobAndroidBannerId=…` | `-p:AdMobIosAppId=… -p:AdMobIosBannerId=…` |
 
-- A Release build with a missing or malformed value (expected formats: `ca-app-pub-<16 digits>~<10 digits>` and
-  `…/<10 digits>`) **falls back to the test ID** and prints build warning `WAFRA_ADS`. So the app never crashes for a
-  missing `APPLICATION_ID` meta-data or `GADApplicationIdentifier`, but it earns nothing. Check for the warning before
-  uploading.
+- The app id and the banner id are chosen **as a pair** per platform (W51): production only when **both** are present
+  and well-formed (`ca-app-pub-<16 digits>~<10 digits>` and `ca-app-pub-<16 digits>/<10 digits>`), otherwise **both**
+  fall back to Google's test pair, so a mixed test/production pair cannot be built. `AdMobIds.IsTest` reflects the pair
+  in use.
+  - Ordinary Release build: the fallback prints warning `WAFRA_ADS` (the app never crashes for a missing
+    `APPLICATION_ID` / `GADApplicationIdentifier`, but earns nothing).
+  - **Store build:** `-p:WafraPublicRelease=true` makes the same case a build **error** `WAFRA_ADS` (and requires
+    `-c Release`). CI sets it on the Android publish steps for a store release: a `v*` tag or a manual run with the
+    `store_release` input. Use it for every local store build too (`dotnet publish … -c Release
+    -p:WafraPublicRelease=true -p:AdMob…`).
 - How the IDs get in:
   - Android: the app id goes into the manifest through `AndroidManifestPlaceholders` (`${admobAppId}`).
   - iOS: the app id is merged into `Info.plist` from a generated partial plist (`obj/…/WafraAdMob.partial.plist`).
@@ -96,65 +120,90 @@ choices. That is disclosed below.
 - The csproj links the Swift runtime (`LinkWithSwift` target), which the GMA SDK needs.
 - Not compiled on Windows; verify the first iOS build on the Mac.
 
-### Store privacy forms (update before the first release with ads)
-**Google Play → App content:**
-- **Ads:** "Yes, my app contains ads".
-- **Advertising ID:** "Yes". Purpose: **Advertising or marketing**. The `com.google.android.gms.permission.AD_ID`
-  permission is merged by the ads SDK; the CI permission check allows it.
-- **Data safety:**
-  - Device or other IDs: **collected and shared** (with Google, for advertising/marketing and analytics/fraud
-    prevention by the ads SDK). Collection is not optional where the SDK runs; users control personalization via
-    consent/ATT and system settings.
-  - Approximate location (derived from IP by the ads SDK): collected and shared for advertising.
-  - App interactions / diagnostics: as the AdMob SDK documents
-    (https://developers.google.com/admob/android/privacy/play-data-disclosure). Copy Google's current table.
-  - Financial info, messages, personal info: still **not collected**.
-- **Target audience:** keep 18+. AdMob must not treat the app as child-directed.
-- The ads SDK also merges `WAKE_LOCK`, `FOREGROUND_SERVICE` (no typed foreground service, so no FGS declaration is
-  needed) and `READ_BASIC_PHONE_STATE` (normal permission, no prompt).
+### Store disclosures (authoritative)
+This is the **single source** for the store privacy forms of the Android and iOS apps. RELEASE-ANDROID.md and
+RELEASE-IOS.md link here; do not copy the answers elsewhere. Every build that goes to a store contains the ads SDK, so
+there is no "no ads / no data collected" variant any more.
 
-**Apple → App Privacy:**
-- Change "Data Not Collected" to declare, per Google's guidance
-  (https://developers.google.com/admob/ios/privacy/data-disclosure):
-  - **Identifiers → Device ID** (IDFA when ATT allows): used for **Third-Party Advertising**, linked to the user: No;
-    **used for tracking: Yes**, because ATT is requested.
-  - **Usage Data → Advertising Data:** Third-Party Advertising.
-  - **Diagnostics → Performance/Crash data** (SDK): Third-Party Advertising.
-  - **Location → Coarse Location** (from IP): Third-Party Advertising.
-  - Financial info and everything from the ledger: **not collected**.
-- The GMA SDK ships its own `PrivacyInfo.xcprivacy`. The app's manifest stays as is.
+Checked against (Review 7, W47):
+- **Android:** the merged manifest of the Play build (`aapt2 dump permissions`): `INTERNET`, `ACCESS_NETWORK_STATE`,
+  `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `VIBRATE`, `com.wafra.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`
+  (AndroidX internal) and, merged by the ads SDK, `WAKE_LOCK`, `FOREGROUND_SERVICE`,
+  `com.google.android.gms.permission.AD_ID`, `READ_BASIC_PHONE_STATE`. No SMS permission (the `-p:WafraSms=true`
+  sideload variant adds `RECEIVE_SMS` only), no location, contacts, storage or exact-alarm permission. Meta-data
+  `com.google.android.gms.ads.APPLICATION_ID` is set; Firebase auto-init and analytics are off.
+- **iOS:** the privacy manifests shipped inside the SDKs (`GoogleMobileAds.framework/PrivacyInfo.xcprivacy` from
+  Jc.GMA.iOS 12.10.0 and `UserMessagingPlatform.framework/PrivacyInfo.xcprivacy` from Jc.UMP.iOS 2.7.5). The app's
+  own `Platforms/iOS/Resources/PrivacyInfo.xcprivacy` (no tracking, no collected types) stays as is: Wafra's own code
+  collects nothing; Xcode's privacy report merges the SDK manifests.
+- Re-check both against Google's current pages before each release:
+  https://developers.google.com/admob/android/privacy/play-data-disclosure and
+  https://developers.google.com/admob/ios/privacy/data-disclosure.
 
+**Google Play → App content**
 
+| Form / question | Answer |
+|---|---|
+| Ads | **Yes, my app contains ads** ("Contains ads" label) |
+| Advertising ID | **Yes**. Purposes: **Advertising or marketing**, **Analytics**, **Fraud prevention, security and compliance** (the SDK's uses). `AD_ID` is merged by the ads SDK. |
+| Target audience and content | **18 and over only.** Do not select any under-18 age group, so the app is not in scope of the **Families policy** and AdMob must not be configured as child-directed. |
+| Financial features declaration | Declare a personal-finance / **budgeting** app: no loans, no payments or money transfers, no banking, trading or crypto. If the form offers no budgeting option, choose the closest "other / personal finance management" option and describe it in those words. |
+| Data safety: does the app collect or share user data? | **Yes** (the ads SDK, and FCM in builds with Firebase) |
+| Encrypted in transit | **Yes** (the SDKs use HTTPS) |
+| Deletion request | Data that Wafra itself stores never leaves the device (More → Settings → Reset all, or uninstall). Data collected by Google's SDK is governed by Google; say so in the privacy policy. |
+| Health connect, Government, News, COVID | Not applicable |
+
+| Data safety data type | Collected | Shared | Optional? | Purposes | Source |
+|---|---|---|---|---|---|
+| Location → **Approximate location** (from the IP address) | Yes | Yes | No | Advertising or marketing, Analytics, Fraud prevention | Ads SDK |
+| App activity → **App interactions** (ad views/taps, app launches) | Yes | Yes | No | Advertising or marketing, Analytics, Fraud prevention | Ads SDK |
+| App info and performance → **Crash logs**, **Diagnostics** | Yes | Yes | No | Analytics, Fraud prevention | Ads SDK |
+| Device or other IDs (advertising ID, app set ID) | Yes | Yes | No | Advertising or marketing, Analytics, Fraud prevention | Ads SDK |
+| Device or other IDs (FCM token): **only builds with Firebase** | Yes | No | Yes (announcements opt-in) | App functionality | FCM, see [NOTIFICATIONS.md](NOTIFICATIONS.md#google-play-data-safety) |
+| Financial info, Messages (SMS), Personal info, Contacts, Photos, Files, Calendar, Health, Web history, precise Location | **Not collected** | No | | | budget data, SMS text and settings stay on the device |
+
+**Apple → App Privacy** ("Data Used to Track You" / "Linked to You" / "Not Linked to You")
+
+| Data type | Purposes | Linked to the user | Used for tracking | Source |
+|---|---|---|---|---|
+| Identifiers → **Device ID** (IDFA when ATT allows, IDFV) | Third-Party Advertising, Developer's Advertising or Marketing, Analytics (+ App Functionality in builds with Firebase) | Yes | **Yes** (ATT is requested) | GMA manifest (FCM: NOTIFICATIONS.md) |
+| Usage Data → **Advertising Data** | Third-Party Advertising, Developer's Advertising, Analytics | Yes | No | GMA manifest |
+| Usage Data → **Product Interaction** | Third-Party Advertising, Developer's Advertising, Analytics, App Functionality (UMP) | Yes | No | GMA + UMP manifests |
+| Location → **Coarse Location** | Third-Party Advertising, Developer's Advertising, Analytics, App Functionality (UMP) | Yes | No | GMA + UMP manifests |
+| Diagnostics → **Crash Data** | Analytics | No | No | GMA manifest |
+| Diagnostics → **Performance Data** | Third-Party Advertising, Developer's Advertising, Analytics, App Functionality (UMP) | No | No | GMA + UMP manifests |
+| Diagnostics → **Other Diagnostic Data** | Third-Party Advertising, Developer's Advertising, Analytics | No | No | GMA manifest |
+| Financial Info, Contacts, User Content, Health, Purchases, Search/Browsing History, Sensitive Info, precise Location | **Not collected** | | | |
+
+Also on Apple: `NSUserTrackingUsageDescription` (EN/AR) and SKAdNetworkItems are in `Info.plist`; age rating as in
+RELEASE-IOS.md (the ads must not lift it: keep AdMob's max ad content rating at the default for a general audience).
+
+**Both stores:** the **privacy policy** must name the Google Mobile Ads SDK and UMP, the advertising identifier, the
+consent choices (Settings → Privacy & ads), FCM when enabled, and state that no budget, financial or SMS data is ever
+shared. `app-ads.txt` must be live on the developer website before the first release with ads.
 
 ## Web
 
-The website shows one Google AdSense banner at the very bottom of the app, below the tab bar, separated by a 1px line and
-8px of spacing so it can't be tapped by accident. Bottom sheets, the keypad, toasts and the FAB always sit above it.
+**The web ledger shows no ads, by design (review 7, W46).** An ad network's JavaScript running in the budgeting page would
+have the same access as Wafra's own code: it could read the URL (deep links can carry SMS text), the rendered balances
+and same-origin `localStorage` (`wafra.net.v1`, the whole ledger). Attributes such as `data-page-url` don't restrict a script.
+So no third-party script ever runs on the ledger origin:
 
-**Off by default.** `src/Wafra.Web/wwwroot/appsettings.json` ships empty:
+- **No ad code in Wafra.Web.** There is no AdSense host, no ad script and no ad configuration. The service worker has no ad rules.
+- **Content-Security-Policy** in `src/Wafra.Web/wwwroot/index.html`: `script-src 'self' 'wasm-unsafe-eval'` (plus
+  `connect-src 'self'`, `frame-src 'none'`, `object-src 'none'`, `base-uri 'self'`). An external or inline script added later
+  by accident is blocked by the browser.
+  - The page has no inline scripts: service-worker registration lives in `js/sw-register.js`.
+  - There is no import map: `WasmFingerprintAssets=false` in Wafra.Web.csproj, so the framework files have plain names.
+    The service worker's SRI-checked, versioned cache still busts caches on every deploy.
+  - If you ever add an inline script, the CSP will block it. Use a file under `wwwroot/js` instead. Never loosen `script-src`.
+- **Settings → "Privacy & ads" is hidden on the web.** That row exists only where the host's `IAdsPrivacy.IsSupported`
+  is true, which means Android and iOS.
+- **Local demo only:** `"DemoAdPlaceholder": true` in `wwwroot/appsettings.json` (`false` in the repo) registers
+  `DemoAdHost`. It reserves the bottom row and draws a dashed "Ad" outline below the tab bar. There is no script and no
+  network request. Use it to preview the layout; never ship it on.
 
-```json
-{ "Ads": { "PublisherId": "", "SlotId": "", "DemoPlaceholder": false } }
-```
-
-With these values empty, nothing is shown, no slot is reserved and the AdSense script is never requested.
-
-- `PublisherId`: the AdSense publisher id, `ca-pub-` plus digits.
-- `SlotId`: the numeric id of a display ad unit. You create it in AdSense: Ads → By ad unit → Display ads.
-
-The banner turns on only when BOTH ids are set and valid. The script then loads from `pagead2.googlesyndication.com`.
-
-- **No fill:** if no ad fills (`data-ad-status="unfilled"`), or the script is blocked, the slot collapses to 0 height. The layout then gives the space back.
-- **Local demo:** `DemoPlaceholder: true` draws a dashed "Ad" box and makes no network request. Never ship it.
-
-**Privacy.**
-- AdSense receives only an empty slot element and the site's base URL (`data-page-url` = origin + base path). It never gets the route, the query (a deep link can carry SMS text), page text or any financial data.
-- The service worker never caches ad traffic: requests to `googlesyndication.com`, `doubleclick.net`, `googleadservices.com`, `adtrafficquality.google` and `fundingchoicesmessages.google.com` always go to the network.
-- Settings → "Privacy & ads" on the web explains that Google's consent message manages ad choices. There is no native form on the web.
-
-**Owner tasks (required before any ad shows):**
-1. AdSense only serves on an **approved public domain**. Deploy the site to its real domain, add that domain in AdSense (Sites), and wait for approval. `localhost`, preview URLs and unapproved domains get no ads.
-2. Add `ads.txt` at the domain root, with the line AdSense gives you.
-3. In AdSense → Privacy & messaging, publish a **GDPR consent message** (EEA/UK/CH) using Google's certified CMP. It shows on the site automatically; the app needs no code for it.
-4. Create one display ad unit, then put the publisher id and slot id in `wwwroot/appsettings.json` of the deployed build only. Keep the repo copy empty.
-5. Check the AdSense policy on ad placement: the banner must not sit next to the tab bar buttons. The 1px separator and spacing exist for this, so don't remove them.
+**If web ad revenue is wanted:** put ads on a separate public landing or marketing site on a **different origin**, for
+example `www.<domain>` vs `app.<domain>`. That site must never handle ledger data or SMS links. It's an owner task: an
+approved public domain in AdSense, `ads.txt`, and Google's consent message on that site. The app origin stays ad-free and
+keeps its CSP.

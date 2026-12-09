@@ -141,8 +141,9 @@
          Mobile Ads Next-Gen SDK on Android + GMA iOS, Google UMP consent built in, anchored adaptive banner, no paid tier.
          (Plugin.MauiMTAdmob was rejected: proprietary license forbidding modification/decompilation.)
          IDs: Debug ALWAYS uses Google's public test IDs. Release uses -p:AdMobAndroidAppId / AdMobAndroidBannerId /
-         AdMobIosAppId / AdMobIosBannerId (CI secrets ADMOB_*); a missing or malformed value falls back to the test ID
-         with a build warning, so APPLICATION_ID / GADApplicationIdentifier can never be absent (the SDK would crash).
+         AdMobIosAppId / AdMobIosBannerId (CI secrets ADMOB_*), chosen as a pair per platform; if either is missing or
+         malformed BOTH fall back to the test pair with a build warning, so APPLICATION_ID / GADApplicationIdentifier can
+         never be absent (the SDK would crash). With -p:WafraPublicRelease=true (CI store builds) that case is an error.
          No real ID is stored in the repo. -->
     <PropertyGroup>
         <WafraMauiVersion>10.0.130</WafraMauiVersion>
@@ -152,17 +153,27 @@
         <AdMobTestIosBannerId>ca-app-pub-3940256099942544/2934735716</AdMobTestIosBannerId>
         <_WafraAdsRelease>false</_WafraAdsRelease>
         <_WafraAdsRelease Condition="'$(Configuration)' == 'Release'">true</_WafraAdsRelease>
+        <!-- W51: the app id and the banner id are chosen as a PAIR per platform: both production only when both are
+             present and well-formed (Release), otherwise both test. A mixed test/production pair cannot happen. -->
+        <_AdAndroidProdOk>false</_AdAndroidProdOk>
+        <_AdAndroidProdOk Condition="$(_WafraAdsRelease) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobAndroidAppId)', '^ca-app-pub-\d{16}~\d{10}$')) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobAndroidBannerId)', '^ca-app-pub-\d{16}/\d{10}$'))">true</_AdAndroidProdOk>
+        <_AdIosProdOk>false</_AdIosProdOk>
+        <_AdIosProdOk Condition="$(_WafraAdsRelease) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobIosAppId)', '^ca-app-pub-\d{16}~\d{10}$')) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobIosBannerId)', '^ca-app-pub-\d{16}/\d{10}$'))">true</_AdIosProdOk>
         <_AdAndroidApp>$(AdMobTestAndroidAppId)</_AdAndroidApp>
         <_AdAndroidBanner>$(AdMobTestAndroidBannerId)</_AdAndroidBanner>
+        <_AdAndroidApp Condition="$(_AdAndroidProdOk)">$(AdMobAndroidAppId)</_AdAndroidApp>
+        <_AdAndroidBanner Condition="$(_AdAndroidProdOk)">$(AdMobAndroidBannerId)</_AdAndroidBanner>
         <_AdIosApp>$(AdMobTestIosAppId)</_AdIosApp>
         <_AdIosBanner>$(AdMobTestIosBannerId)</_AdIosBanner>
-        <_AdAndroidApp Condition="$(_WafraAdsRelease) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobAndroidAppId)', '^ca-app-pub-\d{16}~\d{10}$'))">$(AdMobAndroidAppId)</_AdAndroidApp>
-        <_AdAndroidBanner Condition="$(_WafraAdsRelease) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobAndroidBannerId)', '^ca-app-pub-\d{16}/\d{10}$'))">$(AdMobAndroidBannerId)</_AdAndroidBanner>
-        <_AdIosApp Condition="$(_WafraAdsRelease) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobIosAppId)', '^ca-app-pub-\d{16}~\d{10}$'))">$(AdMobIosAppId)</_AdIosApp>
-        <_AdIosBanner Condition="$(_WafraAdsRelease) And $([System.Text.RegularExpressions.Regex]::IsMatch('$(AdMobIosBannerId)', '^ca-app-pub-\d{16}/\d{10}$'))">$(AdMobIosBannerId)</_AdIosBanner>
-        <_AdIsTest>false</_AdIsTest>
-        <_AdIsTest Condition="'$(WafraPlatform)' == 'android' And '$(_AdAndroidBanner)' == '$(AdMobTestAndroidBannerId)'">true</_AdIsTest>
-        <_AdIsTest Condition="'$(WafraPlatform)' == 'ios' And '$(_AdIosBanner)' == '$(AdMobTestIosBannerId)'">true</_AdIsTest>
+        <_AdIosApp Condition="$(_AdIosProdOk)">$(AdMobIosAppId)</_AdIosApp>
+        <_AdIosBanner Condition="$(_AdIosProdOk)">$(AdMobIosBannerId)</_AdIosBanner>
+        <!-- IsTest reflects the pair actually used by the platform being built. -->
+        <_AdIsTest>true</_AdIsTest>
+        <_AdIsTest Condition="'$(WafraPlatform)' == 'android' And $(_AdAndroidProdOk)">false</_AdIsTest>
+        <_AdIsTest Condition="'$(WafraPlatform)' == 'ios' And $(_AdIosProdOk)">false</_AdIsTest>
+        <!-- W51: -p:WafraPublicRelease=true (set by the CI store-release steps) turns the test-ID fallback into a build
+             ERROR: a store build can never ship test ads or a half-configured pair. -->
+        <WafraPublicRelease Condition="'$(WafraPublicRelease)' == ''">false</WafraPublicRelease>
         <!-- Android: ${admobAppId} in AndroidManifest.xml -->
         <AndroidManifestPlaceholders>admobAppId=$(_AdAndroidApp)</AndroidManifestPlaceholders>
     </PropertyGroup>
@@ -181,10 +192,16 @@
             <_WafraAdIdsFile>$(IntermediateOutputPath)WafraAdMobIds.g.cs</_WafraAdIdsFile>
             <_WafraAdPlistFile>$(IntermediateOutputPath)WafraAdMob.partial.plist</_WafraAdPlistFile>
         </PropertyGroup>
-        <Warning Condition="$(_WafraAdsRelease) And '$(WafraPlatform)' == 'android' And ('$(_AdAndroidApp)' == '$(AdMobTestAndroidAppId)' Or '$(_AdAndroidBanner)' == '$(AdMobTestAndroidBannerId)')"
-                 Code="WAFRA_ADS" Text="AdMob: AdMobAndroidAppId/AdMobAndroidBannerId missing or malformed: this Release build uses Google's TEST ad IDs (no revenue). See docs/ADS.md." />
-        <Warning Condition="$(_WafraAdsRelease) And '$(WafraPlatform)' == 'ios' And ('$(_AdIosApp)' == '$(AdMobTestIosAppId)' Or '$(_AdIosBanner)' == '$(AdMobTestIosBannerId)')"
-                 Code="WAFRA_ADS" Text="AdMob: AdMobIosAppId/AdMobIosBannerId missing or malformed: this Release build uses Google's TEST ad IDs (no revenue). See docs/ADS.md." />
+        <Error Condition="$(WafraPublicRelease) And '$(Configuration)' != 'Release'"
+               Code="WAFRA_ADS" Text="WafraPublicRelease=true requires -c Release." />
+        <Error Condition="$(WafraPublicRelease) And '$(WafraPlatform)' == 'android' And !$(_AdAndroidProdOk)"
+               Code="WAFRA_ADS" Text="AdMob: public release needs BOTH AdMobAndroidAppId (ca-app-pub-&lt;16 digits&gt;~&lt;10 digits&gt;) and AdMobAndroidBannerId (ca-app-pub-&lt;16 digits&gt;/&lt;10 digits&gt;); one is missing or malformed. See docs/ADS.md." />
+        <Error Condition="$(WafraPublicRelease) And '$(WafraPlatform)' == 'ios' And !$(_AdIosProdOk)"
+               Code="WAFRA_ADS" Text="AdMob: public release needs BOTH AdMobIosAppId (ca-app-pub-&lt;16 digits&gt;~&lt;10 digits&gt;) and AdMobIosBannerId (ca-app-pub-&lt;16 digits&gt;/&lt;10 digits&gt;); one is missing or malformed. See docs/ADS.md." />
+        <Warning Condition="$(_WafraAdsRelease) And !$(WafraPublicRelease) And '$(WafraPlatform)' == 'android' And !$(_AdAndroidProdOk)"
+                 Code="WAFRA_ADS" Text="AdMob: AdMobAndroidAppId/AdMobAndroidBannerId not both valid: this Release build uses Google's TEST ad ID pair (no revenue). See docs/ADS.md." />
+        <Warning Condition="$(_WafraAdsRelease) And !$(WafraPublicRelease) And '$(WafraPlatform)' == 'ios' And !$(_AdIosProdOk)"
+                 Code="WAFRA_ADS" Text="AdMob: AdMobIosAppId/AdMobIosBannerId not both valid: this Release build uses Google's TEST ad ID pair (no revenue). See docs/ADS.md." />
         <WriteLinesToFile File="$(_WafraAdIdsFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
                           Lines="// Generated by Wafra.App.csproj (target WafraAdMobIds) into obj/. Do not edit.;namespace Wafra.App.Services%3B;internal static class AdMobIds;{;    public const string AndroidBanner = &quot;$(_AdAndroidBanner)&quot;%3B;    public const string IosBanner = &quot;$(_AdIosBanner)&quot;%3B;    public const bool IsTest = $(_AdIsTest)%3B;}" />
         <WriteLinesToFile Condition="'$(WafraPlatform)' == 'ios'" File="$(_WafraAdPlistFile)" Overwrite="true" WriteOnlyWhenDifferent="true"

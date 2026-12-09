@@ -18,7 +18,6 @@ The app is static files with no build step, no runtime dependencies and no serve
 | `app/styles.css` | Mobile-first, RTL through logical properties, 44 px touch targets, the keypad grid. | Use animations longer than 150 ms. |
 | `app/sw.js` | Versioned cache-first app shell. | Cache cross-origin requests or non-GET requests. |
 | `tests/core.test.js` | Zero-dependency Node tests of Core. | |
-| `tools/gen-pro-code.js` | Legacy prototype code generator (Pro is retired; used only by the prototype's tests). | Ship inside `app/`. |
 
 ## 2. Data flow
 

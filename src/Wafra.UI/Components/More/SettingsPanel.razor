@@ -3,7 +3,6 @@
 @inject Loc L
 @inject NavigationManager Nav
 @inject IAdsPrivacy AdsPrivacy
-@inject IAdHost Ads
 
 <SectionHead Title="@L["language"]" />
 <div class="card">
@@ -53,25 +52,18 @@
     </div>
 </div>
 
-@if (AdsPrivacy.IsSupported || Ads.ShowsWebBanner)
+@if (AdsPrivacy.IsSupported)
 {
-    @* Wafra is free and shows one banner ad. Native: Google's (UMP) privacy options form. Web: consent is handled by Google's
-       own consent message on the site. *@
+    @* Native apps (Android/iOS) only: Wafra is free and shows one banner ad; this opens Google's (UMP) privacy options form.
+       The web ledger shows no ads (W46), so the row is hidden there. *@
     <SectionHead Title="@L["privacy_ads"]" />
     <div class="card stack privacy-ads">
         <p class="muted small">@L["privacy_ads_desc"]</p>
-        @if (AdsPrivacy.IsSupported)
+        @if (_adsRequired)
         {
-            @if (_adsRequired)
-            {
-                <p class="small" role="status">@L["privacy_ads_required"]</p>
-            }
-            <button type="button" class="btn ghost block privacy-ads-btn" disabled="@_busy" @onclick="AdsPrivacyAsync">🛡️ @L["privacy_ads"]</button>
+            <p class="small" role="status">@L["privacy_ads_required"]</p>
         }
-        else
-        {
-            <p class="small privacy-ads-web">@L["privacy_ads_web"]</p>
-        }
+        <button type="button" class="btn ghost block privacy-ads-btn" disabled="@_busy" @onclick="AdsPrivacyAsync">🛡️ @L["privacy_ads"]</button>
     </div>
 }
 

@@ -19,6 +19,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      store_release:
+        description: 'Store release: production AdMob IDs are REQUIRED (missing/malformed = build error, W51)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,6 +51,17 @@ jobs:
 
       - name: Test Wafra.Core
         run: dotnet test tests/Wafra.Core.Tests -c Release --logger "trx;LogFileName=core-tests.trx" --results-directory TestResults
+
+      # W50: run the JS reference tests from a clean `git archive` export (what a release ZIP contains), not the checkout,
+      # so a test that needs a file missing from the repo (untracked, git-ignored or export-ignore) fails here.
+      - name: JS reference tests from a clean git archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXPORT="$RUNNER_TEMP/wafra-archive"
+          rm -rf "$EXPORT" && mkdir -p "$EXPORT"
+          git archive --format=tar HEAD | tar -x -C "$EXPORT"
+          cd "$EXPORT" && node tests/core.test.js
 
       - name: Syntax-check JS modules (bUnit mocks JS, so it can't catch these)
         shell: bash
@@ -150,10 +166,12 @@ jobs:
       # W30: two variants. Play (default WafraSms=false: no SMS permission) and the direct/sideload APK with
       # automatic bank-SMS capture (-p:WafraSms=true). See docs/SMS-CAPTURE.md.
       - name: Build APK (Play variant, no SMS permission)
-        # AdMob IDs only for Release publish steps (docs/ADS.md). Absent = Google test IDs + build warning WAFRA_ADS.
+        # AdMob IDs only for Release publish steps (docs/ADS.md). Absent = Google test ID pair + warning WAFRA_ADS (error on a store release).
         env:
           ADMOB_ANDROID_APP_ID: ${{ secrets.ADMOB_ANDROID_APP_ID }}
           ADMOB_ANDROID_BANNER_ID: ${{ secrets.ADMOB_ANDROID_BANNER_ID }}
+          # W51: a store release (tag v*, or manual run with store_release) FAILS without a valid production ID pair.
+          WAFRA_PUBLIC_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.store_release == true }}
         run: >
           dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release
           -p:AndroidPackageFormats=apk
@@ -162,13 +180,16 @@ jobs:
           -p:JavaSdkDirectory="$JAVA_HOME"
           -p:AdMobAndroidAppId="$ADMOB_ANDROID_APP_ID"
           -p:AdMobAndroidBannerId="$ADMOB_ANDROID_BANNER_ID"
+          -p:WafraPublicRelease=$WAFRA_PUBLIC_RELEASE
           -o artifacts/android-play
 
       - name: Build APK (direct variant, WAFRA_SMS)
-        # AdMob IDs only for Release publish steps (docs/ADS.md). Absent = Google test IDs + build warning WAFRA_ADS.
+        # AdMob IDs only for Release publish steps (docs/ADS.md). Absent = Google test ID pair + warning WAFRA_ADS (error on a store release).
         env:
           ADMOB_ANDROID_APP_ID: ${{ secrets.ADMOB_ANDROID_APP_ID }}
           ADMOB_ANDROID_BANNER_ID: ${{ secrets.ADMOB_ANDROID_BANNER_ID }}
+          # W51: a store release (tag v*, or manual run with store_release) FAILS without a valid production ID pair.
+          WAFRA_PUBLIC_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.store_release == true }}
         run: >
           dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release
           -p:WafraSms=true
@@ -178,6 +199,7 @@ jobs:
           -p:JavaSdkDirectory="$JAVA_HOME"
           -p:AdMobAndroidAppId="$ADMOB_ANDROID_APP_ID"
           -p:AdMobAndroidBannerId="$ADMOB_ANDROID_BANNER_ID"
+          -p:WafraPublicRelease=$WAFRA_PUBLIC_RELEASE
           -o artifacts/android-sms
 
       # Merged-manifest assertion on the final APKs: Play must NOT request any SMS permission; the SMS variant must
@@ -201,10 +223,12 @@ jobs:
       # No extra tool download: the bundle's base/manifest/AndroidManifest.xml is protobuf, whose strings are stored as
       # plain UTF-8, so permission names can be listed directly. Sanity check: the scan must find POST_NOTIFICATIONS.
       - name: Build AAB (Play variant)
-        # AdMob IDs only for Release publish steps (docs/ADS.md). Absent = Google test IDs + build warning WAFRA_ADS.
+        # AdMob IDs only for Release publish steps (docs/ADS.md). Absent = Google test ID pair + warning WAFRA_ADS (error on a store release).
         env:
           ADMOB_ANDROID_APP_ID: ${{ secrets.ADMOB_ANDROID_APP_ID }}
           ADMOB_ANDROID_BANNER_ID: ${{ secrets.ADMOB_ANDROID_BANNER_ID }}
+          # W51: a store release (tag v*, or manual run with store_release) FAILS without a valid production ID pair.
+          WAFRA_PUBLIC_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.store_release == true }}
         run: >
           dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-android -c Release
           -p:AndroidPackageFormats=aab
@@ -213,6 +237,7 @@ jobs:
           -p:JavaSdkDirectory="$JAVA_HOME"
           -p:AdMobAndroidAppId="$ADMOB_ANDROID_APP_ID"
           -p:AdMobAndroidBannerId="$ADMOB_ANDROID_BANNER_ID"
+          -p:WafraPublicRelease=$WAFRA_PUBLIC_RELEASE
           -o artifacts/android-play-aab
 
       - name: Assert Play AAB has no SMS / exact-alarm permission

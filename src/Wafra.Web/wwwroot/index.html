@@ -3,6 +3,10 @@
 
 <head>
     <meta charset="utf-8" />
+    <!-- W46: scripts ONLY from this origin (+ 'wasm-unsafe-eval' for the .NET WebAssembly runtime). No inline scripts, no
+         third-party/ad scripts, no external connections: the ledger and same-origin localStorage stay unreachable to others.
+         No import map: framework files are not fingerprinted (WasmFingerprintAssets=false), so none is needed. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content="وفرة: مدير أموال البيت، يعمل دون إنترنت. Wafra: an offline household money manager." />
     <meta name="theme-color" content="#0f766e" />
@@ -23,7 +27,6 @@
     <link rel="stylesheet" href="_content/Wafra.UI/css/styles.css" />
     <link rel="stylesheet" href="_content/Wafra.UI/css/wafra-blazor.css" />
     <link rel="stylesheet" href="css/app.css" />
-    <script type="importmap"></script>
 </head>
 
 <body>
@@ -40,11 +43,7 @@
         <span class="dismiss">🗙</span>
     </div>
     <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
-    <script>
-        if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' }).catch(function () { });
-        }
-    </script>
+    <script src="js/sw-register.js"></script>
 </body>
 
 </html>

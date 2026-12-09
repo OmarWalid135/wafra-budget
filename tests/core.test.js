@@ -20,8 +20,6 @@ function throwsCode(fn, code, msg) {
 }
 function fresh(lang) { return Core.defaultState(lang || 'en'); }
 function snap(s) { return JSON.stringify(s); }
-var PRO = Core.makeProCode('TEST');
-function pro(s) { Core.activatePro(s, PRO); return s; }
 
 // ------------------------------------------------------------------ ids & dates
 group('uid');
@@ -153,7 +151,6 @@ eq(Core.deleteTx(s, 'x1'), false, 'deleteTx again false');
 group('wallets');
 s = fresh();
 ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addWallet(c, { name: 'CliQ', kind: 'ewallet' }); })(), 'no limit: 3rd wallet');
-pro(s);
 var cliq = Core.addWallet(s, { name: 'CliQ', kind: 'ewallet', openingBalance: '10' });
 throwsCode(function () { Core.addWallet(s, { name: 'X', kind: 'safe' }); }, 'err_wallet', 'bad wallet kind');
 Core.updateWallet(s, cliq.id, { name: 'CliQ wallet' });
@@ -200,7 +197,6 @@ eq(Core.netWorth(s, '2026-12-31').total, 100, 'delete updates every figure');
 group('members');
 s = fresh();
 ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addMember(c, 'Sara'); })(), 'no limit: 2nd member');
-pro(s);
 var sara = Core.addMember(s, 'Sara');
 throwsCode(function () { Core.addMember(s, '  '); }, 'err_member', 'empty member name');
 Core.renameMember(s, sara.id, 'Sara A.');
@@ -209,7 +205,7 @@ eq(Core.addTx(s, { type: 'expense', amount: 5, catId: 'cat_coffee', date: '2026-
 
 // ------------------------------------------------------------------ summaries
 group('monthSummary');
-s = fresh(); pro(s);
+s = fresh();
 var omar = 'm_me', sara2 = Core.addMember(s, 'Sara').id;
 Core.setBudget(s, 'cat_food', 100);
 Core.setBudget(s, 'cat_rent', 250);
@@ -283,7 +279,7 @@ eq(s27.tx.map(function (x) { return x.date; }), ['2027-01-31', '2027-02-28', '20
 throwsCode(function () { Core.addRecurring(fresh(), { type: 'expense', amount: 1, catId: 'cat_rent', freq: 'monthly', day: 32 }); }, 'err_recurring', 'day 32 rejected');
 throwsCode(function () { Core.addRecurring(fresh(), { type: 'expense', amount: 1, catId: 'cat_rent', freq: 'yearly', day: 1 }); }, 'err_recurring', 'bad freq');
 
-group('recurring weekly / edit / limits');
+group('recurring weekly / edit / no limits');
 s = fresh();
 var wk = Core.addRecurring(s, { type: 'expense', amount: 5, catId: 'cat_family', freq: 'weekly', day: 5 }, '2026-12-01'); // Friday
 eq(wk.nextDate, '2026-12-04', 'weekly next Friday');
@@ -299,8 +295,7 @@ eq(s.tx.length, 4, 'deleteRecurring keeps posted tx');
 s = fresh();
 for (i = 0; i < 3; i++) Core.addRecurring(s, { type: 'expense', amount: 1, catId: 'cat_bills', freq: 'monthly', day: 1 }, '2026-12-01');
 ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addRecurring(c, { type: 'expense', amount: 1, catId: 'cat_bills', freq: 'monthly', day: 1 }); })(), 'no limit: 4th recurring');
-pro(s);
-ok(Core.addRecurring(s, { type: 'expense', amount: 1, catId: 'cat_bills', freq: 'monthly', day: 1 }, '2026-12-01'), '4th recurring allowed');
+ok(Core.addRecurring(s, { type: 'expense', amount: 1, catId: 'cat_bills', freq: 'monthly', day: 1 }, '2026-12-01'), '4th recurring allowed (no entitlement)');
 
 group('recurring remainingCount');
 s = fresh();
@@ -311,7 +306,7 @@ eq([inst.remainingCount, inst.active], [0, false], 'decremented to 0 and deactiv
 
 // ------------------------------------------------------------------ installment loans
 group('loans');
-s = fresh(); pro(s);
+s = fresh();
 var loan = Core.addInstallmentLoan(s, { name: 'Car loan', lender: 'Arab Bank', monthlyPayment: 180, totalMonths: 48, startDate: '2026-12-05', walletId: 'w_bank' }, '2026-12-01');
 var lrec = s.recurring.filter(function (r) { return r.id === loan.recurringId; })[0];
 eq([lrec.catId, lrec.remainingCount, lrec.nextDate, lrec.loanId], ['cat_loan', 48, '2026-12-05', loan.id], 'loan creates installment recurring');
@@ -330,8 +325,8 @@ s = fresh();
 var g1 = Core.addGoal(s, { name: 'Laptop', icon: '💻', target: '600', deadline: '2027-06-08' });
 Core.addGoal(s, { name: 'Umrah', target: 3000 });
 ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addGoal(c, { name: 'Third', target: 100 }); })(), 'no limit: 3rd goal');
-throwsCode(function () { Core.addGoal(pro(fresh()), { name: '', target: 100 }); }, 'err_goal', 'empty goal name');
-throwsCode(function () { Core.addGoal(pro(fresh()), { name: 'x', target: 0 }); }, 'err_goal', 'target 0');
+throwsCode(function () { Core.addGoal(fresh(), { name: '', target: 100 }); }, 'err_goal', 'empty goal name');
+throwsCode(function () { Core.addGoal(fresh(), { name: 'x', target: 0 }); }, 'err_goal', 'target 0');
 g1.created = new Date(2026, 5, 8, 12).toISOString(); // started 2026-06-08 → 12-month goal
 Core.contribute(s, g1.id, 150, '2026-12-01');
 throwsCode(function () { Core.contribute(s, g1.id, -200); }, 'err_withdraw_exceeds', 'cannot withdraw below 0');
@@ -371,7 +366,7 @@ var ah = Core.addDebt(s, { person: 'Ahmad', phone: '0791234567', direction: 'len
 var kh = Core.addDebt(s, { person: 'Khaled', direction: 'borrowed', amount: 20, date: '2026-12-01', dueDate: '2026-12-20' });
 Core.addDebt(s, { person: 'Ali', direction: 'lent', amount: 5 });
 ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addDebt(c, { person: 'Zaid', direction: 'lent', amount: 5 }); })(), 'no limit: 4th open debt');
-throwsCode(function () { Core.addDebt(pro(fresh()), { person: 'Zaid', direction: 'sideways', amount: 5 }); }, 'err_debt', 'bad direction');
+throwsCode(function () { Core.addDebt(fresh(), { person: 'Zaid', direction: 'sideways', amount: 5 }); }, 'err_debt', 'bad direction');
 Core.payDebt(s, ah.id, 20, '2026-11-15');
 eq(Core.debtOutstanding(s, ah.id), 30, 'partial payment');
 throwsCode(function () { Core.payDebt(s, ah.id, 30.001); }, 'err_overpay', 'overpay rejected');
@@ -384,7 +379,7 @@ throwsCode(function () { Core.payDebt(s, ah.id, 1); }, 'err_overpay', 'paying a 
 eq(Core.walletBalance(s, 'w_cash'), 0, 'lent 50 from cash, received 50 back');
 var wa = Core.whatsAppReminder(s, kh.id, 'en');
 ok(wa.indexOf('https://wa.me/?text=') === 0 && decodeURIComponent(wa.split('text=')[1]).indexOf('20.000 JOD') >= 0, 'WhatsApp EN link w/o phone, amount');
-var ah2 = Core.addDebt(pro(s), { person: 'أحمد', phone: '079 123 4567', direction: 'lent', amount: 50, dueDate: '2026-11-01' });
+var ah2 = Core.addDebt(s, { person: 'أحمد', phone: '079 123 4567', direction: 'lent', amount: 50, dueDate: '2026-11-01' });
 var wa2 = Core.whatsAppReminder(s, ah2.id, 'ar');
 ok(wa2.indexOf('https://wa.me/962791234567?text=') === 0, 'WhatsApp phone normalised to 962');
 var txt = decodeURIComponent(wa2.split('text=')[1]);
@@ -395,7 +390,6 @@ eq(Core.deleteDebt(s, ah2.id), true, 'deleteDebt');
 group('assets');
 s = fresh();
 ok((function () { var c = JSON.parse(JSON.stringify(s)); return Core.addAsset(c, { kind: 'property', name: 'Flat', value: 1000 }); })(), 'no limit: assets for everyone');
-pro(s);
 Core.setGoldPrices(s, { 24: 93.5, 21: '81.800', 18: 70.1 }, '2026-12-08');
 eq([s.settings.goldPrices[21], s.settings.goldPricesUpdated], [81.8, '2026-12-08'], 'setGoldPrices');
 var gold = Core.addAsset(s, { kind: 'gold', name: 'Wedding gold', grams: '30', karat: 21 });
@@ -412,7 +406,7 @@ eq(Core.deleteAsset(s, flat.id), true, 'deleteAsset');
 
 // ------------------------------------------------------------------ net worth & briefing
 group('netWorth');
-s = fresh(); pro(s);
+s = fresh();
 Core.updateWallet(s, 'w_bank', { openingBalance: 1000 });
 Core.setGoldPrices(s, { 21: 80 }, '2026-12-01');
 Core.addAsset(s, { kind: 'gold', name: 'g', grams: 10, karat: 21 });
@@ -425,7 +419,7 @@ nw = Core.netWorth(s, '2026-12-08');
 eq(nw, { wallets: 850, assets: 800, goals: 100, receivables: 50, payables: 30, loans: 1000, total: 770 }, 'netWorth breakdown');
 
 group('todayBriefing');
-s = fresh(); pro(s);
+s = fresh();
 Core.setBudget(s, 'cat_food', 100);
 Core.addTx(s, { type: 'expense', amount: 95, catId: 'cat_food', date: '2026-12-03' });
 Core.addRecurring(s, { type: 'expense', amount: 250, catId: 'cat_rent', freq: 'monthly', day: 11, note: 'Rent' }, '2026-12-01');
@@ -446,25 +440,42 @@ ok(br.some(function (b) { return b.titleKey === 'brief_debt_lent_overdue' && b.s
 eq(br[0].severity, 'high', 'most urgent first');
 ok(br.every(function (b) { return Core.BRIEFING_KEYS.indexOf(b.titleKey) >= 0; }), 'titleKeys are documented keys');
 
-// ------------------------------------------------------------------ pro
-group('pro');
-var code = Core.makeProCode('AB12');
-ok(Core.validateProCode(code), 'generated code validates');
-ok(Core.validateProCode(' ' + code.toLowerCase() + ' '), 'case/space-insensitive');
-var bad = code.slice(0, -1) + (code.slice(-1) === 'A' ? 'B' : 'A');
-ok(!Core.validateProCode(bad), 'modified check part rejected');
-ok(!Core.validateProCode('WAFRA-AB12'), 'wrong format rejected');
-ok(!Core.validateProCode('WAFRA-AB13-' + code.slice(-4)), 'mistyped id rejected');
-eq(code.slice(-4), Core.fnv1a('AB12wafra-salt-2026').toString(36).toUpperCase().padStart(4, '0').slice(0, 4), 'check = FNV-1a base36');
+// ------------------------------------------------------------------ free (W50: no Pro tier at all)
+group('free');
 eq(Core.fnv1a('a'), 0xe40c292c, 'FNV-1a 32-bit reference vector');
+eq(['isPro', 'activatePro', 'validateProCode', 'makeProCode', 'proCheck', 'limits'].filter(function (k) { return k in Core; }), [], 'no Pro / limit API');
+eq(Core.ERROR_CODES.filter(function (c) { return /pro/.test(c); }), [], 'no Pro error codes');
+ok(!('proCode' in fresh().settings), 'default state has no proCode');
+// every feature works without any entitlement, well past the old free-plan counts
 s = fresh();
-ok(!Core.isPro(s), 'not Pro by default');
-throwsCode(function () { Core.activatePro(s, bad); }, 'err_pro_code', 'activatePro rejects bad code');
-Core.activatePro(s, code);
-ok(Core.isPro(s), 'isPro after activation');
-ok(Object.keys(Core.limits).length === 6 && Object.keys(Core.limits).every(function (k) { return Core.limits[k] === Infinity; }), 'no limits (free, ad-supported)');
-var gen = childProcess.execFileSync(process.execPath, [path.join(__dirname, '..', 'tools', 'gen-pro-code.js'), '5']).toString().trim().split(/\r?\n/);
-ok(gen.length === 5 && gen.every(Core.validateProCode), 'tools/gen-pro-code.js prints 5 valid codes');
+for (i = 0; i < 12; i++) {
+  Core.addWallet(s, { name: 'W' + i, kind: 'ewallet' });
+  Core.addMember(s, 'Member ' + i);
+  Core.addRecurring(s, { type: 'expense', amount: 1, catId: 'cat_bills', freq: 'monthly', day: 1 }, '2026-12-01');
+  Core.addGoal(s, { name: 'Goal ' + i, target: 100, autoMonthly: 5 }, '2026-12-01');
+  Core.addDebt(s, { person: 'P' + i, direction: 'lent', amount: 5 });
+  Core.addAsset(s, { kind: 'property', name: 'A' + i, value: 10 });
+  Core.addInstallmentLoan(s, { name: 'L' + i, monthlyPayment: 10, totalMonths: 3, startDate: '2026-12-05' }, '2026-12-01');
+}
+eq([s.wallets.length, s.settings.members.length, s.goals.length, s.debts.length, s.assets.length, s.loans.length, s.recurring.length],
+  [14, 13, 12, 12, 12, 12, 36], 'wallets, members, goals, debts, assets, loans and recurring all unlimited');
+var wl = s.wallets[2]; Core.archiveWallet(s, wl.id); Core.archiveWallet(s, wl.id, false);
+ok(!wl.archived, 'unarchive wallet without entitlement');
+Core.updateGoal(s, s.goals[0].id, { archived: true }, '2026-12-01'); Core.updateGoal(s, s.goals[0].id, { archived: false }, '2026-12-01');
+ok(!s.goals[0].archived, 'unarchive goal without entitlement');
+Core.updateRecurring(s, s.recurring[0].id, { active: false }); Core.updateRecurring(s, s.recurring[0].id, { active: true });
+ok(s.recurring[0].active, 'reactivate recurring without entitlement');
+ok(Core.toCSV(s).length > 0 && Core.exportJSON(s).length > 0, 'CSV and JSON export without entitlement');
+// an old Pro document (valid legacy code + other legacy entitlement keys) still loads / imports; the fields are dropped
+var oldPro = JSON.parse(JSON.stringify(v1)); oldPro.version = 2;
+oldPro.settings.proCode = 'WAFRA-AB12-' + Core.fnv1a('AB12wafra-salt-2026').toString(36).toUpperCase().padStart(4, '0').slice(0, 4);
+oldPro.settings.proUntil = '2099-01-01'; oldPro.entitlement = 'pro';
+var mo = Core.migrate(JSON.parse(JSON.stringify(oldPro)));
+ok(!('proCode' in mo.settings) && !('proUntil' in mo.settings) && !('entitlement' in mo), 'migrate drops legacy Pro fields');
+eq([mo.tx.length, mo.recurring.length, Core.getCategory(mo, 'cat_food').budget], [1, 1, 100], 'old Pro document data kept');
+var io = fresh('en');
+Core.importJSON(io, { app: 'wafra', version: 2, exported: '2026-11-30T10:00:00.000Z', state: oldPro });
+eq([io.tx.length, io.recurring.length, 'proCode' in io.settings], [1, 1, false], 'old Pro backup imports; no Pro code adopted');
 
 // ------------------------------------------------------------------ backup / import / household
 group('export/import');
@@ -509,21 +520,19 @@ ok(Core.getCategory(tv, 'cat_coffee'), 'local v2 categories kept');
 
 group('mergeHousehold');
 var omarS = fresh('en'), saraS = fresh('en');
-pro(omarS); pro(saraS);
 var saraMember = Core.addMember(saraS, 'Sara');
 Core.setCurrentMember(saraS, saraMember.id);
-saraS.settings.proCode = Core.makeProCode('SARA');
+saraS.settings.proCode = 'WAFRA-SARA-0000'; // a legacy Pro field in the partner's file is ignored
 Core.addTx(saraS, { type: 'expense', amount: 12.5, catId: 'cat_groceries', date: '2026-12-05' });
 var shared = Core.addRecurring(saraS, { type: 'expense', amount: 250, catId: 'cat_rent', freq: 'monthly', day: 2, remainingCount: 10 }, '2026-10-01');
 Core.postDueRecurring(saraS, '2026-12-08');
 Core.addTx(omarS, { type: 'expense', amount: 3, catId: 'cat_coffee', date: '2026-12-06' });
 var file = Core.exportJSON(saraS);
-var omarPro = omarS.settings.proCode;
 Core.mergeHousehold(omarS, file);
 Core.mergeHousehold(omarS, file);
 eq(omarS.tx.length, 5, 'household merge idempotent (1 own + 4 partner tx)');
 ok(Core.monthSummary(omarS, '2026-12-08').byMember.some(function (b) { return b.memberId === saraMember.id && b.spent === 262.5; }), 'who paid: partner spending by member');
-eq(omarS.settings.proCode, omarPro, 'household merge does not copy Pro code');
+ok(!('proCode' in omarS.settings), 'household merge never adopts a legacy Pro code');
 // omar's device runs further ahead, then an older partner file arrives: recurring must not rewind
 Core.postDueRecurring(omarS, '2027-01-03');
 var omarRec = omarS.recurring.filter(function (r) { return r.id === shared.id; })[0];

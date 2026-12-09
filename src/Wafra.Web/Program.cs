@@ -15,10 +15,10 @@ builder.Services.AddSingleton<IWafraStore, LocalStorageWafraStore>();
 builder.Services.AddSingleton<IPlatformServices, WebPlatformServices>();
 // SPEC v4 B: reminders via the Notification API + service worker (scoped: taps reach this app's AppState).
 builder.Services.AddScoped<INotificationService, WebNotificationService>();
-// Ads: one AdSense banner at the bottom, only when wwwroot/appsettings.json "Ads" has a publisher + slot id (empty in the
-// repo = no banner, no script). Ads:DemoPlaceholder=true shows an outlined "Ad" box for local demos.
-builder.Services.AddSingleton(WebAdOptions.From(builder.Configuration));
-builder.Services.AddScoped<IAdHost, WebAdHost>();
+// W46: the web ledger shows NO ads and never runs a third-party script (CSP in index.html: scripts from 'self' only).
+// "DemoAdPlaceholder": true (local demo only; false in the repo) shows a dashed "Ad" outline, with no network request.
+if (string.Equals(builder.Configuration["DemoAdPlaceholder"], "true", StringComparison.OrdinalIgnoreCase))
+    builder.Services.AddScoped<IAdHost, DemoAdHost>();
 
 // Shared UI services: WafraService (+ system clock), Loc, ToastService, UiState, AppState.
 builder.Services.AddWafraUI();

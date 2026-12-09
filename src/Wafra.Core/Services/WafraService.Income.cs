@@ -359,24 +359,25 @@ public sealed partial class WafraService
         var month = MonthSafeToSpend(state, date);
         DateOnly? next = null;
         var recordIds = RecordIds(state);
-        foreach (var r in IncomeSources(state).Where(r => !r.Variable))
-        {
-            // W44: the first date money from this source still arrives after today. Missing → its schedule date; PostedLive → the
-            // record's actual date (an advance posting dated in the future; one dated ≤ today is already in the balance);
-            // PostedDeleted → the user removed it: not a payday. Backlog occurrences consume the remaining count (W27).
+        // W44: payday = min over two independent sets, across every fixed income source:
+        //  (1) per rule, the first occurrence after today that still needs a post (Missing; posted/deleted ones are skipped, and
+        //      backlog occurrences consume the remaining count, W27). Later Missing dates of the same rule are later still.
+        //  (2) EVERY live receipt already recorded for such a rule (occurrence id rec_<rule>_<date>) whose own date is after today:
+        //      an advance posting of any occurrence (even a later one) can arrive first. A receipt dated today or earlier is already
+        //      in the balance; a deleted one (tombstone) never arrives.
+        var fixedIncome = IncomeSources(state).Where(r => !r.Variable).ToList();
+        foreach (var r in fixedIncome)
             foreach (var n in UpcomingOccurrences(r, recordIds))
-            {
-                DateOnly? arrives = n.State switch
+                if (n.State == OccurrenceState.Missing && n.Date > date)
                 {
-                    OccurrenceState.Missing when n.Date > date => n.Date,
-                    OccurrenceState.PostedLive when n.RecordDate > date => n.RecordDate,
-                    _ => null,
-                };
-                if (arrives is DateOnly a && (next is null || a < next)) next = a;
-                if (n.State == OccurrenceState.Missing && n.Date > date) break; // later occurrences arrive later still
-                if (next is DateOnly nx && n.Date > nx) break;
-            }
-        }
+                    if (next is null || n.Date < next) next = n.Date;
+                    break;
+                }
+        var fixedIds = fixedIncome.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var t in Live(state.Tx))
+            if (t.Type == TxType.Income && t.Date > date && t.RecurringId is string rid && fixedIds.Contains(rid)
+                && t.Id.StartsWith("rec_" + rid + "_", StringComparison.Ordinal) && (next is null || t.Date < next))
+                next = t.Date;
         if (next is not DateOnly payday) return new SafeToSpendInfo(month, "month", null, 0, 0, 0, 0);
 
         var days = Math.Max(1, IsoDate.DaysBetween(date, payday));

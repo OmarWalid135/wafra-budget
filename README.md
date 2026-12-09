@@ -39,7 +39,6 @@ app/                 the deployable app (static files only)
   manifest.webmanifest
   icon.svg, icon-192.png, icon-512.png, apple-touch-icon.png
 tests/core.test.js   zero-dependency node tests
-tools/gen-pro-code.js  legacy prototype code generator (Pro is retired)
 scripts/deploy-aws.ps1 S3 + CloudFront deploy
 package.json         dev-only: Capacitor CLI for the Android APK (Node 24+)
 capacitor.config.json  com.wafra.app, webDir: app (android/ is generated in CI)

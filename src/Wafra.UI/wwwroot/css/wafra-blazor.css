@@ -151,3 +151,4 @@ bdi.num { direction: ltr; }
 .ad-banner.collapsed { block-size: 0; padding: 0; border: 0; }
 .ad-slot { inline-size: 100%; max-inline-size: 468px; block-size: var(--ad-slot-h, 50px); display: block; }
 .ad-banner.collapsed .ad-slot { block-size: 0; }
+.ad-demo { block-size: 100%; display: grid; place-items: center; border: 1px dashed currentColor; border-radius: 8px; opacity: .55; font-weight: 600; font-size: .8rem; }

@@ -18,8 +18,6 @@
  *   err_asset             invalid asset (kind, grams, karat, value)
  *   err_loan              invalid installment loan (name, monthlyPayment, totalMonths, startDate)
  *   err_expr              calculator expression could not be evaluated (syntax, ÷0)
- *   err_pro_required      retired (no limits since Wafra became free; never thrown)
- *   err_pro_code          activatePro() with an invalid unlock code
  *   err_backup            importJSON()/mergeHousehold() payload invalid; state is left untouched
  *   err_currency          backup/household file uses another currency than this device (both have data)
  *
@@ -60,13 +58,11 @@
 
   var ERROR_CODES = ['err_amount', 'err_type', 'err_category', 'err_date', 'err_not_found', 'err_recurring',
     'err_goal', 'err_withdraw_exceeds', 'err_wallet', 'err_member', 'err_debt', 'err_overpay', 'err_asset',
-    'err_loan', 'err_expr', 'err_pro_required', 'err_pro_code', 'err_backup', 'err_currency'];
+    'err_loan', 'err_expr', 'err_backup', 'err_currency'];
   var BRIEFING_KEYS = ['brief_safe', 'brief_bill_today', 'brief_bill_tomorrow', 'brief_bill_soon',
     'brief_debt_lent_overdue', 'brief_debt_lent_due', 'brief_debt_borrowed_overdue', 'brief_debt_borrowed_due',
     'brief_budget_over', 'brief_budget_near', 'brief_goal_behind', 'brief_posted'];
 
-  // Wafra is free and ad-supported: no count limits (kept as Infinity so the old checks never trigger).
-  var limits = Object.freeze({ freeGoals: Infinity, freeRecurring: Infinity, freeWallets: Infinity, freeDebts: Infinity, freeMembers: Infinity, freeAssets: Infinity });
   var STATE_VERSION = 2;
   var MAX_AMOUNT = 1e9;
   var MAX_TEXT = 200;
@@ -282,7 +278,7 @@
     var l = lang === 'en' ? 'en' : 'ar';
     return {
       version: STATE_VERSION,
-      settings: { lang: l, currency: 'JOD', proCode: '', onboarded: false,
+      settings: { lang: l, currency: 'JOD', onboarded: false,
         members: [{ id: 'm_me', name: l === 'ar' ? 'أنا' : 'Me' }], currentMemberId: 'm_me',
         goldPrices: { 24: 0, 21: 0, 18: 0 }, goldPricesUpdated: '', openOnKeypad: true },
       categories: defaultCategories(), wallets: defaultWallets(l),
@@ -291,6 +287,8 @@
   }
   var COLLECTIONS = ['categories', 'wallets', 'tx', 'recurring', 'goals', 'goalTx', 'debts', 'debtPayments', 'loans', 'assets'];
 
+  /** Settings/root keys written by the retired Pro tier; dropped on load and import (same list as the .NET core). */
+  var LEGACY_PRO_KEYS = ['proCode', 'pro', 'isPro', 'proLicense', 'license', 'licenseKey', 'proUntil', 'entitlement'];
   /** v1 → v2 (and repair of missing fields). Idempotent; mutates and returns state. */
   function migrateInto(state, addDefaults) {
     var lang = state.settings && state.settings.lang === 'en' ? 'en' : 'ar';
@@ -299,6 +297,7 @@
     if (!Array.isArray(s.members) || !s.members.length) s.members = d.settings.members;
     if (!findById(s.members, s.currentMemberId)) s.currentMemberId = s.members[0].id;
     s.goldPrices = Object.assign({ 24: 0, 21: 0, 18: 0 }, s.goldPrices || {});
+    LEGACY_PRO_KEYS.forEach(function (k) { delete s[k]; delete state[k]; }); // Wafra is free: old Pro unlocks mean nothing
     COLLECTIONS.forEach(function (k) { if (!Array.isArray(state[k])) state[k] = []; });
     if (addDefaults) {
       d.categories.forEach(function (c) { if (!findById(state.categories, c.id)) state.categories.push(c); });
@@ -372,7 +371,6 @@
 
   // ================================================================ members
   function addMember(state, name) {
-    if (state.settings.members.length >= limits.freeMembers && !isPro(state)) fail('err_pro_required');
     var n = cleanText(name);
     if (!n) fail('err_member');
     var m = { id: uid(), name: n };
@@ -397,7 +395,6 @@
   function activeWallets(state) { return state.wallets.filter(function (w) { return !w.archived; }); }
   function addWallet(state, input) {
     input = input || {};
-    if (activeWallets(state).length >= limits.freeWallets && !isPro(state)) fail('err_pro_required');
     var name = cleanText(input.name);
     var kind = input.kind || 'cash';
     if (!name || !WALLET_KINDS[kind]) fail('err_wallet');
@@ -427,7 +424,6 @@
     if (!w) fail('err_wallet');
     var flag = archived === undefined ? true : !!archived;
     if (flag && !w.archived && activeWallets(state).length <= 1) fail('err_wallet');
-    if (!flag && w.archived && activeWallets(state).length >= limits.freeWallets && !isPro(state)) fail('err_pro_required');
     w.archived = flag;
     return w;
   }
@@ -618,18 +614,14 @@
     return n;
   }
   function activeRecurring(state) { return state.recurring.filter(function (r) { return r.active; }); }
-  function recurringLimitCheck(state) {
-    if (activeRecurring(state).length >= limits.freeRecurring && !isPro(state)) fail('err_pro_required');
-  }
   /**
    * addRecurring(state, {type, amount, catId, note?, freq, day?, startDate?, walletId?, memberId?,
    *                      kind?: 'tx'|'goal', goalId?, remainingCount?, loanId?}, todayIso?)
    * day defaults to startDate's day (monthly, 1–31, clamped per month) or weekday (weekly, 0–6).
-   * nextDate = first occurrence ≥ startDate (default today). Free: limits.freeRecurring active items.
+   * nextDate = first occurrence ≥ startDate (default today).
    */
-  function addRecurring(state, input, todayIso, skipLimit) {
+  function addRecurring(state, input, todayIso) {
     input = input || {};
-    if (!skipLimit) recurringLimitCheck(state);
     var kind = input.kind === 'goal' ? 'goal' : 'tx';
     var start = input.startDate || todayIso || todayISO();
     req(start);
@@ -662,7 +654,6 @@
     var r = findById(state.recurring, id);
     if (!r) fail('err_not_found');
     patch = patch || {};
-    if ('active' in patch && patch.active && !r.active) recurringLimitCheck(state);
     var next = {
       amount: 'amount' in patch ? money(state, patch.amount) : r.amount,
       note: 'note' in patch ? cleanText(patch.note) : r.note,
@@ -739,11 +730,10 @@
   /**
    * addGoal(state, {name, icon?, target, deadline?, walletId?, autoMonthly?, autoDay?}, todayIso?)
    * autoMonthly > 0 also creates a goal-recurring (monthly deposit from walletId, first one on today
-   * or the next autoDay). Free: limits.freeGoals active goals (+ the recurring limit when autoMonthly).
+   * or the next autoDay).
    */
   function addGoal(state, input, todayIso) {
     input = input || {};
-    if (activeGoals(state).length >= limits.freeGoals && !isPro(state)) fail('err_pro_required');
     var name = cleanText(input.name);
     if (!name) fail('err_goal');
     var target;
@@ -752,7 +742,6 @@
     var auto = 0;
     if (input.autoMonthly != null && input.autoMonthly !== '' && input.autoMonthly !== 0) {
       auto = money(state, input.autoMonthly);
-      recurringLimitCheck(state);
     }
     var walletId = input.walletId ? walletOrDefault(state, input.walletId) : undefined;
     var g = { id: uid(), name: name, icon: input.icon || '🎯', target: target, created: nowStamp(), archived: false };
@@ -762,7 +751,7 @@
     state.goals.push(g);
     if (auto) {
       addRecurring(state, { kind: 'goal', goalId: g.id, amount: auto, freq: 'monthly', day: input.autoDay,
-        walletId: walletId, startDate: todayIso || todayISO(), note: name }, todayIso, true);
+        walletId: walletId, startDate: todayIso || todayISO(), note: name }, todayIso);
     }
     return g;
   }
@@ -780,13 +769,11 @@
     }
     if ('walletId' in patch) { if (patch.walletId) next.walletId = walletOrDefault(state, patch.walletId); else delete next.walletId; }
     if ('archived' in patch) {
-      if (!patch.archived && g.archived && activeGoals(state).length >= limits.freeGoals && !isPro(state)) fail('err_pro_required');
       next.archived = !!patch.archived;
     }
     var rec = goalRecurring(state, goalId);
     if ('autoMonthly' in patch) {
       var auto = patch.autoMonthly ? money(state, patch.autoMonthly) : 0;
-      if (auto && !rec) recurringLimitCheck(state);
       if (auto) next.autoMonthly = auto; else delete next.autoMonthly;
     }
     Object.keys(g).forEach(function (k) { delete g[k]; });
@@ -795,7 +782,7 @@
       if (!g.autoMonthly && rec) deleteRecurring(state, rec.id);
       else if (g.autoMonthly && rec) { rec.amount = g.autoMonthly; if (g.walletId) rec.walletId = g.walletId; }
       else if (g.autoMonthly) addRecurring(state, { kind: 'goal', goalId: g.id, amount: g.autoMonthly, freq: 'monthly',
-        walletId: g.walletId, startDate: todayIso || todayISO(), note: g.name }, todayIso, true);
+        walletId: g.walletId, startDate: todayIso || todayISO(), note: g.name }, todayIso);
     }
     return g;
   }
@@ -871,7 +858,6 @@
   /** addDebt(state, {person, phone?, direction: 'lent'|'borrowed', amount, date?, dueDate?, note?, walletId?}). lent = they owe me. */
   function addDebt(state, input) {
     input = input || {};
-    if (openDebts(state).length >= limits.freeDebts && !isPro(state)) fail('err_pro_required');
     var person = cleanText(input.person);
     if (!person || (input.direction !== 'lent' && input.direction !== 'borrowed')) fail('err_debt');
     var amount = money(state, input.amount);
@@ -980,7 +966,6 @@
   /** addAsset(state, {kind, name, grams?, karat?, value?, purchaseValue?, date?, note?}). Available to everyone. */
   function addAsset(state, input) {
     input = input || {};
-    if (state.assets.length >= limits.freeAssets && !isPro(state)) fail('err_pro_required');
     var a = assetFields(state, Object.assign({ date: '', note: '' }, input), { id: uid() });
     checkAsset(state, a);
     state.assets.push(a);
@@ -1028,11 +1013,10 @@
    * addInstallmentLoan(state, {name, lender?, monthlyPayment, totalMonths, startDate, walletId?, paidInstallments?}, todayIso?)
    * Creates the loan + a monthly recurring (category cat_loan, anchor day = startDate's day,
    * remainingCount). Installments dated before today are assumed already paid outside Wafra unless
-   * paidInstallments is given explicitly. Counts toward the recurring limit.
+   * paidInstallments is given explicitly.
    */
   function addInstallmentLoan(state, input, todayIso) {
     input = input || {};
-    recurringLimitCheck(state);
     var name = cleanText(input.name);
     var total = Number(input.totalMonths);
     if (!name || !(total % 1 === 0 && total >= 1 && total <= 600) || !isISODate(input.startDate)) fail('err_loan');
@@ -1054,7 +1038,7 @@
     }
     var loanId = uid();
     var r = addRecurring(state, { type: 'expense', catId: 'cat_loan', amount: pay, freq: 'monthly', day: anchor,
-      startDate: first, walletId: walletId, note: name, remainingCount: total - paid, loanId: loanId }, today, true);
+      startDate: first, walletId: walletId, note: name, remainingCount: total - paid, loanId: loanId }, today);
     var loan = { id: loanId, name: name, lender: cleanText(input.lender), monthlyPayment: pay, totalMonths: total,
       startDate: input.startDate, walletId: walletId, catId: 'cat_loan', recurringId: r.id };
     state.loans.push(loan);
@@ -1159,34 +1143,12 @@
     return out.sort(sort);
   }
 
-  // ================================================================ pro
-  var PRO_SALT = 'wafra-salt-2026';
-  /** FNV-1a 32-bit over UTF-16 code units → unsigned int. */
+  // ================================================================ hashing
+  /** FNV-1a 32-bit over UTF-16 code units → unsigned int (deterministic demo seed). */
   function fnv1a(str) {
     var h = 0x811c9dc5;
     for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
     return h >>> 0;
-  }
-  /** YYYY for an XXXX id: first 4 base36 chars (uppercase, left-padded with 0) of fnv1a(XXXX + salt). */
-  function proCheck(xxxx) {
-    return fnv1a(String(xxxx).toUpperCase() + PRO_SALT).toString(36).toUpperCase().padStart(4, '0').slice(0, 4);
-  }
-  function makeProCode(xxxx) {
-    var x = String(xxxx).toUpperCase();
-    if (!/^[A-Z0-9]{4}$/.test(x)) fail('err_pro_code');
-    return 'WAFRA-' + x + '-' + proCheck(x);
-  }
-  /** Format WAFRA-XXXX-YYYY; case- and surrounding-whitespace-insensitive. */
-  function validateProCode(code) {
-    if (typeof code !== 'string') return false;
-    var m = /^WAFRA-([A-Z0-9]{4})-([A-Z0-9]{4})$/.exec(code.trim().toUpperCase());
-    return !!m && proCheck(m[1]) === m[2];
-  }
-  function isPro(state) { return !!(state && state.settings && validateProCode(state.settings.proCode)); }
-  function activatePro(state, code) {
-    if (!validateProCode(code)) fail('err_pro_code');
-    state.settings.proCode = String(code).trim().toUpperCase();
-    return true;
   }
 
   // ================================================================ backup / household merge
@@ -1280,7 +1242,6 @@
       Object.keys(KARATS).forEach(function (k) { gp[k] = isNum(Number(s.goldPrices[k])) ? Number(s.goldPrices[k]) : 0; });
       ls.goldPrices = gp; ls.goldPricesUpdated = s.goldPricesUpdated;
     }
-    if (!opts.household && !isPro(state) && validateProCode(s.proCode)) ls.proCode = String(s.proCode).trim().toUpperCase();
     if (CURRENCIES.indexOf(p.srcCur) >= 0 && p.srcCur !== cur(state) && !state.tx.some(function (t) { return !p.src.tx.some(function (x) { return x.id === t.id; }); })) {
       ls.currency = p.srcCur;
     }
@@ -1290,11 +1251,11 @@
    * Restore a backup (JSON string or object, v1 or v2). The WHOLE payload is validated first
    * (shapes, types, references); any problem → err_backup and state is untouched. Then merges by id
    * (incoming copy wins, except recurring rules keep the furthest nextDate). Settings: members merged,
-   * newer gold prices adopted, Pro code adopted if this device isn't Pro, currency adopted when this
+   * newer gold prices adopted, currency adopted when this
    * device has no other data. Returns {added, updated}.
    */
   function importJSON(state, json) { return mergeInto(state, readPayload(state, json), { household: false }); }
-  /** Household sync: same validation + merge as importJSON, but never copies the partner's Pro code. Idempotent. */
+  /** Household sync: same validation + merge as importJSON. Idempotent. */
   function mergeHousehold(state, json) { return mergeInto(state, readPayload(state, json), { household: true }); }
 
   // ================================================================ csv
@@ -1330,7 +1291,7 @@
   }
   /**
    * Demo: a married couple in Amman (Omar & Sara), from the 1st of the month two months back to todayIso, JOD amounts.
-   * Deterministic demo_* ids (loading twice on the same day adds nothing). Bypasses Pro limits.
+   * Deterministic demo_* ids (loading twice on the same day adds nothing).
    * On a state without transactions it replaces the members with Omar & Sara and renames the
    * default Bank wallet to Arab Bank. Sets gold prices. Returns counts added.
    */
@@ -1474,7 +1435,7 @@
   }
 
   return {
-    DomainError: DomainError, ERROR_CODES: ERROR_CODES, BRIEFING_KEYS: BRIEFING_KEYS, limits: limits, CURRENCIES: CURRENCIES,
+    DomainError: DomainError, ERROR_CODES: ERROR_CODES, BRIEFING_KEYS: BRIEFING_KEYS, CURRENCIES: CURRENCIES,
     STATE_VERSION: STATE_VERSION,
     uid: uid, todayISO: todayISO, addDays: addDays, addMonths: addMonths, monthRange: monthRange,
     isISODate: isISODate, dayOfWeek: dayOfWeek, daysBetween: daysBetween,
@@ -1493,7 +1454,7 @@
     addAsset: addAsset, updateAsset: updateAsset, deleteAsset: deleteAsset, assetValue: assetValue, setGoldPrices: setGoldPrices,
     addInstallmentLoan: addInstallmentLoan, loanRemaining: loanRemaining, deleteLoan: deleteLoan,
     netWorth: netWorth, todayBriefing: todayBriefing,
-    fnv1a: fnv1a, proCheck: proCheck, makeProCode: makeProCode, validateProCode: validateProCode, isPro: isPro, activatePro: activatePro,
+    fnv1a: fnv1a,
     exportJSON: exportJSON, importJSON: importJSON, mergeHousehold: mergeHousehold, toCSV: toCSV, loadDemo: loadDemo
   };
 });

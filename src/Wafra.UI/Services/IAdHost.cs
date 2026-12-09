@@ -24,3 +24,14 @@ public sealed class NoAdHost : IAdHost
     public bool ShowsWebBanner => false;
     public Task RenderAsync(ElementReference slot) => Task.CompletedTask;
 }
+
+/// <summary>
+/// Local demo only (web: appsettings "DemoAdPlaceholder": true): reserves the banner row and shows a dashed "Ad" outline.
+/// No script, no network request. W46: no third-party ad script ever runs on the ledger origin.
+/// </summary>
+public sealed class DemoAdHost : IAdHost
+{
+    public bool ShowsWebBanner => true;
+    /// <summary>The banner draws the placeholder itself (AdBanner checks for this type); nothing to load.</summary>
+    public Task RenderAsync(ElementReference slot) => Task.CompletedTask;
+}

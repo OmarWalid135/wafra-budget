@@ -7,6 +7,9 @@
     <RootNamespace>Wafra.Web</RootNamespace>
     <OverrideHtmlAssetPlaceholders>true</OverrideHtmlAssetPlaceholders>
     <ServiceWorkerAssetsManifest>service-worker-assets.js</ServiceWorkerAssetsManifest>
+    <!-- W46 CSP (index.html allows scripts from 'self' only, no inline script): without fingerprinted framework file names
+         no inline import map is needed. Cache busting stays with the service worker (SRI-checked, versioned cache). -->
+    <WasmFingerprintAssets>false</WasmFingerprintAssets>
 
     <!-- Size: Wafra.Core and Wafra.UI format everything with CultureInfo.InvariantCulture and their own
          AR/EN month names (Loc), so the ICU data files (.dat, ~0.5-1.5 MB) are not needed in the browser.

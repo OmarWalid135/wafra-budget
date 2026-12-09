@@ -1323,10 +1323,25 @@ public class FreeAppTests : TestContext
         cut.InvokeAsync(() => ads.SetFilled(false));
         cut.WaitForAssertion(() => Assert.Contains("ad-banner collapsed", cut.Markup));
         Assert.DoesNotContain("has-ad", cut.Markup);
-        // web ads → Settings explains Google's consent message (no native privacy form)
+        // web (W46): no "Privacy & ads" row even with a banner host (only native IAdsPrivacy shows it)
         Services.GetRequiredService<NavigationManager>().NavigateTo("more/settings");
-        cut.WaitForAssertion(() => Assert.Contains("privacy-ads-web", cut.Markup));
-        Assert.DoesNotContain("privacy-ads-btn", cut.Markup);
+        cut.WaitForAssertion(() => Assert.Contains("csv", cut.Markup.ToLowerInvariant()));
+        Assert.DoesNotContain("privacy-ads", cut.Markup);
+    }
+
+    [Fact]
+    public void DemoAdHostDrawsPlaceholderWithoutScriptOrNetwork()
+    {
+        var (_, cut) = Fresh(sc => sc.AddScoped<IAdHost, DemoAdHost>());
+        cut.WaitForAssertion(() => Assert.Contains("ad-demo", cut.Markup));
+        Assert.Equal("Ad", cut.Find(".ad-banner .ad-demo").TextContent.Trim());
+        Assert.Contains("has-ad", cut.Markup);
+        // the only module ever imported is Wafra.UI's own wafra.js: no ad script
+        var imports = JSInterop.Invocations.Where(i => i.Identifier == "import").Select(i => i.Arguments[0]?.ToString()).ToList();
+        Assert.All(imports, m => Assert.Equal("./_content/Wafra.UI/js/wafra.js", m));
+        Services.GetRequiredService<NavigationManager>().NavigateTo("more/settings");
+        cut.WaitForAssertion(() => Assert.Contains("csv", cut.Markup.ToLowerInvariant()));
+        Assert.DoesNotContain("privacy-ads", cut.Markup); // hidden on the web
     }
 
     private sealed class FakeAdsPrivacy : IAdsPrivacy
@@ -1348,5 +1363,57 @@ public class FreeAppTests : TestContext
         Assert.Contains("Review your ad privacy choices", cut.Markup);
         cut.Find(".privacy-ads-btn").Click();
         Assert.Equal(1, privacy.Shown);
+    }
+}
+
+/// <summary>W46: the web ledger never loads a third-party script. Checks the Wafra.Web sources (the test project doesn't
+/// reference the WASM host): CSP, no inline/external scripts, no ad code, ad host = demo only.</summary>
+public class WebNoThirdPartyScriptTests
+{
+    private static string Web()
+    {
+        var d = new DirectoryInfo(AppContext.BaseDirectory);
+        while (d is not null && !Directory.Exists(Path.Combine(d.FullName, "src", "Wafra.Web"))) d = d.Parent;
+        Assert.NotNull(d);
+        return Path.Combine(d!.FullName, "src", "Wafra.Web");
+    }
+
+    [Fact]
+    public void IndexHtmlHasStrictCspAndOnlySelfScripts()
+    {
+        var html = File.ReadAllText(Path.Combine(Web(), "wwwroot", "index.html"));
+        var csp = System.Text.RegularExpressions.Regex.Match(html, "http-equiv=\"Content-Security-Policy\" content=\"([^\"]+)\"");
+        Assert.True(csp.Success, "CSP meta missing");
+        var directives = csp.Groups[1].Value.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains("script-src 'self' 'wasm-unsafe-eval'", directives);
+        Assert.Contains("default-src 'self'", directives);
+        Assert.Contains("connect-src 'self'", directives);
+        Assert.Contains("object-src 'none'", directives);
+        Assert.DoesNotContain("unsafe-inline", directives.Single(d => d.StartsWith("script-src")));
+        Assert.DoesNotContain("<script>", html);                 // no inline script
+        Assert.DoesNotContain("type=\"importmap\"", html);       // inline import map would be blocked
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(html, "<script[^>]*src=\"([^\"]+)\""))
+            Assert.False(m.Groups[1].Value.Contains("//") || m.Groups[1].Value.StartsWith("http"), "external script " + m.Groups[1].Value);
+    }
+
+    [Fact]
+    public void WebHostHasNoAdScriptAndOnlyTheDemoAdHost()
+    {
+        var web = Web();
+        var files = Directory.EnumerateFiles(web, "*.*", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar) && !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar))
+            .Where(f => f.EndsWith(".js") || f.EndsWith(".cs") || f.EndsWith(".json") || f.EndsWith(".html") || f.EndsWith(".razor"));
+        foreach (var f in files)
+        {
+            var t = File.ReadAllText(f);
+            foreach (var bad in new[] { "googlesyndication", "adsbygoogle", "doubleclick", "createElement('script')", "createElement(\"script\")", "ca-pub-" })
+                Assert.False(t.Contains(bad, StringComparison.OrdinalIgnoreCase), $"{Path.GetFileName(f)} contains {bad}");
+        }
+        var program = File.ReadAllText(Path.Combine(web, "Program.cs"));
+        Assert.Contains("AddScoped<IAdHost, DemoAdHost>", program);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(program, "IAdHost,"));
+        var settings = File.ReadAllText(Path.Combine(web, "wwwroot", "appsettings.json"));
+        Assert.Matches(@"""DemoAdPlaceholder""\s*:\s*false", settings);
+        Assert.DoesNotContain("\"Ads\"", settings);
     }
 }

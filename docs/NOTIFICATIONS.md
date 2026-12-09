@@ -108,8 +108,8 @@ are `NO` in the iOS `Info.plist`. So an FCM build creates **no registration toke
 
 ## Store privacy forms: what changes when FCM is enabled
 
-Builds **without** the Firebase config collect nothing; the earlier answers ("no data collected") remain valid.
-When a build ships **with FCM**:
+The complete store answers (ads SDK + FCM) are in [ADS.md → Store disclosures](ADS.md#store-disclosures-authoritative); that table is authoritative. This section
+only explains the FCM part, which applies when a build ships **with FCM**:
 
 ### Google Play: Data safety
 - *Does your app collect or share any of the required user data types?* **Yes**.
@@ -119,13 +119,13 @@ When a build ships **with FCM**:
   - Purpose: **App functionality** (delivering notifications). Not used for analytics, ads or personalisation.
 - Encrypted in transit: **Yes** (FCM uses TLS). Deletion: users can request deletion (turning notifications off or
   uninstalling invalidates the token).
-- Financial info, personal info, app activity: still **not collected**.
+- Financial info and personal info: **not collected** (the ads SDK's data types are listed in ADS.md).
 - Also declare in *App content → Permissions*: `POST_NOTIFICATIONS` (Android 13+). No exact-alarm permission is used.
 
 ### Apple: App Privacy ("nutrition label")
-- Change "Data Not Collected" to declare: **Identifiers → Device ID**, used for **App Functionality**,
-  **not linked** to the user's identity, **not used for tracking**.
-- Everything else (financial info, contacts, usage data…) stays **not collected**.
+- Add **App Functionality** as a purpose of **Identifiers → Device ID** (FCM itself: not linked, not tracking; the
+  ads SDK's use of the same type makes the combined answer linked + tracking, see ADS.md).
+- Financial info, contacts and the ledger stay **not collected**.
 - `PrivacyInfo.xcprivacy`: Firebase's own SDKs ship their privacy manifests; the app's manifest keeps
   `NSPrivacyTracking = false`.
 

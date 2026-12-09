@@ -23,7 +23,6 @@ app/sw.js               service worker: cache-first app shell (versioned cache)
 app/manifest.webmanifest
 app/icon.svg            simple app icon (also used for maskable)
 tests/core.test.js      node tests, zero deps: `node tests/core.test.js`
-tools/gen-pro-code.js   legacy JS-prototype Pro code generator (Pro is retired; kept only for the prototype's tests)
 docs/                   README-level docs (see the Docs section)
 ```
 
@@ -60,7 +59,7 @@ All functions are pure, or mutate the `state` passed in and return the result. I
 | `postDueRecurring(state, todayIso)` | for each active recurring with nextDate ≤ today, post txs for **every missed occurrence** (catch-up) with deterministic ids `rec_<recurringId>_<date>` (so running twice never duplicates), then advance nextDate. Returns the array of posted txs |
 | `addGoal(state, {...})`, `contribute(state, goalId, amount, date?)` (negative = withdraw; cannot go below 0) | |
 | `goalProgress(state, goalId, todayIso)` | `{saved, target, pct, remaining, monthsLeft, monthlyNeeded}` (monthlyNeeded = remaining / max(1, monthsLeft); null if no deadline) |
-| `limits` | every value is `Infinity`: Wafra is free and ad-supported, so nothing is limited (see Business model). The prototype's legacy `isPro`/`validateProCode` remain only for its own tests and gate nothing |
+| (no `limits`, no Pro API) | Wafra is free and ad-supported: nothing is limited and there is no entitlement (see Business model). `migrate`/`importJSON` accept old Pro documents and drop their legacy fields (`proCode`, `proUntil`, `entitlement`, ...) |
 | `exportJSON(state)` / `importJSON(state, json)` | backup `{app:'wafra', version:1, exported, state}`; import **merges by id** (restoring twice never duplicates) |
 | `toCSV(state, fromIso?, toIso?)` | `date,type,category,amount,note` (available to everyone) |
 | `loadDemo(state, todayIso)` | realistic 2 months of demo data for a Jordanian user (salary 650 JOD, rent 250, groceries, transport, a "Laptop" goal 600 JOD, a "Emergency fund" goal, recurring salary/rent/internet) |
@@ -76,7 +75,7 @@ All functions are pure, or mutate the `state` passed in and return the result. I
 
 ## Business model (owner, 2026-12-09)
 - **Wafra is 100% free and ad-supported.** Every feature is available to everyone, with no count limits: wallets, recurring items, household members, goals, debts, assets and CSV export are unlimited.
-- **Revenue:** one Google banner ad at the bottom of the screen: AdMob in the Android/iOS apps, AdSense on the web. No interstitials or rewarded ads.
+- **Revenue:** one Google banner ad at the bottom of the screen: AdMob in the Android/iOS apps. The web build loads no third-party ad script (W46: strict CSP; at most a local placeholder). No interstitials or rewarded ads.
 - **No in-app purchases, no subscriptions, no Pro tier, no unlock codes.** (The earlier "Wafra Pro, 3 JOD one-time" model is retired; old backups that still contain Pro fields load normally and the fields are ignored.)
 
 ## Ads and privacy

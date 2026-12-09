@@ -8,7 +8,14 @@
 @if (Ads.ShowsWebBanner)
 {
     <aside class="ad-banner @(Ads.Filled ? "" : "collapsed")" aria-label="@L["ad_label"]">
-        <div class="ad-slot" @ref="_slot"></div>
+        @if (Ads is DemoAdHost)
+        {
+            <div class="ad-slot"><div class="ad-demo" aria-hidden="true">Ad</div></div>
+        }
+        else
+        {
+            <div class="ad-slot" @ref="_slot"></div>
+        }
     </aside>
 }
 
@@ -20,7 +27,7 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_requested || !Ads.ShowsWebBanner) return;
+        if (_requested || !Ads.ShowsWebBanner || Ads is DemoAdHost) return;
         _requested = true;
         try { await Ads.RenderAsync(_slot); }
         catch (Exception) { /* an ad failure never breaks the app; the slot stays collapsed */ }

@@ -295,11 +295,55 @@ public sealed partial class WafraService
     /// Order versions with CompareVersion.</summary>
     public static (DateTimeOffset UpdatedAt, string DeviceId) EntityVersion(SyncEntity e) => (e.UpdatedAt, e.DeviceId ?? "");
 
-    /// <summary>LWW order: UpdatedAt, then DeviceId (ordinal). &gt; 0 when a is newer.</summary>
+    /// <summary>
+    /// LWW order: UpdatedAt, then DeviceId (ordinal), then (W45 remainder) the content: two records with the same version but
+    /// different content (e.g. exports reconciled by an older build that stamped the legacy DeviceId "reconcile") are ordered by
+    /// ContentHash, higher wins, so every device picks the same winner whichever side merges. Equal content → 0 (no-op).
+    /// &gt; 0 when a is newer.
+    /// </summary>
     public static int CompareVersion(SyncEntity a, SyncEntity b)
     {
         var c = a.UpdatedAt.CompareTo(b.UpdatedAt);
-        return c != 0 ? c : string.CompareOrdinal(a.DeviceId ?? "", b.DeviceId ?? "");
+        if (c != 0) return c;
+        c = string.CompareOrdinal(a.DeviceId ?? "", b.DeviceId ?? "");
+        if (c != 0 || ReferenceEquals(a, b)) return c;
+        return string.CompareOrdinal(ContentHash(a), ContentHash(b));
+    }
+
+    /// <summary>W45: stable content hash of a record — lowercase hex SHA-256 of its canonical JSON (the record's stored JSON
+    /// with object keys sorted ordinally at every level, compact). Identical content → identical hash on every platform.</summary>
+    public static string ContentHash(SyncEntity e)
+    {
+        var node = JsonSerializer.SerializeToNode(e, e.GetType(), WafraJson.Options);
+        var sb = new StringBuilder();
+        WriteCanonical(node, sb);
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+    }
+
+    private static void WriteCanonical(System.Text.Json.Nodes.JsonNode? n, StringBuilder sb)
+    {
+        switch (n)
+        {
+            case null: sb.Append("null"); break;
+            case System.Text.Json.Nodes.JsonObject o:
+                sb.Append('{');
+                var first = true;
+                foreach (var kv in o.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                {
+                    if (!first) sb.Append(',');
+                    first = false;
+                    sb.Append(JsonSerializer.Serialize(kv.Key, WafraJsonContext.Default.String)).Append(':');
+                    WriteCanonical(kv.Value, sb);
+                }
+                sb.Append('}');
+                break;
+            case System.Text.Json.Nodes.JsonArray arr:
+                sb.Append('[');
+                for (var i = 0; i < arr.Count; i++) { if (i > 0) sb.Append(','); WriteCanonical(arr[i], sb); }
+                sb.Append(']');
+                break;
+            default: sb.Append(n.ToJsonString(WafraJson.Options)); break;
+        }
     }
 
     private static void MergeList<T>(List<T> local, List<T> incoming, bool household, ref int added, ref int updated) where T : SyncEntity

@@ -11,9 +11,9 @@ public partial class MainPage : ContentPage
 		// Notification taps (also on cold start) are delivered to AppState through this WebView.
 		var services = IPlatformApplication.Current?.Services;
 #if ANDROID || IOS
-		// Bottom banner + consent sequencing (UMP first, then ATT on iOS). See AdBannerController / MauiAdsPrivacy.
-		services?.GetService<Wafra.App.Services.AdBannerController>()?.Attach(adSlot, adHost);
-		services?.GetService<Wafra.App.Services.MauiAdsPrivacy>()?.Start();
+		// Bottom banner with stable reserved space (W49). Consent sequencing (UMP, then ATT on iOS) is owned by
+		// MauiAdsPrivacy and driven by app activation (MauiProgram lifecycle events).
+		services?.GetService<Wafra.App.Services.AdBannerController>()?.Attach(adSlot, adHost, adLabel);
 #endif
 		var router = services?.GetService<Wafra.App.Services.NotificationTapRouter>();
 		router?.Attach(blazorWebView);

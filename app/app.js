@@ -151,8 +151,7 @@
   }
   function handleErr(e) {
     vibrate([20, 40, 20]);
-    var action = e && e.code === 'err_pro_required' ? { label: t('unlock_pro'), fn: goPro } : null;
-    toast(errMsg(e), 'error', action);
+    toast(errMsg(e), 'error');
   }
   function toast(msg, kind, action) {
     var box = $('toasts');
@@ -270,7 +269,6 @@
   function walletName(id) { var w = wallet(id); return w ? w.name : t('unknown'); }
   function members() { return (state.settings.members || []); }
   function memberName(id) { var x = find(members(), id); return x ? x.name : ''; }
-  function isPro() { try { return Core.isPro(state); } catch (e) { return false; } }
   function safe(fn, fallback) { try { var v = fn(); return v == null ? fallback : v; } catch (e) { return fallback; } }
   function has(name) { return typeof Core[name] === 'function'; }
   function defaultWalletId() {
@@ -773,7 +771,6 @@
     var out = [pageHead(t('tab_goals'), h('button', { type: 'button', class: 'btn small primary', onclick: function () { goalSheet(); } }, '+ ', t('new_goal')))];
     if (!goals.length) out.push(emptyState('🎯', t('no_goals'), t('new_goal'), function () { goalSheet(); }));
     goals.forEach(function (g) { out.push(goalCard(g)); });
-    if (!isPro()) out.push(h('p', { class: 'muted small pad', text: t('free_goals_note', { n: Core.limits.freeGoals }) }));
     return out;
   }
   function goalCard(g) {
@@ -807,18 +804,18 @@
 
   // ------------------------------------------------------------------ More tab
   function goMore(sub) { view = 'more'; moreSub = sub; render(); window.scrollTo(0, 0); }
-  function goPro() { closeSheet(); goMore('pro'); }
   function viewMore() {
+    var SUBS = ['budgets', 'recurring', 'insights', 'household', 'settings'];
+    if (SUBS.indexOf(moreSub) < 0) moreSub = null; // e.g. the retired 'pro' page
     if (!moreSub) {
       var items = [
         ['budgets', '📊', t('budgets'), t('budgets_desc')],
         ['recurring', '🔁', t('recurring'), t('recurring_desc')],
         ['insights', '📈', t('insights'), t('insights_desc')],
         ['household', '👨‍👩‍👧', t('household'), t('household_desc')],
-        ['settings', '⚙️', t('settings'), t('settings_desc')],
-        ['pro', '⭐', t('pro_title'), isPro() ? t('pro_active') : t('pro_desc')]
+        ['settings', '⚙️', t('settings'), t('settings_desc')]
       ];
-      return [pageHead(t('tab_more'), isPro() ? h('span', { class: 'badge pro', text: 'PRO' }) : null),
+      return [pageHead(t('tab_more'), null),
         h('div', { class: 'card list' }, items.map(function (it) {
           return h('button', { type: 'button', class: 'tx-row', onclick: function () { goMore(it[0]); } },
             catIcon(it[1]), h('span', { class: 'tx-main' }, h('span', { class: 'tx-title', text: it[2] }), h('span', { class: 'tx-sub', text: it[3] })),
@@ -826,11 +823,11 @@
         })),
         h('p', { class: 'muted small pad center', text: t('privacy_note') })];
     }
-    var titles = { budgets: t('budgets'), recurring: t('recurring'), insights: t('insights'), household: t('household'), settings: t('settings'), pro: t('pro_title') };
+    var titles = { budgets: t('budgets'), recurring: t('recurring'), insights: t('insights'), household: t('household'), settings: t('settings') };
     var head = h('header', { class: 'page-head' },
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': t('back'), onclick: function () { moreSub = null; render(); } }, icon('back', 'flip-rtl')),
       h('h1', { class: 'page-title', text: titles[moreSub] }));
-    var body = { budgets: subBudgets, recurring: subRecurring, insights: subInsights, household: subHousehold, settings: subSettings, pro: subPro }[moreSub]();
+    var body = { budgets: subBudgets, recurring: subRecurring, insights: subInsights, household: subHousehold, settings: subSettings }[moreSub]();
     return [head, body];
   }
 
@@ -862,7 +859,7 @@
   function subRecurring() {
     var list = state.recurring.slice().sort(function (a, b) { return (a.nextDate || '') < (b.nextDate || '') ? -1 : 1; });
     var out = [h('div', { class: 'section-head' },
-      h('p', { class: 'muted small', text: isPro() ? t('recurring_help') : t('free_recurring_note', { n: list.length, max: Core.limits.freeRecurring }) }),
+      h('p', { class: 'muted small', text: t('recurring_help') }),
       h('button', { type: 'button', class: 'btn small primary', onclick: function () { recurringSheet(); } }, '+ ', t('add')))];
     if (!list.length) { out.push(emptyState('🔁', t('no_recurring'), t('add_recurring'), function () { recurringSheet(); })); return out; }
     out.push(h('div', { class: 'card list' }, list.map(function (r) {
@@ -1058,9 +1055,8 @@
         if (r) { nfCache = {}; applyLang(); render(); toast(t('backup_restored', countParams(r.value))); }
       }),
       h('div', { class: 'btn-row' },
-        h('button', { type: 'button', class: 'btn ghost', onclick: function () { exportCSV(true); } }, t('csv_month'), isPro() ? null : h('span', { class: 'badge pro', text: 'PRO' })),
-        h('button', { type: 'button', class: 'btn ghost', onclick: function () { exportCSV(false); } }, t('csv_all'), isPro() ? null : h('span', { class: 'badge pro', text: 'PRO' })))));
-    out.push(h('button', { type: 'button', class: 'btn ghost block', onclick: function () { goMore('pro'); } }, '⭐ ', t('pro_title'), isPro() ? h('span', { class: 'badge pro', text: 'PRO' }) : null));
+        h('button', { type: 'button', class: 'btn ghost', onclick: function () { exportCSV(true); } }, t('csv_month')),
+        h('button', { type: 'button', class: 'btn ghost', onclick: function () { exportCSV(false); } }, t('csv_all')))));
     // Demo + reset
     out.push(sectionHead(t('data')));
     var resetInput = textInput('confirm', '', { placeholder: t('reset_word'), 'aria-label': t('reset_type_label', { w: t('reset_word') }) });
@@ -1088,34 +1084,7 @@
     out.push(h('p', { class: 'muted small center pad', text: t('version_x', { v: '2.0' }) }));
     return out;
   }
-  function subPro() {
-    var out = [];
-    if (isPro()) {
-      out.push(h('div', { class: 'card stack pro-card' },
-        h('p', { class: 'pro-ok', text: '✅ ' + t('pro_active') }),
-        h('p', { class: 'small', text: t('pro_your_code') }),
-        h('p', { class: 'code', dir: 'ltr', text: state.settings.proCode }),
-        h('p', { class: 'muted small', text: t('pro_keep_code') })));
-    } else {
-      var proForm = h('form', { class: 'card stack pro-card', novalidate: true },
-        h('p', { class: 'small', text: t('pro_pitch') }),
-        h('ul', { class: 'pro-list' }, ['pro_f1', 'pro_f2', 'pro_f3', 'pro_f4'].map(function (k) { return h('li', { text: t(k) }); })),
-        h('p', { class: 'small', text: t('pro_how') }),
-        field(t('pro_code'), textInput('code', '', { dir: 'ltr', placeholder: 'WAFRA-XXXX-YYYY', autocapitalize: 'characters', spellcheck: 'false', maxlength: 20 })),
-        h('p', { class: 'muted small', text: t('pro_device_note') }),
-        h('button', { type: 'submit', class: 'btn primary block', text: t('unlock') }));
-      bindSubmit(proForm, function (f) {
-        var code = val(f, 'code').toUpperCase();
-        if (Core.activatePro) Core.activatePro(state, code);
-        else { if (!Core.validateProCode(code)) throw err('err_pro_code'); state.settings.proCode = code; }
-        return { msg: t('pro_unlocked') };
-      }, false);
-      out.push(proForm);
-    }
-    return out;
-  }
   function exportCSV(thisMonth) {
-    if (!isPro()) { handleErr(err('err_pro_required')); return; }
     try {
       var r = Core.monthRange(month);
       var csv = thisMonth ? Core.toCSV(state, r.from, r.to) : Core.toCSV(state);

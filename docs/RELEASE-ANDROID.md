@@ -76,45 +76,31 @@ Optional local sanity check of an APK on a phone (USB debugging on):
 
 ## 4. App content / Data safety form (what to answer)
 
-Wafra keeps **all data on the device** (SQLite in the app's private storage). There is no server, no account, no analytics, no ads, no third-party SDK that collects data.
+The answers for **Ads ("Contains ads")**, **Advertising ID**, **Data safety**, **Target audience (18+ only, so the
+Families policy does not apply)** and the **Financial features declaration** are kept in ONE place:
+[ADS.md → Store disclosures](ADS.md#store-disclosures-authoritative). Every Play build contains the AdMob SDK, so there is no "no data collected" answer any more. Do not copy the
+table here; fill the forms from that section.
+
+Answers that are not about data collection:
 
 | Question | Answer |
 |---|---|
-| Does your app collect or share any of the required user data types? | **No** |
-| Is all of the user data collected by your app encrypted in transit? | Not applicable (nothing is transmitted) |
-| Do you provide a way for users to request that their data is deleted? | Data never leaves the device; the user deletes it in-app (More → Settings → Reset all) or by uninstalling |
-| Ads | **No ads** |
-| Target audience | 18+ (finance) |
-| Content rating questionnaire | Category "Utility/Productivity", no violence, no user-generated content shared publicly, no gambling → rating "Everyone / 3+" |
-| Financial features declaration | "Budgeting / personal finance management" only; no loans offered, no payments processed |
-| Privacy policy URL | Required even for no-data apps. Host a short page (for example `https://<your-domain>/wafra/privacy.html`) saying: "Wafra stores your data only on your device. We do not collect, transmit, or share any personal data. Files you export are shared only where you choose." |
+| Content rating questionnaire | Category "Utility/Productivity", no violence, no user-generated content shared publicly, no gambling |
+| Privacy policy URL | Required. Host a page (for example `https://<your-domain>/wafra/privacy.html`) with the content listed at the end of [ADS.md → Store disclosures](ADS.md#store-disclosures-authoritative). |
+| `app-ads.txt` | Live on the developer website of the store listing before the first release with ads ([ADS.md](ADS.md)) |
 
 Notes:
 - "Share with partner" exports a JSON file through the Android share sheet. The **user** chooses where it goes (for example WhatsApp); the app itself transmits nothing, so this is not "data sharing" in Play's definition.
 - WhatsApp reminders open a `https://wa.me/...` link in another app; again no data is collected by Wafra.
 - `android:allowBackup="true"` lets Android's own device backup (the user's Google account) include the database. That is user-controlled OS backup, not developer collection.
-
-### Ads (free app, AdMob banner): this changes the answers above
-Wafra now shows one AdMob banner, so the "No" answers in the table above no longer hold for builds with ads. Before
-the first release with ads:
-- **App content → Ads:** "Yes, contains ads".
-- **Advertising ID:** "Yes", purpose Advertising.
-- **Data safety:** device or other IDs (and approximate location) are collected and shared with Google for
-  advertising. Financial info, messages and personal info are still not collected.
-- The full list and the AdMob setup are in [ADS.md](ADS.md).
-- **Release builds:**
-  - Pass `-p:AdMobAndroidAppId=… -p:AdMobAndroidBannerId=…` (CI secrets `ADMOB_ANDROID_APP_ID` and
-    `ADMOB_ANDROID_BANNER_ID`).
-  - If the IDs are missing, the build uses Google's **test** IDs and prints warning `WAFRA_ADS`. Never upload such a
-    build.
-- **Domain:** publish `app-ads.txt` on the developer website set in the store listing.
-- **Privacy policy:** also update it. It must mention the AdMob SDK, the advertising ID, and that no budget data is
-  shared.
+- **Release builds with ads:** pass `-p:WafraPublicRelease=true -p:AdMobAndroidAppId=… -p:AdMobAndroidBannerId=…`
+  (CI secrets `ADMOB_ANDROID_APP_ID` and `ADMOB_ANDROID_BANNER_ID`; CI adds `WafraPublicRelease` on a `v*` tag or a
+  manual `store_release` run). With `WafraPublicRelease` a missing or malformed ID **fails the build** (`WAFRA_ADS`);
+  without it the build silently uses Google's test pair with a warning, and must never be uploaded.
 
 ### v4 changes (notifications, bank SMS)
-- The table above holds for a build **without** Firebase. A build with FCM (`google-services.json` present) must
-  declare **Device or other IDs → collected, not shared, optional, purpose App functionality**. See
-  [NOTIFICATIONS.md](NOTIFICATIONS.md#google-play-data-safety).
+- A build with FCM (`google-services.json` present) adds the FCM-token row of [ADS.md → Store disclosures](ADS.md#store-disclosures-authoritative)
+  (details: [NOTIFICATIONS.md](NOTIFICATIONS.md#google-play-data-safety)).
 - `POST_NOTIFICATIONS` (Android 13+) is declared for reminders. No exact-alarm permission is used.
 - The **default** build is the Play build: it has **no SMS permission** (W30), so the commands in this guide produce
   it unchanged. The direct/sideload APK with automatic bank-SMS capture is built with `-p:WafraSms=true`, which adds

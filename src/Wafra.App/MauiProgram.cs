@@ -58,12 +58,22 @@ public static class MauiProgram
 		ConfigureDeepLinks(builder);
 
 #if ANDROID || IOS
-		// Ads (free app): one AdMob banner (MainPage). Google UMP consent runs automatically at startup and no ad is
-		// requested before UMP allows it (consent check ON). NEVER pass app/financial data to the ads SDK.
-		builder.UseAdMob(automaticallyAskForConsent: true, disableConsentCheck: false);
+		// Ads (free app): one AdMob banner (MainPage). No ad is requested before Google UMP allows it (consent check ON).
+		// W48: MauiAdsPrivacy is the single owner of the consent sequence (UMP on activation, then ATT on iOS), so the
+		// plugin's automatic consent request is off. NEVER pass app/financial data to the ads SDK.
+		builder.UseAdMob(automaticallyAskForConsent: false, disableConsentCheck: false);
 		builder.Services.AddSingleton<AdBannerController>();
 		builder.Services.AddSingleton<MauiAdsPrivacy>();
 		builder.Services.AddSingleton<IAdsPrivacy>(sp => sp.GetRequiredService<MauiAdsPrivacy>());
+		builder.ConfigureLifecycleEvents(events =>
+		{
+			static void Activated() => IPlatformApplication.Current?.Services.GetService<MauiAdsPrivacy>()?.OnAppActivated();
+#if ANDROID
+			events.AddAndroid(android => android.OnResume(_ => Activated()));
+#else
+			events.AddiOS(ios => ios.OnActivated(_ => Activated()).SceneOnActivated(_ => Activated()));
+#endif
+		});
 #endif
 
 		builder.Services.AddMauiBlazorWebView();
