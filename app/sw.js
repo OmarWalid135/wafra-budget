@@ -10,7 +10,7 @@
 'use strict';
 
 var CACHE_PREFIX = 'wafra-';
-var CACHE_VERSION = CACHE_PREFIX + 'v4';
+var CACHE_VERSION = CACHE_PREFIX + 'v5';
 
 var PRECACHE = [
   './',

@@ -19,11 +19,10 @@
  *   err_loan              invalid installment loan (name, monthlyPayment, totalMonths, startDate)
  *   err_expr              calculator expression could not be evaluated (syntax, ÷0)
  *   err_backup            importJSON()/mergeHousehold() payload invalid; state is left untouched
- *   err_tombstone_conflict importJSON() of a native (.NET) file whose deletion (tombstone) would remove a record that
- *                         other data on this device still uses (e.g. a wallet with transactions); state is left untouched
- *   err_merge_version     mergeHousehold() of a file from the .NET app (it carries a hashSchema / envelope version 3):
- *                         the two apps resolve equal-version conflicts differently, so they must not merge; restore is fine
- *   err_currency          backup/household file uses another currency than this device (both have data)
+ *   err_native_backup     importJSON()/mergeHousehold() of a file written by the Wafra app (.NET, "native"): envelope
+ *                         version >= 3, a hashSchema, or records carrying updatedAt/deviceId/deleted. This prototype does
+ *                         not implement native sync semantics (tombstones, LWW versions), so it refuses them; state untouched
+ *   err_currency          backup/household file uses another currency and this device already has financial data
  *
  * TODAY BRIEFING titleKeys (also i18n keys; params documented at todayBriefing()):
  *   brief_safe, brief_bill_today, brief_bill_tomorrow, brief_bill_soon,
@@ -62,14 +61,12 @@
 
   var ERROR_CODES = ['err_amount', 'err_type', 'err_category', 'err_date', 'err_not_found', 'err_recurring',
     'err_goal', 'err_withdraw_exceeds', 'err_wallet', 'err_member', 'err_debt', 'err_overpay', 'err_asset',
-    'err_loan', 'err_expr', 'err_backup', 'err_currency', 'err_merge_version', 'err_tombstone_conflict'];
+    'err_loan', 'err_expr', 'err_backup', 'err_currency', 'err_native_backup'];
   var BRIEFING_KEYS = ['brief_safe', 'brief_bill_today', 'brief_bill_tomorrow', 'brief_bill_soon',
     'brief_debt_lent_overdue', 'brief_debt_lent_due', 'brief_debt_borrowed_overdue', 'brief_debt_borrowed_due',
     'brief_budget_over', 'brief_budget_near', 'brief_goal_behind', 'brief_posted'];
 
   var STATE_VERSION = 2;
-  /** Backup envelope versions this reader restores: 1–2 (this prototype) and 3 (.NET app, W56: carries hashSchema). */
-  var ENVELOPE_VERSION = 3;
   var MAX_AMOUNT = 1e9;
   var MAX_TEXT = 200;
   var THREE_DP = { JOD: 1, KWD: 1, BHD: 1, OMR: 1 };
@@ -1194,26 +1191,15 @@
   function readPayload(state, json) {
     var data = json;
     if (typeof json === 'string') { try { data = JSON.parse(json.replace(/^﻿/, '')); } catch (e) { fail('err_backup', 'json'); } }
-    if (!data || typeof data !== 'object' || data.app !== 'wafra' || !isNum(data.version) || data.version < 1 || data.version > ENVELOPE_VERSION
+    if (!data || typeof data !== 'object' || Array.isArray(data) || data.app !== 'wafra') fail('err_backup', 'envelope');
+    if (isNativeBackup(data)) fail('err_native_backup');
+    if (!isNum(data.version) || data.version < 1 || data.version > STATE_VERSION
       || !data.state || typeof data.state !== 'object' || Array.isArray(data.state)) fail('err_backup', 'envelope');
     var src = clone(data.state);
     if (src.settings != null && (typeof src.settings !== 'object' || Array.isArray(src.settings))) fail('err_backup', 'settings');
     COLLECTIONS.forEach(function (k) { if (src[k] != null && !Array.isArray(src[k])) fail('err_backup', k); });
     var s = src.settings || {};
     if (s.members != null && !Array.isArray(s.members)) fail('err_backup', 'members');
-    // W59: native (.NET) exports carry tombstones ({deleted: true}) in every collection and in settings.members. They are
-    // never imported as live records; their ids are applied as deletions after the merge (applyTombstones).
-    var tombs = { members: [] };
-    var splitTombs = function (list, key) {
-      return list.filter(function (item, i) {
-        if (!item || typeof item !== 'object' || item.deleted !== true) return true;
-        if (!isStr(item.id) || !item.id) fail('err_backup', key + '[' + i + ']');
-        tombs[key].push(item.id);
-        return false;
-      });
-    };
-    COLLECTIONS.forEach(function (k) { tombs[k] = []; if (Array.isArray(src[k])) src[k] = splitTombs(src[k], k); });
-    if (Array.isArray(s.members)) s.members = splitTombs(s.members, 'members');
     (s.members || []).forEach(function (m, i) { if (!m || !isStr(m.id) || !m.id || !isStr(m.name)) fail('err_backup', 'members[' + i + ']'); });
     if (s.currency != null && !isStr(s.currency)) fail('err_backup', 'currency');
     // fill v1 → v2 fields without injecting default records, then validate every record
@@ -1228,9 +1214,6 @@
         seen[k][item.id] = 1;
       });
     });
-    // a record cannot be both live and deleted in one file
-    COLLECTIONS.forEach(function (k) { tombs[k].forEach(function (id) { if (seen[k][id]) fail('err_backup', k + ' ' + id + ' live and deleted'); }); });
-    tombs.members.forEach(function (id) { if (findById(src.settings.members, id)) fail('err_backup', 'members ' + id + ' live and deleted'); });
     // referential integrity against incoming ∪ local
     var has = function (k, id) { return !!seen[k][id] || !!findById(state[k] || [], id); };
     src.tx.forEach(function (t, i) {
@@ -1240,58 +1223,48 @@
     src.goalTx.forEach(function (t, i) { if (!has('goals', t.goalId)) fail('err_backup', 'goalTx[' + i + ']'); });
     src.debtPayments.forEach(function (p, i) { if (!has('debts', p.debtId)) fail('err_backup', 'debtPayments[' + i + ']'); });
     var srcCur = (s.currency || 'JOD').toUpperCase();
-    if (srcCur !== cur(state).toUpperCase() && state.tx.length && src.tx.length) fail('err_currency');
-    return { src: src, srcSettings: s, srcCur: srcCur, envelope: data.version, hashSchema: data.hashSchema, tombstones: tombs };
+    // W61: same rule as the native Core (CanChangeCurrency): another currency is adopted only by a financially empty
+    // destination; otherwise the file is refused, whatever it contains (wallets alone carry opening balances).
+    var adopt = false;
+    if (srcCur !== cur(state).toUpperCase()) {
+      if (CURRENCIES.indexOf(srcCur) < 0 || !financiallyEmpty(state)) fail('err_currency');
+      adopt = true;
+    }
+    return { src: src, srcSettings: s, srcCur: srcCur, adoptCurrency: adopt };
   }
-  /** Which live records may point at a record of each collection. A tombstone may not remove a record that is still used. */
-  var TOMBSTONE_REFS = {
-    wallets: [['tx', 'walletId'], ['tx', 'toWalletId'], ['recurring', 'walletId'], ['goals', 'walletId'], ['goalTx', 'walletId'],
-      ['debts', 'walletId'], ['debtPayments', 'walletId'], ['loans', 'walletId']],
-    categories: [['tx', 'catId'], ['recurring', 'catId'], ['loans', 'catId']],
-    goals: [['goalTx', 'goalId'], ['recurring', 'goalId']],
-    debts: [['debtPayments', 'debtId']],
-    recurring: [['loans', 'recurringId']],
-    loans: [['recurring', 'loanId']]
-  };
+  /** Native-only metadata on records: the .NET app's sync fields. This prototype never writes them. */
+  var NATIVE_RECORD_KEYS = ['updatedAt', 'deviceId', 'deleted'];
   /**
-   * W59: apply the payload's tombstones to the merged draft: a local record whose id the file marks deleted is removed (this
-   * prototype deletes by removal; it has no deleted flag). If a removed record is still referenced by a surviving record
-   * (e.g. a deleted wallet that still has transactions here), the whole file is refused: err_tombstone_conflict.
+   * W60-W62: a file written by the Wafra app (.NET) rather than this prototype: envelope version >= 3, a hashSchema, a
+   * settings.deviceId, or any record (in any collection, or settings.members) carrying updatedAt / deviceId / deleted.
+   * The prototype does not emulate native tombstones or LWW versions, so such files are refused before anything changes.
    */
-  function applyTombstones(draft, tombs) {
-    var removed = 0, gone = {};
-    COLLECTIONS.forEach(function (k) {
-      gone[k] = {};
-      tombs[k].forEach(function (id) {
-        var i = indexById(draft[k], id);
-        if (i >= 0) { draft[k].splice(i, 1); gone[k][id] = 1; removed++; }
+  function isNativeBackup(data) {
+    if (isNum(data.version) && data.version >= 3) return true;
+    if ('hashSchema' in data) return true;
+    var st = data.state;
+    if (!st || typeof st !== 'object' || Array.isArray(st)) return false;
+    var lists = Object.keys(st).filter(function (k) { return Array.isArray(st[k]); }).map(function (k) { return st[k]; });
+    var se = st.settings;
+    if (se && typeof se === 'object' && !Array.isArray(se)) {
+      if ('deviceId' in se) return true;
+      if (Array.isArray(se.members)) lists.push(se.members);
+    }
+    return lists.some(function (list) {
+      return list.some(function (r) {
+        return r && typeof r === 'object' && !Array.isArray(r) && NATIVE_RECORD_KEYS.some(function (k) { return k in r; });
       });
     });
-    Object.keys(TOMBSTONE_REFS).forEach(function (k) {
-      if (!Object.keys(gone[k]).length) return;
-      TOMBSTONE_REFS[k].forEach(function (ref) {
-        draft[ref[0]].forEach(function (x) { if (x[ref[1]] && gone[k][x[ref[1]]]) fail('err_tombstone_conflict', ref[0] + '.' + ref[1] + ' -> ' + k); });
-      });
-    });
-    var ls = draft.settings;
-    tombs.members.forEach(function (id) {
-      var i = indexById(ls.members, id);
-      if (i < 0) return;
-      var used = id === ls.currentMemberId || ls.members.length === 1
-        || draft.tx.some(function (t) { return t.memberId === id; }) || draft.recurring.some(function (r) { return r.memberId === id; });
-      if (used) fail('err_tombstone_conflict', 'members -> ' + id);
-      ls.members.splice(i, 1); removed++;
-    });
-    return removed;
   }
-  /** Merge into a draft, apply tombstones, and commit only if everything succeeded (the state is untouched on any error). */
-  function applyPayload(state, p, opts) {
-    var draft = clone(state);
-    var res = mergeInto(draft, p, opts);
-    res.removed = applyTombstones(draft, p.tombstones);
-    Object.keys(state).forEach(function (k) { if (!(k in draft)) delete state[k]; });
-    Object.keys(draft).forEach(function (k) { state[k] = draft[k]; });
-    return res;
+  /** Native Core CanChangeCurrency: no records with money and no amounts set anywhere. */
+  function financiallyEmpty(state) {
+    var none = function (k) { return !(state[k] || []).length; };
+    var gp = (state.settings && state.settings.goldPrices) || {};
+    return none('tx') && none('recurring') && none('goals') && none('goalTx') && none('debts') && none('debtPayments')
+      && none('loans') && none('assets')
+      && (state.wallets || []).every(function (w) { return !Number(w.openingBalance); })
+      && (state.categories || []).every(function (c) { return !Number(c.budget); })
+      && !Number(gp[24]) && !Number(gp[21]) && !Number(gp[18]);
   }
   function mergeInto(state, p, opts) {
     var res = { added: 0, updated: 0 };
@@ -1314,28 +1287,19 @@
       Object.keys(KARATS).forEach(function (k) { gp[k] = isNum(Number(s.goldPrices[k])) ? Number(s.goldPrices[k]) : 0; });
       ls.goldPrices = gp; ls.goldPricesUpdated = s.goldPricesUpdated;
     }
-    if (CURRENCIES.indexOf(p.srcCur) >= 0 && p.srcCur !== cur(state) && !state.tx.some(function (t) { return !p.src.tx.some(function (x) { return x.id === t.id; }); })) {
-      ls.currency = p.srcCur;
-    }
+    if (p.adoptCurrency) ls.currency = p.srcCur;
     return res;
   }
   /**
-   * Restore a backup (JSON string or object; envelope v1–v2 from this prototype, v3 from the .NET app). The WHOLE payload
-   * is validated first (shapes, types, references); any problem → err_backup and state is untouched. Then merges by id
-   * (incoming copy wins, except recurring rules keep the furthest nextDate). Native tombstones ({deleted: true}) are never
-   * imported; they remove the matching local record, or refuse the whole file (err_tombstone_conflict) if that record is
-   * still used here. Settings: members merged, newer gold prices adopted, currency adopted when this device has no other
-   * data. Returns {added, updated, removed}.
+   * Restore a backup made by THIS PROTOTYPE (JSON string or object, envelope v1 or v2). A file from the Wafra app (.NET) is
+   * refused with err_native_backup (see isNativeBackup). The WHOLE payload is validated first (shapes, types, references);
+   * any problem → err_backup and state is untouched. Then merges by id (incoming copy wins, except recurring rules keep the
+   * furthest nextDate). Settings: members merged, newer gold prices adopted. Another currency is adopted only when this
+   * device is financially empty, otherwise err_currency. Returns {added, updated}.
    */
-  function importJSON(state, json) { return applyPayload(state, readPayload(state, json), { household: false }); }
+  function importJSON(state, json) { return mergeInto(state, readPayload(state, json), { household: false }); }
   /** Household sync: same validation + merge as importJSON. Idempotent. */
-  function mergeHousehold(state, json) {
-    var p = readPayload(state, json);
-    // W56: .NET exports (envelope 3, hashSchema) break equal-version ties by content hash; this prototype does not, so a
-    // household merge with them could silently disagree on money. Restore (importJSON) of such a file is fine.
-    if (p.envelope > STATE_VERSION || p.hashSchema != null) fail('err_merge_version');
-    return applyPayload(state, p, { household: true });
-  }
+  function mergeHousehold(state, json) { return mergeInto(state, readPayload(state, json), { household: true }); }
 
   // ================================================================ csv
   function csvCell(v) {

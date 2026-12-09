@@ -1,0 +1,447 @@
+{
+  "app": "wafra",
+  "version": 3,
+  "exported": "2026-12-08T09:00:00.004Z",
+  "hashSchema": 2,
+  "state": {
+    "version": 2,
+    "settings": {
+      "lang": "en",
+      "currency": "USD",
+      "onboarded": true,
+      "members": [
+        {
+          "name": "Me",
+          "id": "m_me",
+          "updatedAt": "0001-01-01T00:00:00+00:00",
+          "deviceId": "",
+          "deleted": false
+        }
+      ],
+      "currentMemberId": "m_me",
+      "goldPrices": {
+        "24": 0,
+        "21": 0,
+        "18": 0
+      },
+      "openOnKeypad": true,
+      "smsCaptureEnabled": false,
+      "deviceId": "dev-fixture",
+      "setupProgress": [],
+      "tourDone": false,
+      "checklistDismissed": false,
+      "notifications": {
+        "enabled": true,
+        "bills": true,
+        "debts": true,
+        "budget": true,
+        "goals": true,
+        "dailyNudge": true,
+        "income": true,
+        "captures": true,
+        "reminderTime": "09:00",
+        "quietStart": "22:30",
+        "quietEnd": "07:30",
+        "entryReminders": [
+          {
+            "id": "er_evening",
+            "time": "21:00",
+            "days": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "enabled": true
+          }
+        ]
+      }
+    },
+    "categories": [
+      {
+        "type": "expense",
+        "name": {
+          "en": "Food",
+          "ar": "طعام"
+        },
+        "icon": "\uD83C\uDF54",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_food",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Fast food",
+          "ar": "وجبات سريعة"
+        },
+        "icon": "\uD83C\uDF5F",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_fastfood",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Coffee",
+          "ar": "قهوة"
+        },
+        "icon": "☕",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_coffee",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Groceries",
+          "ar": "البقالة"
+        },
+        "icon": "\uD83D\uDED2",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_groceries",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Transport",
+          "ar": "مواصلات"
+        },
+        "icon": "\uD83D\uDE97",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_transport",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Bills",
+          "ar": "فواتير"
+        },
+        "icon": "\uD83D\uDCA1",
+        "budget": 0,
+        "kind": "monthly",
+        "archived": false,
+        "id": "cat_bills",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Rent",
+          "ar": "إيجار"
+        },
+        "icon": "\uD83C\uDFE0",
+        "budget": 0,
+        "kind": "monthly",
+        "archived": false,
+        "id": "cat_rent",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Loan installment",
+          "ar": "قسط القرض"
+        },
+        "icon": "\uD83C\uDFE6",
+        "budget": 0,
+        "kind": "monthly",
+        "archived": false,
+        "id": "cat_loan",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Subscriptions",
+          "ar": "اشتراكات"
+        },
+        "icon": "\uD83D\uDCFA",
+        "budget": 0,
+        "kind": "monthly",
+        "archived": false,
+        "id": "cat_subs",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Shopping",
+          "ar": "تسوّق"
+        },
+        "icon": "\uD83D\uDECD️",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_shopping",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Health",
+          "ar": "صحة"
+        },
+        "icon": "\uD83D\uDC8A",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_health",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Family",
+          "ar": "العائلة"
+        },
+        "icon": "\uD83D\uDC68‍\uD83D\uDC69‍\uD83D\uDC67",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_family",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Entertainment",
+          "ar": "ترفيه"
+        },
+        "icon": "\uD83C\uDF89",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_entertainment",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "expense",
+        "name": {
+          "en": "Other",
+          "ar": "أخرى"
+        },
+        "icon": "\uD83D\uDCE6",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_other",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "income",
+        "name": {
+          "en": "Salary",
+          "ar": "الراتب"
+        },
+        "icon": "\uD83D\uDCBC",
+        "budget": 0,
+        "kind": "monthly",
+        "archived": false,
+        "id": "cat_salary",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "income",
+        "name": {
+          "en": "Side income",
+          "ar": "دخل إضافي"
+        },
+        "icon": "\uD83D\uDCB5",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_side",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "income",
+        "name": {
+          "en": "Gift",
+          "ar": "هدية"
+        },
+        "icon": "\uD83C\uDF81",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_gift",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "income",
+        "name": {
+          "en": "Freelance",
+          "ar": "عمل حر"
+        },
+        "icon": "\uD83D\uDCBB",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_freelance",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "income",
+        "name": {
+          "en": "Rental income",
+          "ar": "إيجار عقار"
+        },
+        "icon": "\uD83C\uDFD8️",
+        "budget": 0,
+        "kind": "monthly",
+        "archived": false,
+        "id": "cat_rental",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "income",
+        "name": {
+          "en": "Business",
+          "ar": "تجارة/مشروع"
+        },
+        "icon": "\uD83C\uDFEA",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_business",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "income",
+        "name": {
+          "en": "Allowance",
+          "ar": "مصروف/إعانة"
+        },
+        "icon": "\uD83E\uDD32",
+        "budget": 0,
+        "kind": "monthly",
+        "archived": false,
+        "id": "cat_allowance",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "type": "income",
+        "name": {
+          "en": "Other income",
+          "ar": "دخل آخر"
+        },
+        "icon": "\uD83D\uDCB0",
+        "budget": 0,
+        "kind": "daily",
+        "archived": false,
+        "id": "cat_other_income",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      }
+    ],
+    "wallets": [
+      {
+        "name": "Cash",
+        "kind": "cash",
+        "openingBalance": 0,
+        "icon": "\uD83D\uDCB5",
+        "archived": false,
+        "id": "w_cash",
+        "updatedAt": "0001-01-01T00:00:00+00:00",
+        "deviceId": "",
+        "deleted": false
+      },
+      {
+        "name": "Bank",
+        "kind": "bank",
+        "openingBalance": 100,
+        "icon": "\uD83C\uDFE6",
+        "archived": false,
+        "id": "w_bank",
+        "updatedAt": "2026-12-08T09:00:00+00:00",
+        "deviceId": "dev-fixture",
+        "deleted": false
+      }
+    ],
+    "tx": [
+      {
+        "type": "expense",
+        "amount": 5,
+        "catId": "cat_food",
+        "walletId": "w_bank",
+        "memberId": "m_me",
+        "note": "",
+        "date": "2026-12-06",
+        "created": "2026-12-08T09:00:00.001Z",
+        "source": "manual",
+        "id": "fx_tx_usd_deleted",
+        "updatedAt": "2026-12-08T09:00:00.003+00:00",
+        "deviceId": "dev-fixture",
+        "deleted": true
+      }
+    ],
+    "recurring": [],
+    "goals": [],
+    "goalTx": [],
+    "debts": [],
+    "debtPayments": [],
+    "loans": [],
+    "assets": [],
+    "smsSenders": [],
+    "pendingCaptures": [],
+    "captureRules": []
+  }
+}
