@@ -109,3 +109,25 @@ Members are stored in `settings.members`, and every transaction has a `memberId`
 Normalized per-entity tables (needed for per-record last-write-wins sync) are a v4 item; the `version` column/field
 lets that migration recognise this layout.
 
+## 9. Merge format versioning (`hashSchema`, W56)
+
+Household merge is last-writer-wins on `(updatedAt, deviceId)`. When both are equal but the content differs, the higher `WafraService.ContentHash` wins (W45). That hash is computed over `WafraService.ContentCanonicalJson`. Two builds with different canonical forms can therefore pick different winners for the same pair of records (review 10: 380 on one phone, 390 on the other), and the households would silently disagree on money.
+
+- **Constant.** `WafraService.HashSchemaVersion` (currently **2**) names the canonical form.
+- **Every export carries it.** Backups and household files both write `"hashSchema": 2` at the envelope root, next to `app`, `version` and `exported`.
+- **Household merge requires the same schema.** `MergeHousehold` refuses a payload whose `hashSchema` is missing or different, with `err_merge_version` ("Your partner's Wafra is a different version. Update the app on both phones, then share again."). Nothing is merged or re-stamped.
+- **Restore accepts any schema.** `ImportJson` doesn't use the content tie-break: an equal stamp takes the backup's copy. This includes JS-prototype backups, which have no `hashSchema`.
+- **RULE.** Any change to `ContentCanonicalJson`, or to what it hashes, **must bump `HashSchemaVersion`**. That includes:
+  - canonicalization rules;
+  - which properties are hashed;
+  - number and string formatting;
+  - the round-trip normalization;
+  - a v1 property's type or initializer.
+
+  Enforcement:
+  - `Review8Tests.ContentHash_IsPinnedToALiteralValue` pins the canonical text and SHA-256 of a sample record and asserts they belong to `HashSchemaVersion == 2`. Changing the canonical form fails that test until both literals are re-pinned and the schema is bumped together.
+  - `Review9Tests.HashSchemaV1_PropertyListIsPinned` enforces the forward-compatibility rule: a new property must be absent from a fresh record's JSON.
+- **History.**
+  - Schema 1: review-7/8 builds; never shipped.
+  - Schema 2: W54. Only null is omitted, and records are round-trip normalized.
+- **Rollout.** Both phones must run builds with the same `HashSchemaVersion` to share. A schema bump therefore needs both partners to update, which the error message says.

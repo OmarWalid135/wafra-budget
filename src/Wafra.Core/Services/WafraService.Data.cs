@@ -26,7 +26,7 @@ public sealed partial class WafraService
             s.Assets.RemoveAll(x => x.Deleted);
             s.SmsSenders.RemoveAll(x => x.Deleted); s.PendingCaptures.RemoveAll(x => x.Deleted); s.CaptureRules.RemoveAll(x => x.Deleted);
         }
-        return WafraJson.SerializeBackup(new WafraBackup { App = "wafra", Version = StateVersion, Exported = NowStamp(), State = s });
+        return WafraJson.SerializeBackup(new WafraBackup { App = "wafra", Version = StateVersion, Exported = NowStamp(), HashSchema = HashSchemaVersion, State = s });
     }
 
     private sealed class Payload
@@ -38,6 +38,8 @@ public sealed partial class WafraService
         public required bool HasGoldPrices;
         public required GoldPrices GoldPrices;
         public required DateOnly? GoldPricesUpdated;
+        /// <summary>The payload's root "hashSchema" (null when missing or not an integer).</summary>
+        public required int? HashSchema;
     }
 
     /// <summary>Max installments a rule/loan may still have (keeps monthly × count far inside long minor units).</summary>
@@ -170,6 +172,7 @@ public sealed partial class WafraService
             {
                 Src = src, Members = members.ToList(), SrcCur = srcCur, AdoptCurrency = adopt,
                 HasGoldPrices = hasGold, GoldPrices = gold, GoldPricesUpdated = raw?.GoldPricesUpdated,
+                HashSchema = root.TryGetProperty("hashSchema", out var hs) && hs.ValueKind == JsonValueKind.Number && hs.TryGetInt32(out var hsv) ? hsv : null,
             };
             var hadMembers = members.Count > 0;
             foreach (var (k, list) in new (string, System.Collections.IList?)[] { ("categories", src.Categories), ("wallets", src.Wallets),
@@ -345,6 +348,16 @@ public sealed partial class WafraService
     /// </list>
     /// Enum names are pinned with JsonStringEnumMemberName, dates are invariant 'yyyy-MM-dd'. Pinned by a literal-hash test.
     /// </summary>
+    /// <summary>
+    /// W56: version of the merge format = of <see cref="ContentCanonicalJson"/>. Written as "hashSchema" into every export
+    /// (backup and household file); household merge refuses any other value (err_merge_version), because builds with different
+    /// canonical forms can pick different winners for equal-version records and silently disagree on money.
+    /// RULE: any change to ContentCanonicalJson (or to what it hashes) MUST bump this constant AND re-pin the literal hash in
+    /// Review8Tests (which asserts the pinned hash belongs to this schema). History: 1 = review-7/8 builds (unshipped),
+    /// 2 = W54 (only null omitted, round-trip normalized).
+    /// </summary>
+    public const int HashSchemaVersion = 2;
+
     public static string ContentHash(SyncEntity e) =>
         Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(ContentCanonicalJson(e))));
 
@@ -483,6 +496,10 @@ public sealed partial class WafraService
     private ImportResult MergeChecked(WafraState state, string json, bool household)
     {
         var p = ReadPayload(state, json);
+        // W56: household merge uses the content tie-break, so both sides must canonicalize identically. Restore does not
+        // (an equal stamp takes the backup's copy), so any schema may be restored.
+        if (household && p.HashSchema != HashSchemaVersion)
+            throw Fail(ErrorCodes.MergeVersion, p.HashSchema is int h ? $"hashSchema {h}, expected {HashSchemaVersion}" : "hashSchema missing");
         var draft = WafraJson.Clone(state);
         var res = MergeInto(draft, p, household);
         ReconcileVariableConfirmations(draft); // W40/W43: one live confirmation per (variable rule, occurrence), deterministic version

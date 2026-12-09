@@ -353,9 +353,10 @@ public sealed class WriteTools(LedgerStore ledger)
         }
         else if (e.UpdatedAt.UtcTicks != known.Version || !string.Equals(e.DeviceId ?? "", known.Device, StringComparison.Ordinal))
             yield return $"{r.Kind} {r.Id} was edited after the MCP wrote it (last change {IsoDate.Stamp(e.UpdatedAt)} by device {Dev(e)})";
-        else if (known.Hash is null)
+        else if (known.Hash is null || known.HashSchema != LedgerStore.CurrentHashSchema)
         {
-            // W52: recorded before content hashes (Core's LWW third key since W45): same id/ticks/device can still carry other content
+            // W52/W55: no hash, or a hash from another ContentHash schema (never comparable across algorithms): same id/ticks/device
+            // can still carry other content, so prove it untouched by the rebuild comparison, which is hash-independent
             foreach (var c in LegacyConflicts(s, entry, r, e, known, known.Device, PredatesHash)) yield return c;
         }
         else if (!string.Equals(WafraService.ContentHash(e), known.Hash, StringComparison.Ordinal))
@@ -387,7 +388,7 @@ public sealed class WriteTools(LedgerStore ledger)
     // ---------------------------------------------------------------- W21 (review 5): versions recorded before device tracking
 
     private const string Predates = "predates device tracking (written by an earlier Wafra.Mcp version); reverse it by hand in the app";
-    private const string PredatesHash = "predates content-hash tracking (written by an earlier Wafra.Mcp version) and can't be proven unchanged; reverse it by hand in the app";
+    private const string PredatesHash = "predates the current content-hash tracking (written by an earlier Wafra.Mcp version) and can't be proven unchanged; reverse it by hand in the app";
 
     /// <summary>
     /// A version recorded without a device (pre-review-3 journal) can't rule out an equal-timestamp edit by another device, so automatic

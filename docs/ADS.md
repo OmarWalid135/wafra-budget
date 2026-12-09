@@ -52,12 +52,11 @@ choices. That is disclosed below.
      UK, Switzerland, regulated US states), the consent message is shown before any ad request. A failed request is
      retried on the next activation. Settings → Privacy & ads is serialized with it: it waits for the startup flow to
      finish before opening the privacy options form, and each form dismissal is attributed to the flow that opened it.
-     Settings owns the gate until its native form actually ends (its own dismissal or error event), even if the
-     Settings call stops waiting after 10 minutes; meanwhile startup cannot start and no second form opens. If the
-     plugin never reports, a later activation releases the gate only when no form can still be on screen (iOS: nothing
-     presented over the key window's root view controller; Android: the activity that showed the form dialog is gone,
-     finishing or no longer current). When that cannot be proven, the gate stays held. A process restart starts with a
-     free gate.
+     Settings owns the gate until its native form actually ends (its own dismissal or error event) or the app process
+     restarts, even if the Settings call stops waiting after 10 minutes. There is deliberately no heuristic release.
+     While the gate is held, startup consent does not run (ad eligibility keeps its last known state: the banner slot
+     and any running banner are unchanged) and pressing Settings → Privacy & ads again is a silent no-op; the next
+     activation after the form ends resumes the normal flow.
   2. No ad is requested until UMP reports that ads may be requested (consent check ON).
   3. After that, the Google SDK applies the user's choices through the TCF/GPP signals: if personalization was
      declined, only limited/non-personalized ads are served.

@@ -121,8 +121,10 @@ public class BackupTests : TestBase
         var again = Core.ImportJson(dst, Fixture);
         Assert.Equal(0, again.Added);
         Assert.Equal(167, dst.Tx.Count);
-        // and household-merge of a JS file is also accepted and idempotent
-        Assert.Equal(0, Core.MergeHousehold(dst, Fixture).Added);
+        // W56: a JS-prototype file has no hashSchema, so household merge refuses it (restore above is fine), state untouched
+        var before = Snap(dst);
+        Assert.Equal(ErrorCodes.MergeVersion, Assert.Throws<DomainException>(() => Core.MergeHousehold(dst, Fixture)).Code);
+        Assert.Equal(before, Snap(dst));
     }
 
     [Fact]

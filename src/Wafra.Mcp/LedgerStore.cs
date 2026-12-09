@@ -48,6 +48,9 @@ public sealed class JournalRecord
     /// <summary>W52: WafraService.ContentHash of the record after the write (Core's third LWW key since W45). null in entries
     /// written before review 8.</summary>
     public string? Hash { get; set; }
+    /// <summary>W55: hash schema <see cref="Hash"/> was computed with (Core's HashSchemaVersion). null in entries written before
+    /// review 10 — including ones that carry a hash from an older algorithm — so their hash is never compared.</summary>
+    public int? HashSchema { get; set; }
 }
 
 /// <summary>W36: compact record of an accepted requestId (kept much longer than full journal entries).</summary>
@@ -422,8 +425,11 @@ public sealed class LedgerStore
     private static JournalRecord Rec(WafraState s, string kind, string id)
     {
         var e = Entity(s, kind, id);
-        return new() { Kind = kind, Id = id, Version = e?.UpdatedAt.UtcTicks ?? 0, Device = e?.DeviceId ?? "", Hash = e is null ? null : StoredHash(e) };
+        return new() { Kind = kind, Id = id, Version = e?.UpdatedAt.UtcTicks ?? 0, Device = e?.DeviceId ?? "", Hash = e is null ? null : StoredHash(e), HashSchema = e is null ? null : CurrentHashSchema };
     }
+
+    /// <summary>W55: schema of WafraService.ContentHash this build computes. = Core's WafraService.HashSchemaVersion.</summary>
+    public const int CurrentHashSchema = WafraService.HashSchemaVersion;
 
     /// <summary>ContentHash of the record as it will be stored and re-read (round-tripped through the ledger's JSON contract).</summary>
     public static string StoredHash(SyncEntity e)

@@ -309,3 +309,33 @@ Test: `Review8Tests.Restore_EqualStampAlwaysTakesTheBackupCopy_HouseholdUsesTheC
 | Non-nullable bools (Deleted, Archived, Closed, Active = true default, SmsSender.Enabled = true default, Recurring.Variable) | n/a | absent ≡ default after a round trip | no |
 
 **Rule for future builds.** Any new field with a meaningful null must stay nullable with a null default. Its non-null values, including 0, false and "", are always hashed.
+
+## Review 10: ChatGPT re-review, commit 477a8cf (2026-12-09)
+
+**Verdicts on earlier findings:**
+
+| ID | Verdict |
+|---|---|
+| W54 | Fixed |
+| W48 | Partial at 477a8cf; Fixed (review-10), see the row below |
+
+**New findings:**
+
+| ID | Sev | Owner | Finding | Fix direction | Status |
+|---|---|---|---|---|---|
+| W48 | medium | Host | Orphan-release heuristic could free the consent gate while the privacy-options form was still open (Android activity alive; iOS key-window/root check) | Remove the heuristic: gate held until the form's own terminal callback or a process restart; no deadlocks | Fixed (review-10): ReleaseOrphanedOptionsGate and its presence checks removed. The Settings gate is released only from the form's own dismissal or error event, or at once if ShowPrivacyOptionsForm throws; a restart starts with a free gate. The 10-minute caller timeout only ends the await. While Settings holds the gate, startup consent waits for the next activation, ad eligibility keeps its last state, and a second press returns at once. Settings waits at most 5 minutes for a running startup flow. Android and iOS compile 0/0; Host 8/8; no device run |
+| W55 | medium | MCP | f7a8885 journal hashes carry no schema and use the old algorithm, so undo falsely refused untouched pre-upgrade writes | Store the hash schema; compare hashes only for the current schema, otherwise rebuild | Fixed (review-10): every new journal version stores HashSchema (= WafraService.HashSchemaVersion, 2) next to Hash. Undo compares the hash only when the stored schema is current; no hash, no schema or another schema go through the rebuild-and-compare-every-field path. Tests: W55_NewEntriesRecordTheCurrentHashSchema, W55_OldAlgorithmHashWithoutSchema_UntouchedRecord_UndoWorks, W55_OldAlgorithmHashWithoutSchema_EditedRecord_IsRefusedNamingTheField, W55_DifferentHashSchema_GoesThroughTheRebuild. MCP 63/63 |
+| W56 | high | Core | Mixed-build household merges can disagree on money: the content-hash tie-break changed between f7a8885 and 477a8cf, so for the same equal-stamp pair one build keeps 380 and the other 390. No build has shipped, so compatibility with f7a8885 isn't needed, but this must never happen silently again | Version the merge format: `hashSchema` in every export, a `HashSchemaVersion` constant in Core; household merge refuses a missing or different schema with a translatable error; restore stays allowed for any schema; document the bump rule and tie the pinned literal hash to the schema | Fixed (review-10). See the notes below |
+
+**W56 fix notes (Core):**
+- **Format.** `WafraService.HashSchemaVersion = 2`. `WafraBackup.HashSchema` is written as `"hashSchema": 2` by every `ExportJson` (backup and household file; `ExportJson` is the only export path).
+- **Merge refusal.** `MergeHousehold` refuses a payload whose `hashSchema` is missing, different or not an integer. The error is the new `ErrorCodes.MergeVersion = "err_merge_version"` (in `ErrorCodes.All`), and the ledger is left untouched.
+- **Error order.** Payload validation still runs first, so a damaged file reports `err_backup`.
+- **Restore unchanged.** `ImportJson` accepts any schema, because an equal stamp takes the backup's copy.
+- **Rule.** Documented in `docs/ARCHITECTURE.md` section 9: any change to `ContentCanonicalJson` must bump `HashSchemaVersion`. `Review8Tests.ContentHash_IsPinnedToALiteralValue` now also asserts `HashSchemaVersion == 2`, with a comment that the pinned canonical text and hash belong to schema 2.
+- **Tests.**
+  - `Review10Tests.W56_EveryExportCarriesTheHashSchema`.
+  - `Review10Tests.W56_OtherOrMissingHashSchema_RefusedForHouseholdMerge_AcceptedForRestore`: the 380/390 equal-stamp fixture. Schema 1, schema 3 and a missing schema are each refused for merge with the state unchanged, and accepted for restore (the backup's 390 wins). The same file with schema 2 merges, and both phones agree on amount and balance.
+  - `DataTests.ImportsJsPrototypeBackup`: a JS-prototype file has no `hashSchema`, so restore still works but household merge is now refused.
+- **Results.** Core 329, MCP 63, JS 261.
+- **UI.** `err_merge_version` added in EN and AR (LocStrings.g.cs); `I18nTests.CoreKeysTranslated` passes.

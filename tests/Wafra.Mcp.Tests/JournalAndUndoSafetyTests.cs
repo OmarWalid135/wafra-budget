@@ -597,8 +597,80 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
         Tamper(s => s.Tx.Single(x => x.Id == id).Amount = 7m);
         var r = w.UndoLastWrite();
         Assert.True(r.IsError);
-        Assert.Contains("predates content-hash tracking", Output.Text(r));
+        Assert.Contains("content-hash tracking", Output.Text(r));
         Assert.Contains("amount", DiffFields(Output.Text(r)));
         Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
+    }
+
+    // ------------------------------------------------------------------ review 10 (W55: hash schema)
+
+    /// <summary>Rewrites the journal like f7a8885 wrote it: a non-null hash computed by the old ContentHash algorithm (here a
+    /// digest that can't match the current one) and no hashSchema.</summary>
+    private void MakeF7a8885StyleJournal()
+    {
+        var root = JsonNode.Parse(File.ReadAllText(_path))!.AsObject();
+        foreach (var e in root[LedgerStore.JournalKey]!["entries"]!.AsArray())
+            foreach (var list in new[] { "records", "touched" })
+                foreach (var rec in e![list]!.AsArray())
+                {
+                    var o = rec!.AsObject();
+                    o.Remove("hashSchema");
+                    if (o["hash"] is not null)
+                        o["hash"] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                            System.Text.Encoding.UTF8.GetBytes("old-algorithm|" + o["hash"]!.GetValue<string>())));
+                }
+        File.WriteAllText(_path, root.ToJsonString());
+    }
+
+    [Fact]
+    public void W55_NewEntriesRecordTheCurrentHashSchema()
+    {
+        var w = new WriteTools(Ledger());
+        Data(w.AddExpense("5", "coffee", note: "schema"));
+        var rec = Ledger(false).LoadAll().Journal.Entries.Last().Records.Single();
+        Assert.NotNull(rec.Hash);
+        Assert.Equal(LedgerStore.CurrentHashSchema, rec.HashSchema);
+        Assert.Contains("\"hashSchema\":" + LedgerStore.CurrentHashSchema, File.ReadAllText(_path).Replace(" ", ""));
+    }
+
+    [Fact]
+    public void W55_OldAlgorithmHashWithoutSchema_UntouchedRecord_UndoWorks()
+    {
+        var w = new WriteTools(Ledger());
+        var id = Data(w.AddExpense("5", "coffee", note: "f7a8885 ok")).GetProperty("created").GetProperty("id").GetString()!;
+        MakeF7a8885StyleJournal();
+        var rec = Ledger(false).LoadAll().Journal.Entries.Last().Records.Single();
+        Assert.Null(rec.HashSchema);
+        Assert.NotEqual(WafraService.ContentHash(WafraService.FindAny(Ledger(false).Load().Tx, id)!), rec.Hash); // would refuse if compared
+        Data(w.UndoLastWrite());
+        Assert.True(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
+    }
+
+    [Fact]
+    public void W55_OldAlgorithmHashWithoutSchema_EditedRecord_IsRefusedNamingTheField()
+    {
+        var w = new WriteTools(Ledger());
+        var id = Data(w.AddExpense("5", "coffee", note: "f7a8885 edited")).GetProperty("created").GetProperty("id").GetString()!;
+        MakeF7a8885StyleJournal();
+        Tamper(s => s.Tx.Single(x => x.Id == id).Note = "changed later");
+        var r = w.UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("content-hash tracking", Output.Text(r));
+        Assert.Contains("note", DiffFields(Output.Text(r)));
+        Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
+    }
+
+    [Fact]
+    public void W55_DifferentHashSchema_GoesThroughTheRebuild()
+    {
+        var w = new WriteTools(Ledger());
+        var id = Data(w.AddExpense("5", "coffee", note: "schema 1")).GetProperty("created").GetProperty("id").GetString()!;
+        var root = JsonNode.Parse(File.ReadAllText(_path))!.AsObject();
+        foreach (var e in root[LedgerStore.JournalKey]!["entries"]!.AsArray())
+            foreach (var rec in e!["records"]!.AsArray().Concat(e["touched"]!.AsArray()))
+            { rec!["hashSchema"] = 1; rec["hash"] = new string('0', 64); }
+        File.WriteAllText(_path, root.ToJsonString());
+        Data(w.UndoLastWrite());
+        Assert.True(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
     }
 }

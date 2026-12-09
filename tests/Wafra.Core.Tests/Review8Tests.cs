@@ -36,6 +36,9 @@ public sealed class Review8Tests : TestBase
     {
         Assert.Equal(PinnedCanonical, WafraService.ContentCanonicalJson(Sample()));
         Assert.Equal(PinnedHash, WafraService.ContentHash(Sample()));
+        // W56: this pinned canonical text and hash belong to hash schema 2. Any change to ContentCanonicalJson must bump
+        // WafraService.HashSchemaVersion (household merge then refuses files of the old schema) AND re-pin both literals here.
+        Assert.Equal(2, WafraService.HashSchemaVersion);
     }
 
     [Theory]

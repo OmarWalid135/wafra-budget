@@ -374,5 +374,8 @@ public sealed class WafraBackup
     public string App { get; set; } = "wafra";
     public int Version { get; set; } = WafraService.StateVersion;
     public string? Exported { get; set; }
+    /// <summary>W56: the ContentHash schema of the exporting build (WafraService.HashSchemaVersion). Household merge refuses a
+    /// payload whose hashSchema is missing or different (err_merge_version); restore accepts any.</summary>
+    public int? HashSchema { get; set; }
     public WafraState? State { get; set; }
 }

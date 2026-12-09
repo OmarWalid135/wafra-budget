@@ -21,10 +21,14 @@ public static class ErrorCodes
         /// <summary>Invalid entry reminder (bad time/days, unknown id) or more than WafraService.MaxEntryReminders.</summary>
         Reminder = "err_reminder",
         /// <summary>Bank SMS capture: unknown/not-pending capture, bad sender, or nothing to remember.</summary>
-        Capture = "err_capture";
+        Capture = "err_capture",
+        /// <summary>W56: household merge with a payload of another ContentHash schema (missing or different hashSchema): the two
+        /// builds could pick different winners for equal-version records. UI text: "Your partner's Wafra is a different version.
+        /// Update the app on both phones, then share again." Restoring a backup is not affected.</summary>
+        MergeVersion = "err_merge_version";
 
     public static readonly IReadOnlyList<string> All = new[] { Amount, Type, Category, Date, NotFound, Recurring, Goal,
-        WithdrawExceeds, Wallet, Member, Debt, Overpay, Asset, Loan, Expr, Backup, Currency, NewerVersion, Reminder, Capture };
+        WithdrawExceeds, Wallet, Member, Debt, Overpay, Asset, Loan, Expr, Backup, Currency, NewerVersion, Reminder, Capture, MergeVersion };
 }
 
 /// <summary>A loaded ledger bound to the store revision it was read at (W31). Revision 0 = no stored state.</summary>
