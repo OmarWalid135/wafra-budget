@@ -511,6 +511,19 @@ eq(snap(target), before, 'state untouched after every rejected import');
 var usd = fresh('en'); usd.settings.currency = 'USD'; Core.addTx(usd, { type: 'expense', amount: 1, catId: 'cat_food', date: '2026-12-01' });
 throwsCode(function () { Core.importJSON(usd, backup); }, 'err_currency', 'currency mismatch rejected');
 
+group('envelope v3 (.NET export, W56)');
+var net = JSON.parse(Core.exportJSON(src)); net.version = 3; net.hashSchema = 2;   // what the .NET app writes
+var rv = fresh('en'); Core.importJSON(rv, JSON.stringify(net));
+ok(src.wallets.every(function (w) { return Core.walletBalance(rv, w.id) === Core.walletBalance(src, w.id); }), 'restore accepts a .NET envelope v3 backup');
+var hv = fresh('en'), hvBefore = snap(hv);
+throwsCode(function () { Core.mergeHousehold(hv, JSON.stringify(net)); }, 'err_merge_version', 'household merge refuses a .NET (hashSchema) file');
+var net2 = JSON.parse(JSON.stringify(net)); net2.version = 2;
+throwsCode(function () { Core.mergeHousehold(hv, net2); }, 'err_merge_version', 'household merge refuses any file carrying a hashSchema');
+eq(snap(hv), hvBefore, 'refused household merge leaves state untouched');
+var fut = JSON.parse(JSON.stringify(net)); fut.version = 4;
+throwsCode(function () { Core.importJSON(fresh('en'), fut); }, 'err_backup', 'future envelope (4) still rejected');
+ok(Core.ERROR_CODES.indexOf('err_merge_version') >= 0, 'err_merge_version is a documented error code');
+
 group('import v1 backup');
 var tv = fresh('en');
 Core.importJSON(tv, { app: 'wafra', version: 1, exported: '2026-11-30T10:00:00.000Z', state: v1 });

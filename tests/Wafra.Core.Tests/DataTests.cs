@@ -19,7 +19,7 @@ public class BackupTests : TestBase
     {
         var (src, backup) = Demo();
         var parsed = JsonNode.Parse(backup)!;
-        Assert.Equal(("wafra", 2), ((string)parsed["app"]!, (int)parsed["version"]!));
+        Assert.Equal(("wafra", 3, 2, 2), ((string)parsed["app"]!, (int)parsed["version"]!, (int)parsed["hashSchema"]!, (int)parsed["state"]!["version"]!)); // W56: envelope 3, state schema 2
         Assert.Equal("2026-12-08", (string)parsed["state"]!["settings"]!["goldPricesUpdated"]!);
         Assert.Equal(81.8m, (decimal)parsed["state"]!["settings"]!["goldPrices"]!["21"]!);
         Assert.Equal("expense", (string)parsed["state"]!["categories"]![0]!["type"]!);

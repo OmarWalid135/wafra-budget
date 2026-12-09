@@ -434,9 +434,12 @@ public sealed class LedgerStore
     /// <summary>ContentHash of the record as it will be stored and re-read (round-tripped through the ledger's JSON contract).</summary>
     public static string StoredHash(SyncEntity e)
     {
-        var copy = (SyncEntity)JsonSerializer.Deserialize(JsonSerializer.Serialize(e, e.GetType(), WafraJson.Options), e.GetType(), WafraJson.Options)!;
-        return WafraService.ContentHash(copy);
+        return WafraService.ContentHash(RoundTrip(e));
     }
+
+    /// <summary>The record as it is stored and re-read (through the ledger's JSON contract).</summary>
+    public static SyncEntity RoundTrip(SyncEntity e) =>
+        (SyncEntity)JsonSerializer.Deserialize(JsonSerializer.Serialize(e, e.GetType(), WafraJson.Options), e.GetType(), WafraJson.Options)!;
 
     /// <summary>The newest post-write version (UpdatedAt ticks, DeviceId) the MCP recorded for a record (null = never touched).</summary>
     public static JournalRecord? LastKnownVersion(McpJournal j, string kind, string id)

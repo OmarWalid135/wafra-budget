@@ -115,6 +115,11 @@ Household merge is last-writer-wins on `(updatedAt, deviceId)`. When both are eq
 
 - **Constant.** `WafraService.HashSchemaVersion` (currently **2**) names the canonical form.
 - **Every export carries it.** Backups and household files both write `"hashSchema": 2` at the envelope root, next to `app`, `version` and `exported`.
+- **Envelope version 3 (review 11).** New exports use `"version": 3` (`WafraService.EnvelopeVersion`). This is the version of the envelope, not of the ledger: `state.version` stays `StateVersion` = 2.
+  - Why: older readers ignore `hashSchema`. The .NET reader at f7a8885/477a8cf/803b55a and the JS prototype before review 11 accept only envelope versions 1–2 (`v < 1 || v > StateVersion` → `err_backup`). They therefore refuse new files outright, instead of merging them with their own, different tie-break.
+  - Verified against the real old code: the f7a8885 Core, built from `git archive`, and the f7a8885 `app/core.js` both reject a new export for restore and for household merge. The same file relabelled as envelope 2 would have been accepted.
+  - `Review11Tests` keeps a verbatim, test-only copy of the f7a8885 envelope check and asserts it rejects every new export.
+- **New readers.** The .NET reader restores envelopes 1–3. The JS prototype restores 1–3, so a .NET backup restores in the prototype. The JS prototype's household merge refuses any file that carries a `hashSchema` or envelope 3 (`err_merge_version`), because it doesn't implement the content tie-break.
 - **Household merge requires the same schema.** `MergeHousehold` refuses a payload whose `hashSchema` is missing or different, with `err_merge_version` ("Your partner's Wafra is a different version. Update the app on both phones, then share again."). Nothing is merged or re-stamped.
 - **Restore accepts any schema.** `ImportJson` doesn't use the content tie-break: an equal stamp takes the backup's copy. This includes JS-prototype backups, which have no `hashSchema`.
 - **RULE.** Any change to `ContentCanonicalJson`, or to what it hashes, **must bump `HashSchemaVersion`**. That includes:
@@ -127,6 +132,7 @@ Household merge is last-writer-wins on `(updatedAt, deviceId)`. When both are eq
   Enforcement:
   - `Review8Tests.ContentHash_IsPinnedToALiteralValue` pins the canonical text and SHA-256 of a sample record and asserts they belong to `HashSchemaVersion == 2`. Changing the canonical form fails that test until both literals are re-pinned and the schema is bumped together.
   - `Review9Tests.HashSchemaV1_PropertyListIsPinned` enforces the forward-compatibility rule: a new property must be absent from a fresh record's JSON.
+- **If older readers must refuse again.** When a future change must stop already-built readers from merging, bump `EnvelopeVersion` as well. Their only gate is `version > their max`.
 - **History.**
   - Schema 1: review-7/8 builds; never shipped.
   - Schema 2: W54. Only null is omitted, and records are round-trip normalized.

@@ -26,7 +26,7 @@ public sealed partial class WafraService
             s.Assets.RemoveAll(x => x.Deleted);
             s.SmsSenders.RemoveAll(x => x.Deleted); s.PendingCaptures.RemoveAll(x => x.Deleted); s.CaptureRules.RemoveAll(x => x.Deleted);
         }
-        return WafraJson.SerializeBackup(new WafraBackup { App = "wafra", Version = StateVersion, Exported = NowStamp(), HashSchema = HashSchemaVersion, State = s });
+        return WafraJson.SerializeBackup(new WafraBackup { App = "wafra", Version = EnvelopeVersion, Exported = NowStamp(), HashSchema = HashSchemaVersion, State = s });
     }
 
     private sealed class Payload
@@ -124,7 +124,7 @@ public sealed partial class WafraService
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("app", out var app) || app.ValueKind != JsonValueKind.String || app.GetString() != "wafra"
                 || !root.TryGetProperty("version", out var ver) || ver.ValueKind != JsonValueKind.Number
-                || !ver.TryGetDouble(out var v) || v < 1 || v > StateVersion
+                || !ver.TryGetDouble(out var v) || v < 1 || v > EnvelopeVersion
                 || !root.TryGetProperty("state", out var st) || st.ValueKind != JsonValueKind.Object)
                 throw Fail(ErrorCodes.Backup, "envelope");
             var hasGold = false;
@@ -357,6 +357,16 @@ public sealed partial class WafraService
     /// 2 = W54 (only null omitted, round-trip normalized).
     /// </summary>
     public const int HashSchemaVersion = 2;
+
+    /// <summary>
+    /// W56 (review-11): version of the export ENVELOPE {app, version, exported, hashSchema, state}. 3 = carries hashSchema.
+    /// Every reader before it (.NET f7a8885 / 477a8cf and the JS prototype before review 11) accepts only envelope versions
+    /// 1..2 (v &lt; 1 || v &gt; StateVersion → err_backup), so it REFUSES these files instead of merging them with its own,
+    /// different content tie-break. This reader restores envelopes 1..EnvelopeVersion; household merge additionally requires
+    /// hashSchema == HashSchemaVersion. Separate from StateVersion (state.version, the ledger schema, still 2).
+    /// RULE: if a future change must stop older readers from merging, bump this too (their check is v &gt; their own max).
+    /// </summary>
+    public const int EnvelopeVersion = 3;
 
     public static string ContentHash(SyncEntity e) =>
         Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(ContentCanonicalJson(e))));

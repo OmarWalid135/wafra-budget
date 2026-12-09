@@ -210,9 +210,10 @@ budget this month, safe-to-spend, goal progress or debt outstanding.
   rebuilt by replaying the original operation; only the creation stamp is checked against the operation's time window. Otherwise undo answers "this change
   predates device tracking; reverse it by hand".
   Each journaled hash carries the hash schema it was computed with; the hash is compared only when that schema is the current one.
-  Records journaled with a device but with no hash, no schema (including hashes from an older algorithm) or another schema go
-  through the same rebuild comparison (same timestamp, the recorded device, every persisted field equal), which doesn't depend on
-  any hash algorithm; otherwise undo answers "predates the current content-hash tracking; reverse it by hand".
+  Records journaled with a device but no hash go through the same rebuild comparison (same timestamp, the recorded device, every
+  persisted field equal). Records whose hash has no schema (internal builds before review 10) or schema 1 must match BOTH the stored
+  digest under the frozen schema-1 algorithm and that rebuild comparison. Any other schema is refused. Otherwise undo answers
+  "predates the current content-hash tracking; reverse it by hand".
 - **Validation:** every change goes through `WafraService`, with the same rules and error codes as the app, including free-plan limits.
   For example, a 4th open debt returns `[err_pro_required]`.
 - A ledger written by a **newer** Wafra version is refused (`err_newer_version`) and never overwritten.

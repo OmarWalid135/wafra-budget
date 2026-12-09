@@ -604,10 +604,12 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
 
     // ------------------------------------------------------------------ review 10 (W55: hash schema)
 
-    /// <summary>Rewrites the journal like f7a8885 wrote it: a non-null hash computed by the old ContentHash algorithm (here a
-    /// digest that can't match the current one) and no hashSchema.</summary>
-    private void MakeF7a8885StyleJournal()
+    /// <summary>Rewrites the journal like f7a8885 wrote it: no hashSchema, and each record's hash replaced by
+    /// <paramref name="digest"/>(the record's current ledger state) — the GENUINE schema-1 digest by default.</summary>
+    private void MakeF7a8885StyleJournal(Func<SyncEntity, string>? digest = null, int? schema = null)
     {
+        digest ??= LegacyContentHashV1.Hash;
+        var state = Ledger(false).Load();
         var root = JsonNode.Parse(File.ReadAllText(_path))!.AsObject();
         foreach (var e in root[LedgerStore.JournalKey]!["entries"]!.AsArray())
             foreach (var list in new[] { "records", "touched" })
@@ -615,9 +617,9 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
                 {
                     var o = rec!.AsObject();
                     o.Remove("hashSchema");
-                    if (o["hash"] is not null)
-                        o["hash"] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
-                            System.Text.Encoding.UTF8.GetBytes("old-algorithm|" + o["hash"]!.GetValue<string>())));
+                    if (schema is int sc) o["hashSchema"] = sc;
+                    var ent = LedgerStore.Entity(state, o["kind"]!.GetValue<string>(), o["id"]!.GetValue<string>());
+                    if (ent is not null) o["hash"] = digest(ent);
                 }
         File.WriteAllText(_path, root.ToJsonString());
     }
@@ -634,20 +636,22 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
     }
 
     [Fact]
-    public void W55_OldAlgorithmHashWithoutSchema_UntouchedRecord_UndoWorks()
+    public void W55_W57_GenuineSchema1DigestWithoutSchema_UntouchedRecord_UndoWorks()
     {
         var w = new WriteTools(Ledger());
         var id = Data(w.AddExpense("5", "coffee", note: "f7a8885 ok")).GetProperty("created").GetProperty("id").GetString()!;
         MakeF7a8885StyleJournal();
         var rec = Ledger(false).LoadAll().Journal.Entries.Last().Records.Single();
         Assert.Null(rec.HashSchema);
-        Assert.NotEqual(WafraService.ContentHash(WafraService.FindAny(Ledger(false).Load().Tx, id)!), rec.Hash); // would refuse if compared
+        var tx = WafraService.FindAny(Ledger(false).Load().Tx, id)!;
+        Assert.NotEqual(WafraService.ContentHash(tx), rec.Hash); // the 9bace74b-vs-333d8423 situation: schema 2 never matches
+        Assert.Equal(LegacyContentHashV1.Hash(tx), rec.Hash);
         Data(w.UndoLastWrite());
         Assert.True(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
     }
 
     [Fact]
-    public void W55_OldAlgorithmHashWithoutSchema_EditedRecord_IsRefusedNamingTheField()
+    public void W55_GenuineSchema1DigestWithoutSchema_EditedRecord_IsRefused()
     {
         var w = new WriteTools(Ledger());
         var id = Data(w.AddExpense("5", "coffee", note: "f7a8885 edited")).GetProperty("created").GetProperty("id").GetString()!;
@@ -656,21 +660,71 @@ public sealed class JournalAndUndoSafetyTests : IDisposable
         var r = w.UndoLastWrite();
         Assert.True(r.IsError);
         Assert.Contains("content-hash tracking", Output.Text(r));
-        Assert.Contains("note", DiffFields(Output.Text(r)));
+        Assert.Contains("no longer matches the digest", Output.Text(r));
         Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
     }
 
     [Fact]
-    public void W55_DifferentHashSchema_GoesThroughTheRebuild()
+    public void W57_Schema1Port_IsPinnedToTheHistoricalDigest()
+    {
+        // the exact sample and literals of f7a8885's Review8Tests (also computed independently with Node crypto there)
+        var sample = new Tx
+        {
+            Id = "rec_r1_2026-12-09", Type = TxType.Income, Amount = 3.50m, CatId = "cat_freelance", WalletId = "w_bank", MemberId = "m_me",
+            Note = "دفعة \"تصميم\" <logo> & co\\ 💚\n", Date = new DateOnly(2026, 12, 10), Occurrence = new DateOnly(2026, 12, 9),
+            RecurringId = "r1", Source = TxSources.Manual, UpdatedAt = new DateTimeOffset(2026, 12, 9, 10, 0, 1, TimeSpan.Zero), DeviceId = "reconcile",
+        };
+        Assert.Equal("{\"amount\":3.5,\"catId\":\"cat_freelance\",\"date\":\"2026-12-10\",\"id\":\"rec_r1_2026-12-09\",\"memberId\":\"m_me\","
+            + "\"note\":\"دفعة \\\"تصميم\\\" <logo> & co\\\\ 💚\\u000a\",\"occurrence\":\"2026-12-09\",\"recurringId\":\"r1\","
+            + "\"source\":\"manual\",\"type\":\"income\",\"walletId\":\"w_bank\"}", LegacyContentHashV1.CanonicalJson(sample));
+        Assert.Equal("9bace74b181694b36819775142b82857e9396d3c73afef1003f1fe8b3ab33995", LegacyContentHashV1.Hash(sample));
+        Assert.NotEqual(LegacyContentHashV1.Hash(sample), WafraService.ContentHash(sample)); // schema 2 differs
+    }
+
+    [Fact]
+    public void W57_CreatedChangedInsideTheWindow_UnderSameVersion_IsRefused()
     {
         var w = new WriteTools(Ledger());
-        var id = Data(w.AddExpense("5", "coffee", note: "schema 1")).GetProperty("created").GetProperty("id").GetString()!;
-        var root = JsonNode.Parse(File.ReadAllText(_path))!.AsObject();
-        foreach (var e in root[LedgerStore.JournalKey]!["entries"]!.AsArray())
-            foreach (var rec in e!["records"]!.AsArray().Concat(e["touched"]!.AsArray()))
-            { rec!["hashSchema"] = 1; rec["hash"] = new string('0', 64); }
-        File.WriteAllText(_path, root.ToJsonString());
+        var id = Data(w.AddExpense("5", "coffee", note: "created shift")).GetProperty("created").GetProperty("id").GetString()!;
+        MakeF7a8885StyleJournal();
+        // a same-id, same-(UpdatedAt, DeviceId) replacement that changes only 'created', still inside the [-1 s, +5 s] window
+        Tamper(s =>
+        {
+            var t = s.Tx.Single(x => x.Id == id);
+            t.Created = IsoDate.Stamp(DateTimeOffset.Parse(t.Created!, System.Globalization.CultureInfo.InvariantCulture).AddSeconds(2));
+        });
+        var r = w.UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("no longer matches the digest", Output.Text(r));
+        Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
+    }
+
+    [Fact]
+    public void W57_UnversionedNonMatchingDigest_IsRefused_EvenIfTheRebuildMatches()
+    {
+        var w = new WriteTools(Ledger());
+        var id = Data(w.AddExpense("5", "coffee", note: "junk digest")).GetProperty("created").GetProperty("id").GetString()!;
+        MakeF7a8885StyleJournal(_ => new string('a', 64));
+        var r = w.UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("no longer matches the digest", Output.Text(r));
+        Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
+    }
+
+    [Fact]
+    public void W57_ExplicitSchema1_IsVerifiedLikeUnversioned_UnknownSchema_IsRefused()
+    {
+        var w = new WriteTools(Ledger());
+        var a = Data(w.AddExpense("5", "coffee", note: "schema 1")).GetProperty("created").GetProperty("id").GetString()!;
+        MakeF7a8885StyleJournal(schema: 1);
         Data(w.UndoLastWrite());
-        Assert.True(WafraService.FindAny(Ledger(false).Load().Tx, id)!.Deleted);
+        Assert.True(WafraService.FindAny(Ledger(false).Load().Tx, a)!.Deleted);
+
+        var b = Data(w.AddExpense("5", "coffee", note: "schema 99")).GetProperty("created").GetProperty("id").GetString()!;
+        MakeF7a8885StyleJournal(WafraService.ContentHash, schema: 99);
+        var r = w.UndoLastWrite();
+        Assert.True(r.IsError);
+        Assert.Contains("schema 99", Output.Text(r));
+        Assert.False(WafraService.FindAny(Ledger(false).Load().Tx, b)!.Deleted);
     }
 }

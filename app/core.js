@@ -19,6 +19,8 @@
  *   err_loan              invalid installment loan (name, monthlyPayment, totalMonths, startDate)
  *   err_expr              calculator expression could not be evaluated (syntax, ÷0)
  *   err_backup            importJSON()/mergeHousehold() payload invalid; state is left untouched
+ *   err_merge_version     mergeHousehold() of a file from the .NET app (it carries a hashSchema / envelope version 3):
+ *                         the two apps resolve equal-version conflicts differently, so they must not merge; restore is fine
  *   err_currency          backup/household file uses another currency than this device (both have data)
  *
  * TODAY BRIEFING titleKeys (also i18n keys; params documented at todayBriefing()):
@@ -58,12 +60,14 @@
 
   var ERROR_CODES = ['err_amount', 'err_type', 'err_category', 'err_date', 'err_not_found', 'err_recurring',
     'err_goal', 'err_withdraw_exceeds', 'err_wallet', 'err_member', 'err_debt', 'err_overpay', 'err_asset',
-    'err_loan', 'err_expr', 'err_backup', 'err_currency'];
+    'err_loan', 'err_expr', 'err_backup', 'err_currency', 'err_merge_version'];
   var BRIEFING_KEYS = ['brief_safe', 'brief_bill_today', 'brief_bill_tomorrow', 'brief_bill_soon',
     'brief_debt_lent_overdue', 'brief_debt_lent_due', 'brief_debt_borrowed_overdue', 'brief_debt_borrowed_due',
     'brief_budget_over', 'brief_budget_near', 'brief_goal_behind', 'brief_posted'];
 
   var STATE_VERSION = 2;
+  /** Backup envelope versions this reader restores: 1–2 (this prototype) and 3 (.NET app, W56: carries hashSchema). */
+  var ENVELOPE_VERSION = 3;
   var MAX_AMOUNT = 1e9;
   var MAX_TEXT = 200;
   var THREE_DP = { JOD: 1, KWD: 1, BHD: 1, OMR: 1 };
@@ -1188,7 +1192,7 @@
   function readPayload(state, json) {
     var data = json;
     if (typeof json === 'string') { try { data = JSON.parse(json.replace(/^﻿/, '')); } catch (e) { fail('err_backup', 'json'); } }
-    if (!data || typeof data !== 'object' || data.app !== 'wafra' || !isNum(data.version) || data.version < 1 || data.version > STATE_VERSION
+    if (!data || typeof data !== 'object' || data.app !== 'wafra' || !isNum(data.version) || data.version < 1 || data.version > ENVELOPE_VERSION
       || !data.state || typeof data.state !== 'object' || Array.isArray(data.state)) fail('err_backup', 'envelope');
     var src = clone(data.state);
     if (src.settings != null && (typeof src.settings !== 'object' || Array.isArray(src.settings))) fail('err_backup', 'settings');
@@ -1219,7 +1223,7 @@
     src.debtPayments.forEach(function (p, i) { if (!has('debts', p.debtId)) fail('err_backup', 'debtPayments[' + i + ']'); });
     var srcCur = (s.currency || 'JOD').toUpperCase();
     if (srcCur !== cur(state).toUpperCase() && state.tx.length && src.tx.length) fail('err_currency');
-    return { src: src, srcSettings: s, srcCur: srcCur };
+    return { src: src, srcSettings: s, srcCur: srcCur, envelope: data.version, hashSchema: data.hashSchema };
   }
   function mergeInto(state, p, opts) {
     var res = { added: 0, updated: 0 };
@@ -1256,7 +1260,13 @@
    */
   function importJSON(state, json) { return mergeInto(state, readPayload(state, json), { household: false }); }
   /** Household sync: same validation + merge as importJSON. Idempotent. */
-  function mergeHousehold(state, json) { return mergeInto(state, readPayload(state, json), { household: true }); }
+  function mergeHousehold(state, json) {
+    var p = readPayload(state, json);
+    // W56: .NET exports (envelope 3, hashSchema) break equal-version ties by content hash; this prototype does not, so a
+    // household merge with them could silently disagree on money. Restore (importJSON) of such a file is fine.
+    if (p.envelope > STATE_VERSION || p.hashSchema != null) fail('err_merge_version');
+    return mergeInto(state, p, { household: true });
+  }
 
   // ================================================================ csv
   function csvCell(v) {

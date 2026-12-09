@@ -353,12 +353,24 @@ public sealed class WriteTools(LedgerStore ledger)
         }
         else if (e.UpdatedAt.UtcTicks != known.Version || !string.Equals(e.DeviceId ?? "", known.Device, StringComparison.Ordinal))
             yield return $"{r.Kind} {r.Id} was edited after the MCP wrote it (last change {IsoDate.Stamp(e.UpdatedAt)} by device {Dev(e)})";
-        else if (known.Hash is null || known.HashSchema != LedgerStore.CurrentHashSchema)
+        else if (known.Hash is null)
         {
-            // W52/W55: no hash, or a hash from another ContentHash schema (never comparable across algorithms): same id/ticks/device
-            // can still carry other content, so prove it untouched by the rebuild comparison, which is hash-independent
+            // W52: recorded before content hashes: same id/ticks/device can still carry other content, so prove it untouched by
+            // the rebuild comparison
             foreach (var c in LegacyConflicts(s, entry, r, e, known, known.Device, PredatesHash)) yield return c;
         }
+        else if (known.HashSchema is null or LegacyContentHashV1.Schema)
+        {
+            // W57: f7a8885-era digest (schema 1, stored without a schema id). The rebuild alone tolerates 'created' within the op's
+            // window, so the record must ALSO still have exactly the digest the MCP stored, under the frozen schema-1 algorithm.
+            if (!string.Equals(LegacyContentHashV1.Hash(LedgerStore.RoundTrip(e)), known.Hash, StringComparison.Ordinal))
+                yield return $"{r.Kind} {r.Id} {PredatesHash} (its content no longer matches the digest the MCP recorded)";
+            else
+                foreach (var c in LegacyConflicts(s, entry, r, e, known, known.Device, PredatesHash)) yield return c;
+        }
+        else if (known.HashSchema != LedgerStore.CurrentHashSchema)
+            // unknown schema: the digest can't be verified, and the rebuild alone isn't proof (W57), so never guess
+            yield return $"{r.Kind} {r.Id} was journaled with content-hash schema {known.HashSchema}, which this Wafra.Mcp can't verify; reverse it by hand in the app";
         else if (!string.Equals(WafraService.ContentHash(e), known.Hash, StringComparison.Ordinal))
             yield return $"{r.Kind} {r.Id} has different content than the MCP wrote under the same timestamp and device (replaced by a merge); reverse it by hand in the app";
         if (r.Kind == "debt")

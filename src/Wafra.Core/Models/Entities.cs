@@ -368,11 +368,12 @@ public sealed class Asset : SyncEntity
     public string? Note { get; set; } = "";
 }
 
-/// <summary>Backup / household file envelope: {app:'wafra', version, exported, state}.</summary>
+/// <summary>Backup / household file envelope: {app:'wafra', version, exported, hashSchema, state}. version is the ENVELOPE
+/// version (WafraService.EnvelopeVersion), not the state schema (state.version = WafraService.StateVersion).</summary>
 public sealed class WafraBackup
 {
     public string App { get; set; } = "wafra";
-    public int Version { get; set; } = WafraService.StateVersion;
+    public int Version { get; set; } = WafraService.EnvelopeVersion;
     public string? Exported { get; set; }
     /// <summary>W56: the ContentHash schema of the exporting build (WafraService.HashSchemaVersion). Household merge refuses a
     /// payload whose hashSchema is missing or different (err_merge_version); restore accepts any.</summary>

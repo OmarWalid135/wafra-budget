@@ -149,6 +149,7 @@
     err_loan: 'Check the loan: name, installment, number of months (1–600) and first date.',
     err_backup: 'This file isn’t a valid Wafra backup. Nothing was changed.',
     err_currency: 'This file uses a different currency than your data. Nothing was changed.',
+    err_merge_version: 'Your partner’s Wafra is a different version. Update the app on both phones, then share again.',
     err_storage: 'Couldn’t save on this device (storage full or blocked). Your entry is kept; free some space and tap Retry.',
     err_conflict: 'Wafra was changed in another tab. We loaded the latest data; please repeat your last step.',
     err_render: 'This screen couldn’t be shown. Your data is safe.'
@@ -288,6 +289,7 @@
     err_loan: 'راجع القرض: الاسم، القسط، عدد الأشهر (١–٦٠٠) وتاريخ أول قسط.',
     err_backup: 'هذا الملف ليس نسخة احتياطية صالحة من وفرة. لم يتغير شيء.',
     err_currency: 'هذا الملف بعملة مختلفة عن بياناتك. لم يتغير شيء.',
+    err_merge_version: 'نسخة وفرة عند شريكك مختلفة. حدّث التطبيق على الجهازين، وبعدين شارك من جديد.',
     err_storage: 'تعذّر الحفظ على هذا الجهاز (المساحة ممتلئة أو التخزين محظور). إدخالك محفوظ مؤقتاً؛ وفّر مساحة واضغط «أعد المحاولة».',
     err_conflict: 'تغيّرت البيانات من نافذة ثانية. حمّلنا آخر نسخة؛ أعد خطوتك الأخيرة لو سمحت.',
     err_render: 'تعذّر عرض هذه الشاشة. بياناتك بأمان.'
