@@ -1,7 +1,7 @@
 # Releasing Wafra on the App Store (iOS)
 
 The iOS app is `src/Wafra.App` (.NET 10 MAUI Blazor Hybrid), bundle id **`com.firstsolution.wafra`**, display name
-**Wafra**, iOS **15.0+**, portrait only (iPhone and iPad, full screen). Version numbers come from
+**Wafra**, iOS **15.0+**, **iPhone only** (`UIDeviceFamily` 1; iPads run it in compatibility mode), portrait only. Version numbers come from
 `src/Wafra.App/Wafra.App.csproj`: `ApplicationDisplayVersion` → `CFBundleShortVersionString` (1.0.0),
 `ApplicationVersion` → `CFBundleVersion` (**must increase on every upload**).
 
@@ -109,13 +109,36 @@ A **Privacy Policy URL** is still mandatory: use the same page as for Google Pla
 
 ## 7. Submit for review
 
-App Store tab → version 1.0.0 → screenshots (6.9" and 6.5" iPhone, plus 13" iPad because the app runs on iPad),
+App Store tab → version 1.0.0 → screenshots (6.9" iPhone in `store/ios/screenshots`; no iPad set, the app is iPhone-only),
 description/keywords in Arabic and English, category **Finance**, age rating 4+, select the TestFlight build →
 **Add for Review → Submit**.
 
 Review tips for a finance app: say in the review notes that the app is a personal budget tracker, has no login, no
 real-money transactions, and that "Wafra Pro" unlock codes are not sold in-app (if any digital unlock is sold
 inside the iOS app, Apple requires In-App Purchase; do not show the CliQ/cash Pro flow on iOS without discussing it first).
+
+## Remote build from Windows (how build 1 shipped, 2026-12-10)
+
+The owner's Mac Mini (`macmini@<LAN IP>`, Remote Login on, Xcode signed in to team QSSR7224M9) builds from Windows:
+
+1. The Mac's .NET SDK band and iOS workload must equal the PC's (`dotnet workload list`; PC 10.0.401 means the Mac needs
+   SDK 10.0.401 + `sudo dotnet workload install ios maccatalyst maui --version 10.0.401`). If `dotnet-install.sh`
+   overwrites `/usr/local/share/dotnet/dotnet` and it then dies with exit 137, re-copy it (`cp dotnet x && mv x dotnet`).
+2. Build from a path **without `$` or spaces** (this repo's folder breaks the remote app-bundle path), e.g. a worktree
+   `git worktree add --detach C:/w/wafra HEAD`, then in it (no `-o`):
+   ```
+   dotnet publish src/Wafra.App/Wafra.App.csproj -f net10.0-ios -c Release -p:RuntimeIdentifier=ios-arm64
+     -p:ArchiveOnBuild=true -p:ApplicationVersion=<N> -p:ServerAddress=<ip> -p:ServerUser=macmini
+     -p:ServerPassword=<pw> -p:CodesignKey="Apple Development"
+     -p:CodesignProvision="iOS Team Provisioning Profile: *" -p:ValidateXcodeVersion=false
+   ```
+   Add `-p:WafraPublicRelease=true -p:AdMobIosAppId=... -p:AdMobIosBannerId=...` once AdMob is reactivated.
+3. On the Mac over SSH (after `security unlock-keychain`): `xcodebuild -exportArchive -archivePath <newest
+   Wafra.App*.xcarchive> -exportOptionsPlist ~/wafra-export/ExportOptions.plist -exportPath ~/wafra-export/out
+   -allowProvisioningUpdates`. ExportOptions: method `app-store-connect`, destination `upload`, signingStyle
+   `automatic`, teamID `QSSR7224M9`. Xcode re-signs for distribution and uploads.
+
+From April 2027 uploads need the iOS 27 SDK (Xcode 27 + a matching .NET iOS workload).
 
 ## Summary of what only the owner can do (on the Mac)
 

@@ -93,22 +93,16 @@
     <key>UIDeviceFamily</key>
     <array>
         <integer>1</integer>
-        <integer>2</integer>
     </array>
     <key>UIRequiredDeviceCapabilities</key>
     <array>
         <string>arm64</string>
     </array>
-    <!-- Portrait only (iPhone and iPad). iPad apps that do not support all orientations must opt out of
-         multitasking (UIRequiresFullScreen), otherwise App Store validation rejects the build. -->
+    <!-- iPhone only (UIDeviceFamily 1, owner decision 2026-12-10: no iPad screenshots needed), portrait only.
+         On an iPad it runs in iPhone compatibility mode. -->
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>
-    </array>
-    <key>UISupportedInterfaceOrientations~ipad</key>
-    <array>
-        <string>UIInterfaceOrientationPortrait</string>
-        <string>UIInterfaceOrientationPortraitUpsideDown</string>
     </array>
     <key>UIRequiresFullScreen</key>
     <true/>
