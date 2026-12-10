@@ -231,12 +231,12 @@ can't touch any other bucket, distribution or service (Platinum included), and c
 One-time setup, done by the owner in the AWS console (signed in as root this one time):
 
 1. IAM → Policies → Create policy → JSON: paste the file → name it `WafraWebDeployer`.
-2. IAM → Users → Create user `wafra-deployer`; tick **Provide user access to the AWS Management Console**
+2. IAM → Users → Create user `wafra-web-deploy`; tick **Provide user access to the AWS Management Console**
    (own password, MFA recommended). Do **not** create access keys.
 3. Attach the `WafraWebDeployer` policy to that user.
-4. `aws login --profile wafra` and sign in as `wafra-deployer` (account `123456789012`), not as root.
+4. `aws login --profile wafra` and sign in as `wafra-web-deploy` (account `123456789012`), not as root.
    If the CLI sign-in is refused, also attach the AWS managed policy `SignInLocalDevelopmentAccess`.
-5. Check: `aws sts get-caller-identity --profile wafra` must end in `:user/wafra-deployer`, not `:root`.
+5. Check: `aws sts get-caller-identity --profile wafra` must end in `:user/wafra-web-deploy`, not `:root`.
 
 Creating a new bucket or distribution (first-time setup) needs broader rights; do that as an admin, then go
 back to this user for redeploys.
