@@ -9,6 +9,9 @@
          (Google's TEST id unless a Release build gets -p:AdMobIosAppId), so it can never be missing. -->
     <key>MinimumOSVersion</key>
     <string>15.0</string>
+    <!-- Wafra uses only standard HTTPS (exempt encryption): skips the export-compliance question on every upload. -->
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
     <!-- ATT prompt text (EN). Arabic: Resources/ar.lproj/InfoPlist.strings. Shown only after the UMP consent flow. -->
     <key>NSUserTrackingUsageDescription</key>
     <string>Wafra is free thanks to ads. Allowing this lets Google show ads that are more relevant to you. Your budget data is never shared with anyone.</string>
