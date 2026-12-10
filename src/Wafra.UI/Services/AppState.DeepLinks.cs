@@ -105,6 +105,12 @@ public sealed partial class AppState
                 // and a host-verified notification action (UndoCaptureFromNotificationAsync) undo directly.
                 OpenUndoCaptureConfirm(id);
                 return Task.CompletedTask;
+            case "join":
+                // Household invite (wafra://join?k=…): never joins by itself; HouseholdPanel shows what joining means and asks.
+                PendingInvite = link;
+                _ = _ui.CloseTopSheetAsync();
+                NavigateRequested?.Invoke("more/household");
+                return Task.CompletedTask;
             case "sms":
                 var text = QueryValue(query, "text") ?? QueryValue(query, "body");
                 if (string.IsNullOrWhiteSpace(text)) { ShowError("sms_unreadable"); return Task.CompletedTask; }

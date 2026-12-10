@@ -176,6 +176,7 @@ public sealed partial class AppState : IDisposable
         }
         ScheduleNotifications();
         NotifyChanged();
+        Resumed?.Invoke();
     }
 
     /// <summary>W28: posts due recurring items and saves whenever Core reports StateChanged (a posting, an advanced schedule

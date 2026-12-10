@@ -12,6 +12,10 @@ namespace Wafra.App;
     LaunchMode = LaunchMode.SingleTop,
     ScreenOrientation = ScreenOrientation.Portrait,
     ConfigurationChanges = ConfigChanges.ScreenSize | ConfigChanges.Orientation | ConfigChanges.UiMode | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Density)]
+// wafra://join?k=… household invites (opened from the web join page). Other wafra:// links arrive via notifications.
+[IntentFilter([Android.Content.Intent.ActionView],
+    Categories = [Android.Content.Intent.CategoryDefault, Android.Content.Intent.CategoryBrowsable],
+    DataScheme = "wafra", DataHost = "join")]
 public class MainActivity : MauiAppCompatActivity
 {
 	/// <summary>Intent extra with user-shared SMS text (set by <see cref="ShareToWafraActivity"/>).</summary>
@@ -33,6 +37,14 @@ public class MainActivity : MauiAppCompatActivity
 
 	private static void DeliverLink(Android.Content.Intent? intent)
 	{
+		if (intent?.Action == Android.Content.Intent.ActionView && intent.DataString is { } url
+			&& url.StartsWith("wafra:", StringComparison.OrdinalIgnoreCase)
+			&& !intent.Flags.HasFlag(Android.Content.ActivityFlags.LaunchedFromHistory))
+		{
+			intent.SetData(null); // never re-deliver on recreation
+			IPlatformApplication.Current?.Services.GetService<Wafra.App.Services.NotificationTapRouter>()?.Deliver(url);
+			return;
+		}
 		var text = intent?.GetStringExtra(SharedTextExtra);
 		if (string.IsNullOrEmpty(text)) return;
 		// Reopened from Recents: Android replays the launch intent; the share was already handled.

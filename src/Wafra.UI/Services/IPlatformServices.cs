@@ -16,6 +16,9 @@ public interface IPlatformServices
     /// <summary>Short haptic tick (keypad keys, chips). Must be cheap and never throw.</summary>
     void Haptic();
 
+    /// <summary>Share plain text (an invite link) through the system share sheet. Hosts without one fall back to a text file.</summary>
+    Task ShareTextAsync(string text) => ShareFileAsync("wafra-invite.txt", text, "text/plain");
+
     /// <summary>Open an external URL (e.g. https://wa.me/... WhatsApp reminder) in the system browser/app.</summary>
     Task OpenUrlAsync(string url);
 }

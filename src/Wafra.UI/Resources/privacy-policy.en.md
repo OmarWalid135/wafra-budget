@@ -7,7 +7,8 @@
 
 ### What leaves your device only when you do it
 - **Backup and CSV export:** a file you save or send wherever you choose.
-- **Household share:** a file you send to your partner yourself (for example on WhatsApp). There is no sync server.
+- **Household share:** a file you send to your partner yourself (for example on WhatsApp).
+- **Live household sync (optional, Android and iPhone apps only, off until you start it):** Wafra encrypts your ledger on your phone (AES-256-GCM) and stores only that encrypted copy in Google Firebase (Cloud Firestore), so your partner's phone can merge it. The key exists only in the invite link you send your partner; it is never sent to Firebase or to us, so neither we nor Google can read your entries. Firebase does see: a random anonymous sign-in ID for each phone, a household ID derived from the key, the size and time of each upload, and your IP address (Google's terms apply). "Stop syncing on this phone" deletes this phone's copy from Firebase. Anyone who has the invite link can read and change the shared budget, so keep it private.
 - **WhatsApp reminders:** opening WhatsApp passes the phone number and the reminder draft (name, amount, due date) to WhatsApp, or to your browser. You choose whether to send it.
 - **Your device's own backups** (Google backup on Android, iCloud on iPhone, or your computer's backups), if you use them, can include Wafra's data in your own account. We cannot see them.
 - **Optional desktop AI connector (Wafra MCP):** if you install it and connect it to an AI assistant, that assistant reads the ledger file you point it to and handles it under its provider's terms. It runs on your computer and talks to the assistant only through local input and output. Wafra itself sends nothing.

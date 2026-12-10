@@ -22,6 +22,12 @@ public sealed class MauiPlatformServices(ILogger<MauiPlatformServices> logger) :
         [DevicePlatform.WinUI] = [".json", ".txt", ".csv"],
     });
 
+    public async Task ShareTextAsync(string text)
+    {
+        try { await Share.Default.RequestAsync(new ShareTextRequest { Text = text, Title = "Wafra" }); }
+        catch (Exception ex) { logger.LogWarning(ex, "ShareTextAsync failed"); }
+    }
+
     public async Task ShareFileAsync(string fileName, string content, string mime)
     {
         try

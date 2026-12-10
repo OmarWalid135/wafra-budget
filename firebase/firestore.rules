@@ -1,0 +1,29 @@
+rules_version = '2';
+// Wafra live household sync (docs/SYNC.md). The server only ever stores end-to-end encrypted blobs.
+// Paths: households/{hid}/devices/{tag} = {g:int, n:int}; households/{hid}/chunks/{tag}_{g}_{i} = {d:bytes}.
+// hid is SHA-256 of the household secret (43 chars base64url): unguessable, so knowing it is the capability.
+// Clients must be signed in (anonymous Firebase Auth). Nothing can be listed above a household, and there are no
+// collection-group reads.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function validHid(hid) { return hid.matches('^[A-Za-z0-9_-]{43}$'); }
+
+    match /households/{hid}/devices/{tag} {
+      allow get, list: if request.auth != null && validHid(hid);
+      allow create, update: if request.auth != null && validHid(hid) && tag.matches('^[A-Za-z0-9_-]{22}$')
+        && request.resource.data.keys().hasOnly(['g', 'n'])
+        && request.resource.data.g is int && request.resource.data.n is int
+        && request.resource.data.n >= 1 && request.resource.data.n <= 64;
+      allow delete: if request.auth != null && validHid(hid);
+    }
+
+    match /households/{hid}/chunks/{chunk} {
+      allow get: if request.auth != null && validHid(hid);
+      allow create, update: if request.auth != null && validHid(hid)
+        && chunk.matches('^[A-Za-z0-9_-]{22}_[0-9]{1,20}_[0-9]{1,2}$')
+        && request.resource.data.keys().hasOnly(['d'])
+        && request.resource.data.d is bytes && request.resource.data.d.size() <= 800000;
+      allow delete: if request.auth != null && validHid(hid);
+    }
+  }
+}

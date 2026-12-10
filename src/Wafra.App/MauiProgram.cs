@@ -81,6 +81,13 @@ public static class MauiProgram
 		// Host-specific implementations of the shared ports.
 		builder.Services.AddSingleton<IWafraStore, SqliteWafraStore>();
 		builder.Services.AddSingleton<IPlatformServices, MauiPlatformServices>();
+		// Live household sync (end-to-end encrypted, Firestore REST). Hidden while SyncConfig has no Firebase project.
+		builder.Services.AddSingleton(SyncConfig.Options);
+		builder.Services.AddSingleton<Wafra.UI.Services.Sync.ISyncLocalStore, MauiSyncLocalStore>();
+		builder.Services.AddSingleton<Wafra.UI.Services.Sync.IHouseholdCloud>(sp => new FirestoreHouseholdCloud(
+			new HttpClient { Timeout = TimeSpan.FromSeconds(30) }, sp.GetRequiredService<Wafra.UI.Services.Sync.HouseholdSyncOptions>(),
+			sp.GetRequiredService<Wafra.UI.Services.Sync.ISyncLocalStore>()));
+		builder.Services.AddScoped<Wafra.UI.Services.Sync.HouseholdSyncService>(); // one per UI scope, like AppState
 		builder.Services.AddSingleton<NotificationTapRouter>();
 		builder.Services.AddSingleton<FcmBridge>();
 #if ANDROID || IOS

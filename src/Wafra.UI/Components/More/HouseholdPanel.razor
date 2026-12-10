@@ -1,11 +1,54 @@
 @inject AppState App
 @inject Loc L
 @inject ToastService Toaster
+@inject IPlatformServices Platform
+@inject IServiceProvider Services
+@using Wafra.UI.Services.Sync
+@implements IDisposable
 @{
     var cm = App.CurrentMemberId;
 }
 
 <p class="muted small">@L["household_help"]</p>
+
+@if (_sync is { IsAvailable: true } sync)
+{
+    <SectionHead Title="@L["sync_title"]" />
+    <div class="card stack">
+        @if (_invite is not null)
+        {
+            <p class="tx-title">@L["sync_join_title"]</p>
+            <p class="small">@L["sync_join_body"]</p>
+            <button type="button" class="btn primary block" disabled="@_busy" @onclick="ConfirmJoinAsync">@L["sync_join_btn"]</button>
+            <button type="button" class="btn ghost block" disabled="@_busy" @onclick="() => _invite = null">@L["sync_cancel"]</button>
+        }
+        else if (!sync.IsJoined)
+        {
+            <p class="small">@L["sync_help"]</p>
+            <button type="button" class="btn primary block" disabled="@_busy" @onclick="CreateSyncAsync">@L["sync_create"]</button>
+            <form class="inline-form" novalidate @onsubmit="PasteJoinAsync">
+                <label class="sr-only" for="sync-invite">@L["sync_join_paste"]</label>
+                <input id="sync-invite" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr"
+                       placeholder="@L["sync_join_paste"]" @bind="_pasted" @bind:event="oninput" />
+                <button type="submit" class="btn" disabled="@_busy">@L["sync_join_btn"]</button>
+            </form>
+        }
+        else
+        {
+            <p class="small" role="status">@StatusText(sync)</p>
+            @if (sync.Phase == SyncPhase.Error && sync.ErrorCode is { } err)
+            {
+                <p class="small neg">@ErrorText(err)</p>
+            }
+            <button type="button" class="btn primary block" disabled="@_busy" @onclick="InviteAsync">@L["sync_invite"]</button>
+            <p class="muted small">@L["sync_keep_private"]</p>
+            <button type="button" class="btn ghost block" disabled="@(_busy || sync.Phase == SyncPhase.Syncing)" @onclick="sync.SyncNowAsync">@L["sync_now"]</button>
+            <button type="button" class="btn ghost block @(_leaveArmed ? "armed" : "")" disabled="@_busy" @onclick="LeaveAsync">
+                @(_leaveArmed ? L["sync_leave_confirm"] : L["sync_leave"])
+            </button>
+        }
+    </div>
+}
 
 <SectionHead Title="@L["members"]" />
 <div class="card list" role="radiogroup" aria-label="@L["current_member"]">
@@ -40,6 +83,106 @@
 </div>
 
 @code {
+    private HouseholdSyncService? _sync;
+    private HouseholdKey? _invite;
+    private string _pasted = "";
+    private bool _leaveArmed;
+
+    protected override void OnInitialized()
+    {
+        _sync = Services.GetService(typeof(HouseholdSyncService)) as HouseholdSyncService;
+        if (_sync is not null) _sync.Changed += OnSyncChanged;
+        TakePendingInvite();
+    }
+
+    protected override void OnParametersSet() => TakePendingInvite();
+
+    /// <summary>An invite that arrived as a link: shown for confirmation, never joined silently.</summary>
+    private void TakePendingInvite()
+    {
+        var link = App.PendingInvite;
+        if (link is null || _sync is not { IsAvailable: true }) return;
+        App.PendingInvite = null;
+        if (!HouseholdKey.TryParse(link, out var key)) { App.ShowError("sync_join_invalid"); return; }
+        if (_sync.IsJoined) { App.ShowError("sync_already"); return; }
+        _invite = key;
+    }
+
+    private void OnSyncChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private string StatusText(HouseholdSyncService s)
+    {
+        if (s.Phase == SyncPhase.Syncing) return L["sync_status_syncing"];
+        var parts = new List<string>();
+        if (s.LastSynced is { } t) parts.Add(L.T("sync_status_ok", ("time", t.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture))));
+        parts.Add(s.PartnerDevices > 0 ? L.T("sync_status_partners", ("n", s.PartnerDevices)) : L["sync_waiting_partner"]);
+        return string.Join(" · ", parts);
+    }
+
+    private string ErrorText(string code) => code switch
+    {
+        "offline" => L["sync_err_offline"],
+        "key" => L["sync_err_key"],
+        "err_merge_version" or "err_newer_version" => L["sync_err_version"],
+        "err_currency" => L["sync_err_currency"],
+        _ => L["sync_err_generic"],
+    };
+
+    private async Task CreateSyncAsync()
+    {
+        if (_sync is null) return;
+        _busy = true;
+        try
+        {
+            var link = await _sync.CreateAsync();
+            Toaster.Show(L["sync_created"]);
+            await Platform.ShareTextAsync(L.T("sync_invite_text", ("link", link)));
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task InviteAsync()
+    {
+        if (_sync?.InviteLink is not { } link) return;
+        await Platform.ShareTextAsync(L.T("sync_invite_text", ("link", link)));
+    }
+
+    private Task PasteJoinAsync()
+    {
+        if (!HouseholdKey.TryParse(_pasted, out var key)) { App.ShowError("sync_join_invalid"); return Task.CompletedTask; }
+        _invite = key; // same confirmation as a tapped link
+        _pasted = "";
+        return Task.CompletedTask;
+    }
+
+    private async Task ConfirmJoinAsync()
+    {
+        if (_sync is null || _invite is null) return;
+        _busy = true;
+        try
+        {
+            await _sync.JoinAsync(_invite);
+            _invite = null;
+            Toaster.Show(L["sync_joined"]);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task LeaveAsync()
+    {
+        if (_sync is null) return;
+        if (!_leaveArmed) { _leaveArmed = true; return; }
+        _leaveArmed = false;
+        _busy = true;
+        try { await _sync.LeaveAsync(); Toaster.Show(L["sync_left"]); }
+        finally { _busy = false; }
+    }
+
+    public void Dispose()
+    {
+        if (_sync is not null) _sync.Changed -= OnSyncChanged;
+    }
+
     private string _newName = "";
     private bool _busy;
 

@@ -114,6 +114,9 @@ public class PrivacyClaimTests
             .Concat(Files(Path.Combine(root, "src", "Wafra.UI", "wwwroot"), ".html", ".js", ".css", ".json", ".svg"))
             .SelectMany(f => url.Matches(File.ReadAllText(f)).Select(m => Path.GetFileName(f) + ": " + m.Groups[1].Value))
             .Where(h => !h.EndsWith(": www.w3.org", StringComparison.Ordinal)) // SVG XML namespace, never fetched
+            // join.html (household invite page) links to the two app stores: plain <a href> the user taps, never loaded
+            // (its own CSP is default-src 'none'; script-src 'self').
+            .Where(h => h is not ("join.html: apps.apple.com" or "join.html: play.google.com"))
             .ToList();
         Assert.True(hits.Count == 0, "third-party origins in the web ledger: " + string.Join(", ", hits));
     }

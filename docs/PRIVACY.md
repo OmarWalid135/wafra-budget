@@ -28,7 +28,8 @@ SUMMARY whose lines are chosen by what the running build does (`HostPrivacyProfi
 
 ### What leaves your device only when you do it
 - **Backup and CSV export:** a file you save or send wherever you choose.
-- **Household share:** a file you send to your partner yourself (for example on WhatsApp). There is no sync server.
+- **Household share:** a file you send to your partner yourself (for example on WhatsApp).
+- **Live household sync (optional, Android and iPhone apps only, off until you start it):** Wafra encrypts your ledger on your phone (AES-256-GCM) and stores only that encrypted copy in Google Firebase (Cloud Firestore), so your partner's phone can merge it. The key exists only in the invite link you send your partner; it is never sent to Firebase or to us, so neither we nor Google can read your entries. Firebase does see: a random anonymous sign-in ID for each phone, a household ID derived from the key, the size and time of each upload, and your IP address (Google's terms apply). "Stop syncing on this phone" deletes this phone's copy from Firebase. Anyone who has the invite link can read and change the shared budget, so keep it private.
 - **WhatsApp reminders:** opening WhatsApp passes the phone number and the reminder draft (name, amount, due date) to WhatsApp, or to your browser. You choose whether to send it.
 - **Your device's own backups** (Google backup on Android, iCloud on iPhone, or your computer's backups), if you use them, can include Wafra's data in your own account. We cannot see them.
 - **Optional desktop AI connector (Wafra MCP):** if you install it and connect it to an AI assistant, that assistant reads the ledger file you point it to and handles it under its provider's terms. It runs on your computer and talks to the assistant only through local input and output. Wafra itself sends nothing.
@@ -78,7 +79,8 @@ If this policy changes, the new version is published in the app, on the store pa
 
 ### شو بيطلع من جهازك بس لما إنت تعمل هيك
 - **النسخة الاحتياطية وتصدير CSV:** ملف إنت بتحفظه أو بتبعثه وين ما بدك.
-- **مشاركة البيت:** ملف إنت بتبعثه لشريكك بنفسك (مثلاً على واتساب). ما في سيرفر مزامنة.
+- **مشاركة البيت:** ملف إنت بتبعثه لشريكك بنفسك (مثلاً على واتساب).
+- **مزامنة البيت المباشرة (اختيارية، بتطبيقات أندرويد والآيفون بس، مطفية لحد ما تشغّلها):** وفرة بتشفّر دفترك على تلفونك (AES-256-GCM) وبتخزن بس النسخة المشفّرة على Google Firebase (Cloud Firestore)، عشان تلفون شريكك يدمجها. المفتاح موجود بس برابط الدعوة اللي بتبعثه لشريكك، وما بينبعث أبداً لـ Firebase ولا إلنا، فلا إحنا ولا Google بنقدر نقرأ مصاريفك. اللي بيشوفه Firebase: رقم دخول مجهول عشوائي لكل تلفون، رقم بيت مشتق من المفتاح، حجم ووقت كل رفع، وعنوان IP تبعك (بتنطبق شروط Google). «أوقف المزامنة على هذا الهاتف» بيمسح نسخة هالتلفون من Firebase. أي حدا معه رابط الدعوة بيقدر يقرأ ويعدّل الميزانية المشتركة، فخلّيه خاص.
 - **تذكيرات واتساب:** فتح واتساب بيعطي رقم التلفون ومسودة التذكير (الاسم، المبلغ، تاريخ الاستحقاق) لواتساب، أو لمتصفحك. إنت بتقرر إذا بدك تبعثها.
 - **النسخ الاحتياطي تبع جهازك** (نسخ Google على أندرويد، iCloud على الآيفون، أو نسخ كمبيوترك)، إذا بتستخدمه، ممكن يشمل بيانات وفرة بحسابك إنت. إحنا ما منشوفها.
 - **موصّل الذكاء الاصطناعي الاختياري على الكمبيوتر (Wafra MCP):** إذا نزّلته ووصلته بمساعد ذكاء اصطناعي، المساعد بيقرأ ملف السجل اللي بتحدده وبيتعامل معه حسب شروط مزوّده. بيشتغل على كمبيوترك وبيحكي مع المساعد بس عن طريق الإدخال والإخراج المحلي. وفرة نفسها ما بتبعث إشي.

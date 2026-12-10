@@ -6,6 +6,7 @@
 @inject NavigationManager Nav
 @inject WafraJs Js
 @inject IAdHost Ads
+@inject IServiceProvider Services
 
 @* The cascading "lang|currency|revision" key makes every component (WafraComponentBase) re-render after a language /
    currency switch AND after every state change (otherwise parameterless pages and children with unchanged parameters
@@ -118,6 +119,9 @@
         Nav.LocationChanged += OnLocationChanged;
         Ads.FillChanged += OnUiChanged; // the banner reserving / releasing its space moves the tab bar, sheets, FAB
         await App.InitializeAsync();
+        // Live household sync (apps only; absent on the web): starts here so its rounds run on the renderer context.
+        if (Services.GetService(typeof(Wafra.UI.Services.Sync.HouseholdSyncService)) is Wafra.UI.Services.Sync.HouseholdSyncService sync)
+            await sync.StartAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

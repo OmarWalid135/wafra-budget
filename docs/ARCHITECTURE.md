@@ -67,6 +67,8 @@ Members are stored in `settings.members`, and every transaction has a `memberId`
 
 ## 6. Future work: v3 household sync (design only, still $0)
 
+> **Superseded (2026-12-10):** live sync shipped on Firebase Cloud Firestore with end-to-end encryption and share-link invites instead of this AWS design. See [SYNC.md](SYNC.md).
+
 **Goal:** both partners' phones converge automatically without accounts, while staying inside AWS always-free limits.
 
 ```

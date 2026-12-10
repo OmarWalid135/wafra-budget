@@ -123,6 +123,8 @@ Create a goal (Laptop, Emergency fund, Hajj/Umrah) with an amount and a date. Wa
 ### 7. Household: share with your partner
 Go to **More → Household**, add members, then tap **Share with partner** to send a file over WhatsApp. Your partner opens it and chooses **Import partner file**. The merge is safe: importing the same file twice never duplicates anything.
 
+**Live sync (Android and iPhone apps):** in **More → Household**, tap **Start sync and invite partner** and send the link. Your partner taps it (or pastes it in the same screen) and confirms **Join**. From then on both phones update automatically. Your budget is end-to-end encrypted: only phones with the link can read it. Keep the link private.
+
 ### 8. Budgets and recurring items
 - **More → Budgets:** set a monthly limit per category. The bar is green below 80%, amber up to 100%, and red above that.
 - **More → Recurring:** rent, subscriptions, salary. These post automatically, even if you haven't opened the app for days.
