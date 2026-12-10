@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:ui="clr-namespace:Wafra.UI;assembly=Wafra.UI"
              x:Class="Wafra.App.MainPage"
-             BackgroundColor="#ffffff">
+             BackgroundColor="{AppThemeBinding Light=#f3f6f5, Dark=#0b1513}">
 
     <!-- Row 0: the whole app (shared Razor UI: Wafra.UI.Routes -> MainLayout -> pages).
          Row 1: the native AdMob banner. Blazor cannot draw over a native view, so the WebView simply ends above the ad:
@@ -12,7 +12,8 @@
          once with a fixed height (separator + "Ad" label + the anchored adaptive banner height computed up front) and
          never resized on fill / no-fill, so the app's tab bar never moves when an ad arrives. See AdBannerController. -->
     <Grid RowDefinitions="*,Auto" RowSpacing="0">
-        <BlazorWebView x:Name="blazorWebView" Grid.Row="0" HostPage="wwwroot/index.html">
+        <BlazorWebView x:Name="blazorWebView" Grid.Row="0" HostPage="wwwroot/index.html"
+                       BlazorWebViewInitialized="OnWebViewInitialized">
             <BlazorWebView.RootComponents>
                 <RootComponent Selector="#app" ComponentType="{x:Type ui:Routes}" />
             </BlazorWebView.RootComponents>
@@ -22,10 +23,10 @@
              separator, then a small "Ad" label row (also the gap between the tab bar and the ad, AdMob accidental-click
              guidance), then the banner host whose HeightRequest is set once by AdBannerController. -->
         <ContentView x:Name="adSlot" Grid.Row="1" IsVisible="False" IsClippedToBounds="True"
-                     SafeAreaEdges="Container" BackgroundColor="#f3f4f6">
+                     SafeAreaEdges="Container" BackgroundColor="{AppThemeBinding Light=#f3f4f6, Dark=#13211e}">
             <VerticalStackLayout Spacing="0">
-                <BoxView HeightRequest="1" Color="#e5e7eb" />
-                <Label x:Name="adLabel" Text="Ad" FontSize="9" TextColor="#6b7280" HeightRequest="14"
+                <BoxView HeightRequest="1" Color="{AppThemeBinding Light=#e5e7eb, Dark=#253834}" />
+                <Label x:Name="adLabel" Text="Ad" FontSize="9" TextColor="{AppThemeBinding Light=#6b7280, Dark=#a2b5af}" HeightRequest="14"
                        Padding="8,2,8,0" VerticalTextAlignment="Start" />
                 <ContentView x:Name="adHost" HeightRequest="50" IsClippedToBounds="True" />
             </VerticalStackLayout>

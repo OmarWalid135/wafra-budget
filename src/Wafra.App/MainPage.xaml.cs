@@ -33,6 +33,19 @@ public partial class MainPage : ContentPage
 #endif
 	}
 
+	/// <summary>Transparent native web view: until the page paints (and in overscroll areas) the theme-aware page background
+	/// shows through instead of the platform's default white, so dark mode has no white flash or white edges.</summary>
+	private void OnWebViewInitialized(object? sender, Microsoft.AspNetCore.Components.WebView.BlazorWebViewInitializedEventArgs e)
+	{
+#if IOS || MACCATALYST
+		e.WebView.Opaque = false;
+		e.WebView.BackgroundColor = UIKit.UIColor.Clear;
+		e.WebView.ScrollView.BackgroundColor = UIKit.UIColor.Clear;
+#elif ANDROID
+		e.WebView.SetBackgroundColor(Android.Graphics.Color.Transparent);
+#endif
+	}
+
 	/// <summary>
 	/// Runs AppState.ResumeAsync inside the BlazorWebView's renderer dispatcher, so components re-render
 	/// safely. (The web build gets the same call from the document's visibilitychange event.)

@@ -464,6 +464,13 @@ body.sheet-open .toasts { inset-block-start: calc(10px + var(--sat)); inset-bloc
 .toast-celebrate { background: linear-gradient(135deg, #0f766e, #7c3aed); }
 .toast-btn { border: 0; background: rgba(255, 255, 255, .14); color: #fff; font-weight: 750; min-block-size: 40px; padding-inline: 14px; border-radius: 10px; flex: none; }
 @keyframes toast-in { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-color-scheme: dark) {
+  .badge.pro { background: #422006; color: #fde68a; }
+  .badge.danger, .badge.st-behind { background: #450a0a; color: #fca5a5; }
+  .badge.st-on_track, .badge.st-done { background: #052e16; color: #86efac; }
+  .hero.muted-hero { background: linear-gradient(135deg, #1e293b, #334155); }
+}
+html { background: var(--bg); }
 @media (prefers-color-scheme: dark) { .toast { background: #e7f0ed; color: #10201d; } .toast-btn { background: rgba(0, 0, 0, .1); color: #10201d; } .toast-error { background: #fecaca; color: #450a0a; } }
 
 /* ------------------------------------------------------------------ onboarding / recovery */
