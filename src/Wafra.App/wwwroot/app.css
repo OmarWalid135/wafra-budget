@@ -1,6 +1,7 @@
 /* Wafra.App (MAUI) host-only styles. Screens are styled by _content/Wafra.UI/css/*.css,
    shared with the web build. */
-html, body { background: #ffffff; }
+/* Page background comes from styles.css (var(--bg), light/dark). Do not hard-code it here:
+   a fixed white here overrode dark mode on iOS and Android. */
 
 #blazor-error-ui {
     color-scheme: light only;
